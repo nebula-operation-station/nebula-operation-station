@@ -707,6 +707,130 @@ else
   bad "read_binaries parses a valid six-name list (got: ${out@Q})"
 fi
 
+# --- 7. TLS: operator certificate helpers (tls_lib.sh) ---------------------
+# No root needed: the copies are owned by the test user (TLS_OWNER and
+# TLS_GROUP are overridden). Certificates are made per case with openssl.
+tlsbox="$sandbox/tls"
+mkdir -p "$tlsbox"
+# shellcheck source=tls_lib.sh
+. "$script_dir/tls_lib.sh"
+TLS_OWNER=$(id -un)
+TLS_GROUP=$(id -gn)
+TLS_DIR="$tlsbox/caddy"
+
+# make_pair <name> <days> <san or -> [passphrase]: writes <name>.crt and
+# <name>.key in $tlsbox. "-" makes a certificate without subjectAltName.
+make_pair() {
+  local name=$1 days=$2 san=$3 pass=${4:-}
+  local -a extra=() keyopt=(-nodes)
+  [[ "$san" != "-" ]] && extra=(-addext "subjectAltName=$san")
+  [[ -n "$pass" ]] && keyopt=(-aes256 -passout "pass:$pass")
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 "${keyopt[@]}" \
+    -keyout "$tlsbox/$name.key" -out "$tlsbox/$name.crt" -days "$days" \
+    -subj "/CN=nebula.lab.example.org" "${extra[@]}" >/dev/null 2>&1
+}
+RP=nebula.lab.example.org
+make_pair good 365 "DNS:nebula.lab.example.org"
+make_pair wild 365 "DNS:*.lab.example.org"
+make_pair other 365 "DNS:other.example.org"
+make_pair deep 365 "DNS:*.example.org"
+make_pair nosan 365 "-"
+make_pair short 3 "DNS:nebula.lab.example.org"
+make_pair encr 365 "DNS:nebula.lab.example.org" secretpass
+make_pair good2 365 "DNS:nebula.lab.example.org"
+
+# expect_ok <label> <cmd...> / expect_fail <label> <cmd...>
+expect_ok() { local l=$1; shift; if "$@" 2>/dev/null; then ok "$l"; else bad "$l"; fi; }
+expect_fail() { local l=$1; shift; if "$@" 2>/dev/null; then bad "$l"; else ok "$l"; fi; }
+
+expect_ok "TLS: a matching certificate and key for the RP name pass" \
+  tls_check_pair "$tlsbox/good.crt" "$tlsbox/good.key" "$RP"
+expect_ok "TLS: a wildcard SAN covers one label of the RP name" \
+  tls_check_pair "$tlsbox/wild.crt" "$tlsbox/wild.key" "$RP"
+expect_fail "TLS: a wildcard does not cover a name two labels deeper" \
+  tls_check_pair "$tlsbox/deep.crt" "$tlsbox/deep.key" "$RP"
+expect_fail "TLS: a certificate for another name is refused" \
+  tls_check_pair "$tlsbox/other.crt" "$tlsbox/other.key" "$RP"
+expect_fail "TLS: a certificate without a DNS subjectAltName is refused" \
+  tls_check_pair "$tlsbox/nosan.crt" "$tlsbox/nosan.key" "$RP"
+expect_fail "TLS: a key that does not match the certificate is refused" \
+  tls_check_pair "$tlsbox/good.crt" "$tlsbox/good2.key" "$RP"
+expect_fail "TLS: a missing certificate file is refused" \
+  tls_check_pair "$tlsbox/absent.crt" "$tlsbox/good.key" "$RP"
+expect_fail "TLS: a missing key file is refused" \
+  tls_check_pair "$tlsbox/good.crt" "$tlsbox/absent.key" "$RP"
+expect_fail "TLS: a directory given as certificate is refused" \
+  tls_check_pair "$tlsbox" "$tlsbox/good.key" "$RP"
+expect_fail "TLS: a key file given as certificate is refused" \
+  tls_check_pair "$tlsbox/good.key" "$tlsbox/good.key" "$RP"
+expect_fail "TLS: an encrypted key is refused" \
+  tls_check_pair "$tlsbox/encr.crt" "$tlsbox/encr.key" "$RP"
+expect_fail "TLS: a certificate valid for less than 7 days is refused" \
+  tls_check_pair "$tlsbox/short.crt" "$tlsbox/short.key" "$RP"
+
+# The error text names files and reasons, never key material.
+err=$(tls_check_pair "$tlsbox/good.crt" "$tlsbox/good2.key" "$RP" 2>&1 >/dev/null)
+if [[ "$err" == *"does not belong"* && "$err" != *"PRIVATE KEY"* ]]; then
+  ok "TLS: a key mismatch reports the reason without key material"
+else
+  bad "TLS: a key mismatch reports the reason without key material"
+fi
+
+# Install: modes 0644 (certificate) and 0640 (key), contents as given.
+if tls_install_pair "$tlsbox/good.crt" "$tlsbox/good.key" \
+   && [[ "$(stat -c %a "$TLS_DIR/fullchain.pem")" == 644 ]] \
+   && [[ "$(stat -c %a "$TLS_DIR/privkey.pem")" == 640 ]] \
+   && cmp -s "$tlsbox/good.crt" "$TLS_DIR/fullchain.pem" \
+   && cmp -s "$tlsbox/good.key" "$TLS_DIR/privkey.pem"; then
+  ok "TLS: install copies the certificate 0644 and the key 0640"
+else
+  bad "TLS: install copies the certificate 0644 and the key 0640"
+fi
+# A renewal replaces the files (repeat run with new files).
+if tls_install_pair "$tlsbox/good2.crt" "$tlsbox/good2.key" \
+   && cmp -s "$tlsbox/good2.key" "$TLS_DIR/privkey.pem" \
+   && [[ "$(stat -c %a "$TLS_DIR/privkey.pem")" == 640 ]]; then
+  ok "TLS: a renewal replaces the copies and keeps the key mode 0640"
+else
+  bad "TLS: a renewal replaces the copies and keeps the key mode 0640"
+fi
+# Installing from the files already in place is a no-op, not an error.
+if tls_install_pair "$TLS_DIR/fullchain.pem" "$TLS_DIR/privkey.pem" \
+   && cmp -s "$tlsbox/good2.key" "$TLS_DIR/privkey.pem"; then
+  ok "TLS: install from the files already in place is a no-op"
+else
+  bad "TLS: install from the files already in place is a no-op"
+fi
+
+# Caddyfile modes. The marker decides whether the site is ours.
+cf="$tlsbox/Caddyfile"
+printf 'example.org {\n\tfile_server\n}\n' > "$cf"
+[[ "$(tls_mode "$cf")" == none ]] && ok "TLS: a Caddyfile without a Nebula site reads as none" \
+  || bad "TLS: a Caddyfile without a Nebula site reads as none"
+tls_caddy_site "$RP" internal > "$cf"
+[[ "$(tls_mode "$cf")" == internal ]] && ok "TLS: a new internal site reads as internal" \
+  || bad "TLS: a new internal site reads as internal"
+tls_caddy_switch "$cf" operator
+if [[ "$(tls_mode "$cf")" == operator ]] && grep -qF "reverse_proxy 127.0.0.1:8080" "$cf" \
+   && grep -qF "	tls $TLS_DIR/fullchain.pem $TLS_DIR/privkey.pem" "$cf"; then
+  ok "TLS: switching internal to operator changes only the tls line"
+else
+  bad "TLS: switching internal to operator changes only the tls line"
+fi
+tls_caddy_switch "$cf" internal
+if [[ "$(tls_mode "$cf")" == internal ]] && grep -qF "reverse_proxy 127.0.0.1:8080" "$cf"; then
+  ok "TLS: switching back to internal restores tls internal"
+else
+  bad "TLS: switching back to internal restores tls internal"
+fi
+# A site with two tls lines, or a line the script did not write, is not guessed at.
+printf '%s\n%s {\n\ttls internal\n\ttls internal\n}\n' "$NEBULA_CADDY_MARKER" "$RP" > "$cf"
+[[ "$(tls_mode "$cf")" == unknown ]] && ok "TLS: a Nebula site with two tls lines reads as unknown" \
+  || bad "TLS: a Nebula site with two tls lines reads as unknown"
+printf '%s\n%s {\n\ttls me@example.org\n}\n' "$NEBULA_CADDY_MARKER" "$RP" > "$cf"
+[[ "$(tls_mode "$cf")" == unknown ]] && ok "TLS: an unrecognised tls line reads as unknown" \
+  || bad "TLS: an unrecognised tls line reads as unknown"
+
 echo
 echo "quickstart_test: ${pass} passed, ${fail} failed"
 [[ $fail -eq 0 ]]
