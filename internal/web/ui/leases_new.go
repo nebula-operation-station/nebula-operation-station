@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"sync"
@@ -169,6 +170,9 @@ var leaseDigestRe = regexp.MustCompile(`^[0-9a-f]{64}$`)
 type leaseActionOption struct {
 	ID, Title, Description string
 	Checked                bool
+	// Modes is the required mode choice of fim.scan (radio buttons without
+	// a default); empty for every other action.
+	Modes []string
 }
 
 // leaseNewData is the data of the lease form and the preview page.
@@ -285,15 +289,33 @@ func leaseFormFromQuery(q url.Values) *leaseNewData {
 	for _, a := range executions.SortedActions() {
 		known[a.ID] = leaseActionOption{ID: a.ID, Title: a.Title, Description: a.Description}
 	}
-	for _, id := range executions.ReadGrantActionIDs() {
-		o, ok := known[id]
+	for _, a := range executions.ReadGrantActions() {
+		o, ok := known[a.ID]
 		if !ok {
-			o = leaseActionOption{ID: id}
+			o = leaseActionOption{ID: a.ID}
 		}
-		o.Checked = checked[id]
+		o.Checked = checked[a.ID]
+		if a.NeedsMode {
+			// The mode is never pre-filled: the user chooses it every time.
+			o.Modes = executions.FimScanModes()
+		}
 		d.Actions = append(d.Actions, o)
 	}
 	return d
+}
+
+// leaseFimScanMode returns the fim.scan mode of the form when the form
+// chooses fim.scan: exactly one fim_scan_mode value that is a valid mode.
+// Without fim.scan the mode is ignored and "" is returned.
+func leaseFimScanMode(form url.Values) (string, bool) {
+	if !slices.Contains(form["action"], permit.FimScanActionID) {
+		return "", true
+	}
+	m := form["fim_scan_mode"]
+	if len(m) != 1 || !executions.ValidFimScanMode(m[0]) {
+		return "", false
+	}
+	return m[0], true
 }
 
 // leaseScopeOptions lists the tags ("key=value") and environments of the
@@ -376,11 +398,18 @@ func (h *Handler) handleLeasePreview(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		days = 0 // the service names the allowed values
 	}
+	mode, ok := leaseFimScanMode(r.PostForm)
+	if !ok {
+		// Checked before the throttle and the executor: nothing is proposed.
+		http.Error(w, "fim.scan needs a mode: choose incremental or full", http.StatusBadRequest)
+		return
+	}
 	in := executions.ReadGrantRequest{
-		ScopeKind:  r.PostFormValue("scope"),
-		ScopeValue: r.PostFormValue("value"),
-		Actions:    r.PostForm["action"],
-		Days:       days,
+		ScopeKind:   r.PostFormValue("scope"),
+		ScopeValue:  r.PostFormValue("value"),
+		Actions:     r.PostForm["action"],
+		Days:        days,
+		FimScanMode: mode,
 	}
 	if in.ScopeKind == executions.ScopeAll {
 		in.ScopeValue = "" // the value field may still hold a tag

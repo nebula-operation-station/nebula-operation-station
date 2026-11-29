@@ -181,6 +181,14 @@
       {{range $d.Actions}}
       <label class="choice"><input type="checkbox" name="action" value="{{.ID}}"{{if .Checked}} checked{{end}}> {{if .Title}}<strong>{{.Title}}</strong> {{end}}({{.ID}})
         {{if .Description}}<span class="hint">{{.Description}}</span>{{end}}</label>
+      {{if .Modes}}
+      <fieldset class="lease-mode">
+        <legend>Scan mode for {{.ID}} (required when {{.ID}} is chosen; the lease binds it)</legend>
+        {{range .Modes}}
+        <label class="choice"><input type="radio" name="fim_scan_mode" value="{{.}}"> {{if eq . "incremental"}}Incremental <span class="hint">large files may be reported by metadata only</span>{{else if eq . "full"}}Full <span class="hint">hashes every file</span>{{else}}{{.}}{{end}}</label>
+        {{end}}
+      </fieldset>
+      {{end}}
       {{end}}
     </fieldset>
     {{if $d.ProviderOffered}}
