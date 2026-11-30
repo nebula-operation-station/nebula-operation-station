@@ -7,9 +7,12 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -146,6 +149,83 @@ func TestFIMInstallationKeyConcurrentFirstUseCreatesOne(t *testing.T) {
 	}
 	if found != 1 {
 		t.Fatalf("%d installation keys in the vault, want 1", found)
+	}
+}
+
+// TestFIMInstallationKeySecondConnectionFailsClosed: "exactly one
+// installation key" rests on executordb holding its database with one
+// connection (SetMaxOpenConns(1)) under an exclusive lock and a directory
+// flock. A concurrent first use over a second connection to the same
+// executor.db - a second executordb.Open, or a raw SQLite connection
+// writing a key row - fails while the executor creates its key, and no
+// second key comes into being.
+func TestFIMInstallationKeySecondConnectionFailsClosed(t *testing.T) {
+	e := newFIMKeyEnv(t)
+	path := filepath.Join(e.dir, executordb.FileName)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var key [fimscan.HostKeySize]byte
+	var keyErr, openErr, rawErr error
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		<-start
+		key, keyErr = e.svc.fimHostKey(context.Background(), "host-a")
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		db2, err := executordb.Open(e.dir)
+		if err == nil {
+			db2.Close()
+			openErr = errors.New("second Open succeeded")
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		raw, err := sql.Open("sqlite", path+"?_pragma=busy_timeout(200)")
+		if err != nil {
+			rawErr = err
+			return
+		}
+		defer raw.Close()
+		_, rawErr = raw.Exec(`INSERT INTO vault_secrets (id, version, wrapped_dek, sealed, updated_at, updated_by)
+			VALUES (?, 1, zeroblob(72), zeroblob(40), 1, ?)`, fimInstallationKeyID, fimInstallationKeyActor)
+		if rawErr == nil {
+			rawErr = errors.New("raw insert succeeded")
+		} else if !strings.Contains(rawErr.Error(), "locked") && !strings.Contains(rawErr.Error(), "busy") {
+			rawErr = fmt.Errorf("raw insert failed for another reason than the lock: %w", rawErr)
+		} else {
+			rawErr = nil
+		}
+	}()
+	close(start)
+	wg.Wait()
+	if keyErr != nil || key == ([fimscan.HostKeySize]byte{}) {
+		t.Fatalf("executor first use: %v", keyErr)
+	}
+	if openErr != nil {
+		t.Fatal(openErr)
+	}
+	if rawErr != nil {
+		t.Fatal(rawErr)
+	}
+	list, err := e.v.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, s := range list {
+		if s.ID == fimInstallationKeyID {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("%d installation keys, want 1", n)
+	}
+	if again := mustFIMHostKey(t, e.svc, "host-a"); again != key {
+		t.Fatal("the key changed after the concurrent attempts")
 	}
 }
 
