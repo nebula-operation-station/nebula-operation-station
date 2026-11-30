@@ -22,6 +22,7 @@ import (
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/canonical"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executions/actions"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/fimscan"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/inventory"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/permit"
 	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
@@ -173,21 +174,54 @@ type credentialVersioner interface {
 	GetSSHPublicKey(ctx context.Context, in *pb.GetSSHPublicKeyRequest, opts ...grpc.CallOption) (*pb.GetSSHPublicKeyResponse, error)
 }
 
-// ReadGrantActionIDs returns the actions a read lease can cover, sorted:
-// the built-in actions of the approved ordinary read-only contract that
-// are read-only and take no parameters (their parameters hash is that of
-// "{}"; parameterized reads need their exact parameters bound, which the
-// page does not offer). fim.scan is leaseable (leaseableAction) but is not
-// listed: it needs a mode, and the page has no mode choice yet.
-func ReadGrantActionIDs() []string {
-	var out []string
+// ReadGrantActionOption is one action the read-lease page offers.
+type ReadGrantActionOption struct {
+	ID string
+	// NeedsMode is set for fim.scan only: the page must ask for exactly one
+	// of FimScanModes, without a default, and pass it as
+	// ReadGrantRequest.FimScanMode. The mode is bound through the hash of
+	// its parameters.
+	NeedsMode bool
+}
+
+// ReadGrantActions returns the actions a read lease can cover, sorted by ID:
+// the built-in actions of the approved ordinary read-only contract that are
+// read-only and take no parameters (their parameters hash is that of "{}";
+// other parameterized reads need their exact parameters bound, which the
+// page does not offer), and fim.scan with NeedsMode set (leaseableAction).
+func ReadGrantActions() []ReadGrantActionOption {
+	var out []ReadGrantActionOption
 	for _, id := range permit.ReadOnlyAllowlist {
-		if id != permit.FimScanActionID && leaseableAction(id) {
-			out = append(out, id)
+		if leaseableAction(id) {
+			out = append(out, ReadGrantActionOption{ID: id, NeedsMode: id == permit.FimScanActionID})
 		}
 	}
-	sort.Strings(out)
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out
+}
+
+// ReadGrantActionIDs returns the IDs of ReadGrantActions, sorted. It includes
+// fim.scan, which needs a mode (ReadGrantActionOption.NeedsMode); a form must
+// use ReadGrantActions to know that.
+func ReadGrantActionIDs() []string {
+	var out []string
+	for _, a := range ReadGrantActions() {
+		out = append(out, a.ID)
+	}
+	return out
+}
+
+// FimScanModes returns the modes a fim.scan lease can bind, in the order the
+// page offers them: incremental, then full.
+func FimScanModes() []string {
+	return []string{string(fimscan.ModeIncremental), string(fimscan.ModeFull)}
+}
+
+// ValidFimScanMode reports whether mode is exactly one of FimScanModes with
+// the pinned parameters hash (fimScanModeParams).
+func ValidFimScanMode(mode string) bool {
+	_, _, ok := fimScanModeParams(mode)
+	return ok
 }
 
 // leaseableAction reports whether actionID can be part of a proposed lease.
