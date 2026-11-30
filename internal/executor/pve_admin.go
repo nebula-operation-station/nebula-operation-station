@@ -423,6 +423,9 @@ func isPveVMIDPath(path string) bool {
 
 // Limits of a PveImagePrepareScope (the same as the registry's).
 const (
+	// MaxPveImageScopeStorages bounds the enabled storage IDs (for the
+	// CLI's early check).
+	MaxPveImageScopeStorages = maxPveImageScopeStorages
 	// maxPveImageScopeStorages bounds the enabled storage IDs.
 	maxPveImageScopeStorages = executordb.MaxPveImageStorages
 	// maxPveImageScopeIDBytes bounds one storage ID or pool ID.
