@@ -277,10 +277,20 @@ these kinds:
   "known in segment A" so the admin can acknowledge quickly.
 - **Known by NOS.** A MAC that belongs to a managed host's own interface
   (the traffic store owner rule, `internal/trafficstore/endpoints.go:74-78`),
-  a PVE guest NIC, an IPAM asset with that MAC (`internal/ipam/ipam.go:80`)
-  or a network device's own MAC is annotated "known: <object>" and
-  enters as `known` (D5) without a notification. The annotation is a
-  hint; it never links or edits the object.
+  a PVE guest NIC or an IPAM asset with that MAC (`internal/ipam/ipam.go:80`)
+  is annotated "known: <object>" and enters as `known` (D5) without a
+  notification. The annotation is a hint; it never links or edits the
+  object.
+- **Network device MACs are not a "known" source in v1.** The device
+  contract has no own-MAC field (`netdevcontract.Facts`,
+  `internal/netdevcontract/observation.go:194-201`), and a MAC table entry
+  without a port is only "for example the switch's own address"
+  (`internal/netdevcontract/observation.go:280-281`), not reliably so. A
+  port-less entry is therefore shown with the hint "on the switch itself
+  (no port)" and keeps its normal state; it is never `known` by itself.
+  An admin who records the switch as an IPAM asset with its MAC makes it
+  `known` through the IPAM rule above. Whether CBS reports the CPU or
+  base MAC as a port-less entry is *verify* (ND-03 lab facts).
 - **Same MAC on two switch ports at once** (from S3, different
   non-uplink ports, `ipam.UplinkPorts` at `internal/ipam/netdev.go:168`)
   is shown as a hint "MAC on several edge ports". It is not a spoofing
@@ -289,9 +299,35 @@ these kinds:
 ### D4: Baseline on first enable
 
 - Enabling the watch for a segment opens a **baseline window** per
-  `(segment, source)`: default 24 hours **and** at least one complete
-  (not `incomplete`, not stale) read from each source that covers the
-  segment, whichever ends later.
+  `(segment, source)`. It closes **complete** when both hold: 24 hours
+  have passed **and** the source delivered at least one complete (not
+  `incomplete`, not stale, D6) read for the segment.
+- **Upper bound.** A window that is not complete after **7 days**
+  (`MaxBaselineWindow`, a named constant next to the store code; Q10)
+  closes anyway, as **incomplete**. It never stays open longer, so a
+  source that is always incomplete or stale cannot keep a segment in
+  baseline.
+- **Visible state.** Each `(segment, source)` shows its baseline state on
+  the segment list and the segment page: `baseline open` (with start and
+  the earliest and latest possible end), `baseline complete` (with the
+  closing time) or `baseline incomplete` (with the closing time and the
+  reason: no complete read, or source stale). The segment shows the
+  weakest state of its sources.
+- **Finding "baseline incomplete".** A window that closes incomplete is a
+  segment-level finding: listed in the inbox of D9 above the `new` rows,
+  counted in the Ops line, and notified once per window as
+  `segwatch.baseline_incomplete` (D10). It stays until the admin
+  re-baselines the segment or acknowledges the finding (audited, like
+  D5).
+- **Devices collected in an incomplete window** are stored as `baseline`
+  with the flag `unconfirmed baseline`. They are not notified one by one,
+  but the inbox lists them as a group "N devices from an incomplete
+  baseline" with a filter, so the admin reviews them instead of their
+  being silently accepted. Acknowledging one (D5) clears the flag. A
+  re-baseline (below) keeps the flag on rows that are still unconfirmed
+  if the new window again closes incomplete.
+- After the window closes (complete or incomplete), a MAC first seen by
+  that source is `new`, whatever the source state is later.
 - Every device first seen inside its source's baseline window is stored
   in state `baseline`: listed, no finding, no notification.
 - A source that starts covering a segment later (for example switch
@@ -299,9 +335,9 @@ these kinds:
   for that segment. A MAC first seen by such a source inside its window
   is `baseline`, even if the segment's other sources are past theirs.
   This prevents a flood when a switch with hundreds of MACs is added.
-- After the window a MAC not yet in the segment is `new`.
 - The admin can **re-baseline** a segment (audited): every `new` row
-  becomes `baseline`. Acknowledged rows keep their state.
+  becomes `baseline`, and a new window opens per source under the same
+  rules and the same 7-day bound. Acknowledged rows keep their state.
 
 ### D5: Device states and acknowledgement
 
@@ -461,6 +497,8 @@ notification log (`internal/notifylog`).
 | `segwatch.device_new` | A device enters state `new` in a watched segment whose randomised-MAC mode allows it (D3). Once per `(segment, MAC)` episode; an episode ends only when the row is pruned |
 | `segwatch.digest` | The hourly digest of held `segwatch.device_new` messages: counts per segment |
 | `segwatch.limit_reached` | D7, once per segment or source and episode |
+| `segwatch.source_flood` | D7, a source reaches its share of a segment; once per `(segment, source)` and episode |
+| `segwatch.baseline_incomplete` | D4, a baseline window closes incomplete; once per window |
 
 - **Immediate with a limit, then digest** (proposed): at most **5**
   `segwatch.device_new` messages per hour across all segments, the rest
@@ -628,8 +666,10 @@ server already holds; they are not copied into the directory table:
    ND-14 chain or be scheduled with it?
 9. **Notification limits.** 5 immediate messages per hour and the burst
    threshold of 10 per segment and hour: acceptable?
-10. **Baseline window.** 24 hours plus one complete read per source
-    (proposed), or longer (for example 7 days to catch weekly devices)?
+10. **Baseline window.** 24 hours plus one complete read per source,
+    closed as incomplete after at most 7 days (proposed), or longer
+    minimum (for example 7 days to catch weekly devices) with a longer
+    bound?
 
 ## Implementation steps
 
