@@ -1,0 +1,625 @@
+# ADR 0017: Segment watch (new devices per segment) and management address directory
+
+Status: **Proposed, 2026-11-30.** Awaiting the maintainer's answers to the
+open questions below; do not implement before that decision. Nothing here
+is implemented. Every statement about existing code carries a
+`file:line` reference checked on `main` on 2026-11-30 (commit `a1acde1b`);
+every assumption that could not be checked is marked *verify* and is
+checked in the ticket that implements it.
+
+History:
+
+- 2026-11-30: first draft from the maintainer's requirements (Axel, chat
+  2026-11-30): feature A "segment watch" and feature B "management address
+  directory".
+
+## Context
+
+The maintainer wants two things:
+
+- **A. Segment watch.** When a new device appears in a network segment,
+  NOS shows it in Ops: as a finding "new device in segment <segment>" and
+  in a list per segment, with an admin acknowledgement and a notification.
+  Sources are the neighbor tables of managed hosts and the tables of
+  switches and firewalls. No active scanning.
+- **B. Management address directory.** One page that lists every
+  management address and its function, filled automatically from what NOS
+  knows and by hand for everything else, so the admin no longer has to
+  look up which address a controller, a camera recorder or a switch has.
+
+### What exists on `main` (checked 2026-11-30)
+
+**Host neighbor tables (ADR 0009 D1, `net.facts`).**
+
+- `net.facts` is a built-in read-only action on the read-lease allowlist
+  (`internal/permit/lease.go:92-94`). It returns `ip -j neigh` and
+  `ip -j -6 neigh` as sections `neigh` and `neigh6`
+  (`internal/executions/actions/netfacts/decode.go:82`, spec 09
+  `v23-09-06`).
+- The parser yields per entry the IP, the interface (`Dev`), the MAC and
+  the NUD states (`internal/netfacts/neigh.go:13-27`). An incomplete
+  table is flagged (`internal/netfacts/neigh.go:75-80`) and must never be
+  shown as complete.
+- `internal/trafficingest` turns neighbor entries into observed endpoints
+  of ADR 0009 D2 (`internal/trafficingest/extract.go:159-165`). It drops
+  entries in state `FAILED` or `INCOMPLETE`
+  (`internal/trafficingest/hops.go:78-88`) and MACs that are multicast or
+  all-zero (`internal/trafficingest/hops.go:59-73`). Locally administered
+  (randomised) MACs are **kept** and not flagged.
+- The traffic store holds endpoints with MAC, addresses, VLAN, OUI (six
+  hex digits only, no vendor name), first and last seen and the reporters
+  (`internal/trafficstore/endpoints.go:34-97`; OUI derivation at
+  `internal/trafficstore/endpoints.go:204`). Bounds: 100,000 endpoints,
+  5,000 per reporter (`internal/trafficstore/store.go:80-83`). Endpoints
+  not seen for 21 days are **deleted**
+  (`internal/trafficstore/store.go:306-307`), so a device that returns
+  after three weeks looks new again there.
+- `net.facts` also carries the host's own `lldpcli` output, but it is kept
+  as raw, unparsed bytes (`internal/executions/actions/netfacts/decode.go:136-141`).
+- PVE guest NICs (bridge, VLAN tag, MAC) are stored from the PVE collector
+  (`internal/trafficstore/guestnics.go:70-73`).
+
+**Network device reads (ADR 0010).**
+
+- The typed read set is a closed proto enum
+  (`proto/nebula/executor/v1/executor.proto:4052-4066`): CBS version,
+  VLANs, interfaces, **MAC table** (`NET_DEVICE_READ_CBS_MAC_TABLE`),
+  **LLDP** (`NET_DEVICE_READ_CBS_LLDP`); PAN-OS zones, objects, security
+  rules, NAT rules, hit counts. **There is no PAN-OS ARP read and no
+  DHCP lease read.**
+- Contract types exist for MAC entries and LLDP neighbors
+  (`internal/netdevcontract/observation.go:282-287`, `:307-314`) with
+  limits of 8,192 MAC entries and 1,024 LLDP neighbors per device
+  (`internal/netdevcontract/limits.go:51-55`). The PAN-OS part of an
+  observation has only `FirewallPolicy` and `HitCounts`
+  (`internal/netdevcontract/observation.go:463-464`). Datasets carry
+  `available`, `incomplete` (over limit, never a deletion) and
+  `unavailable` with a fixed reason
+  (`internal/netdevcontract/observation.go:30-58`).
+- Parsers for CBS output exist: `ParseMACTable`
+  (`internal/cbsparse/mactable.go:91`), `ParseLLDPNeighbors`
+  (`internal/cbsparse/lldp.go:125`).
+- The executor RPC `ReadNetDevice` authorises the read and then answers
+  `Unimplemented` (`internal/executor/netdev_read.go:112`, ND-14). **No
+  device data reaches NOS today.**
+- The decided path is the collector spool (ADR 0010 amendment
+  2026-11-21, variant 1): `internal/netdevcollect` polls with a 15-minute
+  floor (`internal/netdevcollect/poll.go:31`), the server imports the
+  spool from `/var/lib/nebula/netdev` (`cmd/nebula-server/netdev.go:39`).
+- The server store keeps current MAC and LLDP tables
+  (`internal/netdevinventory/current.go:34`, `:76`; read kinds at
+  `internal/netdevinventory/store.go:56-62`) and marks datasets stale
+  (`internal/netdevinventory/store.go:970`). `trafficingest.SwitchEndpoints`
+  already maps dynamic MAC entries on edge ports to observed endpoints,
+  read only (`internal/trafficingest/netdev.go:129`).
+
+**Management addresses NOS already holds.**
+
+| Object | Where | Server can read it today |
+| --- | --- | --- |
+| Managed host endpoints | `inventory.Host.Endpoints` (`internal/inventory/inventory.go:65`) | Yes |
+| Network device management endpoints | Executor registry, shown via `NetDevRegistryEntry.Endpoints` (`internal/web/ui/netdev.go:105-117`) | Yes, on the admin-only device pages |
+| Network device reported management addresses | `netdevcontract.Facts.ManagementAddresses` (`internal/netdevcontract/observation.go:200`) | Only once device reads exist (ND-14) |
+| PVE remote endpoints | `pvecontract.Remote.Endpoints` (`internal/pvecontract/remote.go:52`); the server-side `pveinventory.Remote` has no endpoint field (`internal/pveinventory/store.go:147-156`) | *verify* how the server learns them (registry read like network devices, or not at all) |
+| IPAM assets | `ipam.Asset.Addresses` with `Kind` (`internal/ipam/ipam.go:76-85`) | Yes |
+| NOS server and executor | Server configuration (public origin, listen addresses) | *verify* the exact fields in `internal/serverconfig` |
+
+**UI, roles and notifications.**
+
+- The admin rule of every admin-only page is "the session holds the
+  executor's privileged session" (`cmd/nebula-server/vuln.go:603-619`).
+  The network device pages answer admins only
+  (`cmd/nebula-server/netdev.go:30-32`, `internal/web/ui/netdev.go:538-556`).
+- "Ops" today is the admin-only tab of the assistant panel of ADR 0016
+  D11 (`GET /assistant/ops`, `internal/web/ui/assistant.go:243`; admin
+  rule wired in `cmd/nebula-server/ops_assistant.go:276-283`). Its backend
+  is the notes store of the ops agent.
+- The finding store of ADR 0011 holds Hermes vulnerability findings only
+  (ADR 0011 D2, "There is one finding store (Hermes)"); it has no place
+  for a device sighting.
+- Other relevant pages: `GET /network` (IPAM, `internal/web/ui/ui.go:701`)
+  and `GET /notifications` (notification log, `internal/web/ui/ui.go:613`).
+- The server notifier has per-family gates with an hourly limit and an
+  hourly digest, for example ten integrity messages per hour
+  (`internal/notify/integrity.go:60-62`), and the notification log keeps
+  at most 5,000 entries (`internal/notifylog/notifylog.go:46`).
+- An approved deep-link pattern for device web UIs exists
+  (`netdevDeepLink`, `internal/web/ui/netdev.go:479-513`): IP literal,
+  scheme `https` or `http` only, built by NOS.
+- The newest server migration is `0059_netdev_device_block.sql`
+  (`internal/serverdb/migrations/`); the next number is taken by the
+  implementing ticket.
+
+## Guard rails
+
+| # | Guard rail |
+| --- | --- |
+| G1 | **Read only.** Both features only read data NOS already collects or new typed **read** methods of ADR 0010. Nothing blocks, quarantines, shuts a port, edits a DHCP server or a firewall |
+| G2 | **No new write rights for the server and no new executor write RPC.** A new executor **read** method is protected follow-up work (proto, executor) and is marked so in the steps |
+| G3 | **No active scanning.** Segment watch never starts an Nmap sweep, a ping sweep, an ARP probe or the discovery job (ADR 0009 D1: "The traffic map never triggers scans on its own" applies here too) |
+| G4 | **Everything seen is untrusted** (spec 09): MACs, addresses, DHCP hostnames, LLDP names. Bounded, validated, rendered as text; device-supplied text never enters a notification |
+| G5 | **Incomplete or stale data never means "gone".** A missing sighting only stops updating "last seen"; NOS never reports a device as removed |
+| G6 | **Nothing is inferred into inventory.** No IPAM asset, managed host, placement or segment is created by a sighting. Promotion stays the existing explicit flows |
+| G7 | **No LLM.** Segment watch data and the directory are not in the ops agent projection (ADR 0016 D4 already excludes addresses and topology) |
+
+## Decisions, feature A: segment watch
+
+### D1: Sources, what exists and what is new
+
+| # | Source | Data used | Status on `main` | New work |
+| --- | --- | --- | --- | --- |
+| S1 | Managed host neighbor tables (`net.facts` `neigh`, `neigh6`) | IP, interface, MAC, NUD state | Read, parsed and ingested (`internal/netfacts/neigh.go:94`, `internal/trafficingest/extract.go:159`) | Segment mapping and the watch store only; no new host read |
+| S2 | PVE guest NICs | MAC, bridge, VLAN tag | Stored (`internal/trafficstore/guestnics.go:70-73`) | Used for segment mapping and as "known" annotation, not as a sighting source |
+| S3 | Switch MAC address table (CBS) | VLAN, MAC, port, type | Enum, contract, parser and store exist; **device I/O missing** (`internal/executor/netdev_read.go:112`, ND-14) | None beyond ND-14; segment watch consumes `CurrentMACTables` |
+| S4 | Switch LLDP neighbors (CBS) | Local port, chassis ID, management address | Same as S3 | None beyond ND-14. Used as an annotation (what sits on the port), never as identity (ADR 0010 D4: LLDP is doubly untrusted) |
+| S5 | Firewall ARP table (PAN-OS) | Interface, IP, MAC | **Does not exist** (no enum value at `executor.proto:4052-4066`, no dataset at `observation.go:463-464`) | New typed read `NET_DEVICE_READ_PANOS_ARP`: proto, contract dataset with limits, `internal/panapi` parser, executor allowlist, collector schedule. **Protected** (proto, `internal/executor/`) |
+| S6 | Firewall DHCP leases (PAN-OS DHCP server) | MAC, IP, lease start and end, client hostname | **Does not exist** | New typed read `NET_DEVICE_READ_PANOS_DHCP_LEASES`, same path as S5. **Protected**. Only when the firewall is the DHCP server (*verify* in the lab facts of ND-03) |
+
+- S5 and S6 follow every ADR 0010 rule: LOW, device read lease, fixed
+  request built by the executor from no caller input (exact XML API
+  commands *verify*, for example `<show><arp><entry name='all'/></arp></show>`
+  and the DHCP server lease query), 1 MiB response cap
+  (`internal/netdevcontract/limits.go:98`), new count limits next to the
+  code (proposed: 8,192 ARP entries and 8,192 leases per device), the
+  `incomplete` and `unavailable` states, the 15-minute floor and stale
+  after three missed intervals.
+- A DHCP client hostname is chosen by the client, so it is **untrusted
+  twice** (like LLDP): bounded to 64 bytes, printable UTF-8, shown as text
+  labelled "reported by DHCP client", never used as identity, never in a
+  notification.
+- **CBS ARP** (`show arp` on layer-3 switches) and **host LLDP parsing**
+  are not proposed here; they add little for new-device detection.
+- **Coverage, stated plainly.** S1 only sees peers a managed host talked
+  to; S3 sees every MAC a switch learned in a VLAN; S5/S6 see what crosses
+  or asks the firewall. Without S3–S6 segment watch is a partial view, and
+  the page says which sources cover a segment.
+- Until ND-14 lands, segment watch runs on S1 alone. Nothing in this ADR
+  depends on the executor read path for S1.
+
+### D2: What a segment is and how a sighting maps to one
+
+**A segment is an admin-confirmed record** in the segment watch store:
+an ID, a name (≤ 64 bytes, admin text), and up to 16 match rules of
+these kinds:
+
+| Rule kind | Matches a sighting when | Typical source of the suggestion |
+| --- | --- | --- |
+| `prefix` | Its IP lies in the IPv4 or IPv6 prefix | IPAM network (`ipam.Network.Prefix`, `internal/ipam/ipam.go:94-101`), host interface prefixes (`net.facts` `addr`) |
+| `vlan` | A switch saw it in that VLAN ID, optionally on one named device | IPAM network VLAN (`internal/ipam/ipam.go:97`), switch VLAN list |
+| `host-if` | A managed host saw it on that interface | `net.facts` `addr` and `link` of the host |
+| `pve-bridge` | It is a PVE guest NIC on that bridge and tag | PVE guest NICs |
+
+- **Suggestions, never automatic segments.** NOS lists suggestions: one
+  per IPAM network (prefix plus VLAN), one per host interface prefix that
+  no IPAM network covers, one per PVE bridge and tag, one per switch VLAN
+  without an IPAM network. The admin confirms a suggestion (optionally
+  editing name and rules) or creates a segment by hand. This keeps the
+  ADR 0009 rule "placements are explicit and reviewed, never inferred".
+- **Watch is per segment and off by default.** Confirming a segment does
+  not start the watch; enabling it starts the baseline (D4).
+- **Mapping order for one sighting** (first hit wins):
+  1. layer 2 evidence of the source: a switch MAC entry's VLAN (`vlan`),
+     a host neighbor's interface (`host-if`), a PVE guest NIC (`pve-bridge`);
+  2. the sighting's IP by **longest** matching `prefix`;
+  3. otherwise the sighting goes to the pseudo-segment **Unassigned**
+     (per source), listed with a count, never notified.
+- Two segments with an equal-length prefix or the same VLAN on the same
+  device are a configuration conflict shown on the segment page; a
+  sighting that hits a conflict is mapped to both and flagged.
+- A host neighbor entry on an interface without a `host-if` rule and
+  whose IP is link-local (`fe80::/10`, `169.254.0.0/16`) is mapped through
+  the interface's own prefixes from the same `net.facts` result; if that
+  fails it is Unassigned.
+
+### D3: Device identity
+
+- **Key: `(segment ID, MAC)`.** The MAC is normalised to lowercase colon
+  form (as `ipam.NormalizeMAC`, `internal/ipam/ipam.go:169`). Multicast,
+  broadcast and all-zero MACs are dropped (the rule of
+  `internal/trafficingest/hops.go:59-73`). Sightings without a MAC
+  (routed peers, address-only sockets) are **not** tracked: they are not
+  layer-2 members of the segment.
+- **Addresses are attributes, not identity.** Each device row keeps its
+  current IPv4 and IPv6 addresses with first and last seen per address,
+  at most 16 per device (oldest by last seen dropped). An IP change
+  updates the row and the address history; it never creates a new
+  device. **IPv6 temporary (privacy) addresses** therefore never create
+  new devices; they only rotate through the bounded address list.
+- **Locally administered MACs** (bit `0x02` of the first octet set; phones
+  and laptops randomise per network) are flagged "randomised MAC". They
+  are still keyed by MAC, because NOS cannot tell a new randomised MAC
+  from a new device. Per segment the admin chooses how a new randomised
+  MAC is treated: `notify` (default) or `list-only` (listed, finding
+  shown, no notification). Q4 asks whether the default should be
+  `list-only` for client segments.
+- **One MAC on several segments** (a router interface MAC on many VLANs,
+  a host with bridged NICs, or a spoof): one row per segment. The page
+  shows "also seen in <segments>". A MAC that is new in segment B is a
+  new device in B even when it is acknowledged in A; the finding says
+  "known in segment A" so the admin can acknowledge quickly.
+- **Known by NOS.** A MAC that belongs to a managed host's own interface
+  (the traffic store owner rule, `internal/trafficstore/endpoints.go:74-78`),
+  a PVE guest NIC, an IPAM asset with that MAC (`internal/ipam/ipam.go:80`)
+  or a network device's own MAC is annotated "known: <object>" and
+  enters as `known` (D5) without a notification. The annotation is a
+  hint; it never links or edits the object.
+- **Same MAC on two switch ports at once** (from S3, different
+  non-uplink ports, `ipam.UplinkPorts` at `internal/ipam/netdev.go:168`)
+  is shown as a hint "MAC on several edge ports". It is not a spoofing
+  verdict.
+
+### D4: Baseline on first enable
+
+- Enabling the watch for a segment opens a **baseline window** per
+  `(segment, source)`: default 24 hours **and** at least one complete
+  (not `incomplete`, not stale) read from each source that covers the
+  segment, whichever ends later.
+- Every device first seen inside its source's baseline window is stored
+  in state `baseline`: listed, no finding, no notification.
+- A source that starts covering a segment later (for example switch
+  reads after ND-14, or a newly added host) gets its own baseline window
+  for that segment. A MAC first seen by such a source inside its window
+  is `baseline`, even if the segment's other sources are past theirs.
+  This prevents a flood when a switch with hundreds of MACs is added.
+- After the window a MAC not yet in the segment is `new`.
+- The admin can **re-baseline** a segment (audited): every `new` row
+  becomes `baseline`. Acknowledged rows keep their state.
+
+### D5: Device states and acknowledgement
+
+| State | Set by | Meaning |
+| --- | --- | --- |
+| `baseline` | D4 | Present when the watch started |
+| `new` | Segment watch | First seen after the baseline; this is the **finding** "new device in segment <segment>" |
+| `known` | Admin, or NOS for "known by NOS" (D3) | The admin knows this device |
+| `expected` | Admin | Not known individually but expected here (guests, a lab bench) |
+| `unknown` | Admin | Looked at, not identified; stays highlighted in red and counted |
+
+- Acknowledging is an admin action (admin rule of
+  `cmd/nebula-server/vuln.go:606`), one device or a selection on one
+  segment, with an optional note (≤ 256 bytes, printable UTF-8, no URL).
+  It is audited: user, segment, MAC, old and new state, note length and
+  SHA-256 (never the note text in the audit attribute, as ADR 0016 D14).
+- A state change writes only the segment watch store. It never edits IPAM,
+  inventory, a device, a firewall or a lease.
+- `known`, `expected` and `unknown` never expire by themselves. A row
+  pruned by retention (D7) and seen again later is `new` again.
+- Q3 asks whether a state change needs a fresh security-key assertion.
+  Proposed: **no** (the privileged session suffices), because the store
+  grants nothing and a wrong acknowledgement only hides a hint.
+
+### D6: Stale and incomplete source data
+
+- Each `(segment, source)` has a source state: `fresh`, `incomplete`
+  (last read cut at a limit or the `net.facts` table flagged incomplete)
+  or `stale` (no successful read within three intervals, as
+  `internal/netdevinventory/store.go:970` for devices; for hosts the
+  read-lease cadence).
+- An incomplete read may **add** sightings and update `last seen`; it never
+  removes anything. A stale source updates nothing.
+- **There is no "device gone" event or finding.** The page shows "last
+  seen" per device and per source. A filter "not seen for > N days"
+  exists, labelled with the source states of the segment, so "not seen"
+  is never shown on a segment whose sources are stale or incomplete
+  without that label.
+- A segment whose every source is stale shows "no current data" instead
+  of a device count.
+
+### D7: Storage, retention and limits
+
+- **Store:** new tables in `server.db` (one migration; `internal/serverdb/migrations/`,
+  number *verify*), package `internal/segwatchstore` (new):
+  segments with rules and watch settings; devices `(segment, MAC)` with
+  state, first and last seen, flags; per-device addresses; per-device
+  sources `(source kind, source ID)` with first and last seen; baseline
+  windows per `(segment, source)`. Device-supplied text (DHCP hostname,
+  LLDP system name of the port neighbor) is stored per source, bounded.
+- **Ingestion** is server-side and reads only stores that exist or that
+  ADR 0010 fills: after each `trafficingest` sync (S1), after each netdev
+  import pass (S3–S6), after each PVE import (S2). It makes no read of
+  its own and needs no new lease.
+- **Retention:** a device row not seen for **365 days** is deleted with its
+  addresses, sources and state; acknowledgements go with it. Admins may
+  shorten it per installation, never lengthen it (as ADR 0009 D3). Pruned
+  daily with injected time. Q6 asks for the value.
+- **Limits** (named constants next to the store code):
+
+  | Limit | Value |
+  | --- | --- |
+  | Segments | 256 |
+  | Rules per segment | 16 |
+  | Devices per segment | 4,096 |
+  | Devices in total | 65,536 |
+  | Addresses per device | 16 |
+  | Sources per device | 32 |
+  | New devices per source and segment per hour | 256 |
+
+- **Over a limit** the segment is marked `capped`: further new MACs are
+  counted, not stored, and the page says so; one notification
+  `segwatch.limit_reached` per segment and episode. A source that hits the
+  hourly limit is marked `flooding` and its further new sightings in that
+  hour are counted, not stored. This bounds a compromised host or an
+  attacker who sprays random MACs (T1).
+- **Backup:** the tables are part of `server.db` and therefore of the
+  age-encrypted instance backup (*verify* that the backup copies the
+  whole database). The MAC and address history is personal data in many
+  homes; it is never exported in clear text and has no API scope.
+
+### D8: OUI vendor table
+
+- **Embedded, never fetched at runtime.** A new package `internal/ouitable`
+  embeds a reduced table (24-bit OUI → vendor short name ≤ 32 bytes,
+  printable ASCII after normalisation) with `go:embed`. Lookup is a binary
+  search; no network access, no file read at runtime.
+- **Source:** the IEEE Registration Authority public listing of MA-L
+  assignments (`oui.csv`). MA-M and MA-S are out of v1 (the 24-bit prefix
+  then names the IEEE block, shown as such).
+- **Licence (*verify*, Q7).** The IEEE listing is public, but its terms of
+  redistribution must be checked before the data enters an AGPL
+  repository. Fallback: the `manuf` file of Wireshark (GPL-2.0-or-later,
+  compatible with AGPL-3.0-or-later by the "or later" clause; *verify*).
+  The chosen source, its licence text and the snapshot date go into a
+  `NOTICE` entry next to the data.
+- **Update:** a generator under `internal/ouitable/gen/` (run by hand,
+  never at build or runtime) turns a downloaded file into the embedded
+  table; the diff is reviewed like code. The page shows the table date.
+- A locally administered MAC shows "randomised MAC" instead of a vendor;
+  an unknown OUI shows "unknown vendor". The vendor name is a hint only.
+
+### D9: Where "Ops" shows it
+
+Options checked against the code:
+
+| Option | Fit | Problem |
+| --- | --- | --- |
+| Ops tab of ADR 0016 D11 (`internal/web/ui/assistant.go:243`) | The admin already looks there | Its backend is the ops agent notes store; a full device list in a side panel is cramped; D11 would change |
+| Findings pages (`/vulnerabilities`, ADR 0011) | "Finding" wording | The ADR 0011 store is Hermes vulnerability findings only (ADR 0011 D2); a sighting has no `vuln_id`, tier or closure path |
+| New page under Network | Room for per-segment lists, filters and acknowledgement | One more page |
+
+**Decision (proposed):**
+
+- A new admin-only page **`/network/segments`** ("Segment watch") with:
+  the segment list (name, rules, watch on/off, source states, counts per
+  state, `capped`); per segment the device list with MAC, IP(s), OUI
+  vendor, first seen, last seen, source(s), segment, state, flags
+  ("randomised MAC", "also seen in", "known: <object>"); filters by
+  state and by "not seen for > N days"; the acknowledgement form (D5);
+  the suggestion list and the segment editor (D2).
+- The **finding** "new device in segment <segment>" is the device row in
+  state `new`. The top of the page lists all `new` rows across segments
+  as the inbox.
+- The **Ops tab** gets one deterministic, server-rendered line: "N new
+  devices in M segments" with a link to `/network/segments?state=new`. It
+  comes from the segment watch store, not from the notes store, and works
+  without the ops agent. This amends ADR 0016 D11 (content of the Ops
+  tab); the separation of backends in D11 is unchanged (the Help tab
+  never reads the segment watch store).
+- Non-admins do not see the page or the Ops line; the page answers `404`
+  to them, as the Ops endpoints do.
+- Alternative (Q1): the full inbox inside the Ops tab, or a generic
+  "Findings" page for non-vulnerability findings (segment watch,
+  later others).
+
+### D10: Notifications
+
+Through the existing server notifier (`internal/notify`, ADR 0016 D10,
+spec 13): outbound only, plain-text templates, every message also in the
+notification log (`internal/notifylog`).
+
+| Event | Rule |
+| --- | --- |
+| `segwatch.device_new` | A device enters state `new` in a watched segment whose randomised-MAC mode allows it (D3). Once per `(segment, MAC)` episode; an episode ends only when the row is pruned |
+| `segwatch.digest` | The hourly digest of held `segwatch.device_new` messages: counts per segment |
+| `segwatch.limit_reached` | D7, once per segment or source and episode |
+
+- **Immediate with a limit, then digest** (proposed): at most **5**
+  `segwatch.device_new` messages per hour across all segments, the rest
+  held for the hourly `segwatch.digest` (the pattern of
+  `internal/notify/integrity.go:60-62`). A **burst rule**: when more than
+  10 devices become `new` in one segment within one hour, the further
+  ones of that segment go to the digest only, with one line "burst in
+  segment <segment>".
+- **Message content:** segment name (admin text), OUI vendor from the
+  embedded table or "randomised MAC", source kinds, time, NOS link. **No
+  IP, no MAC, no DHCP hostname, no LLDP name** in the message: the IP and
+  MAC describe the lab layout and leave the lab through Telegram; device
+  text can carry Markdown or links (spec 13 integrity rule). Q5 asks
+  whether the MAC may be added.
+- **Mute** per segment with expiry, like the per-host mute of spec 13.
+- The ADR 0016 D10 **daily digest** gains one count: new devices in the
+  last 24 hours.
+- A notification never triggers anything.
+
+## Decisions, feature B: management address directory
+
+### D11: Rows and sources
+
+One admin-only page **`/network/addresses`** ("Management addresses"),
+one table, each row:
+
+| Field | Rule |
+| --- | --- |
+| Address | IP literal (IPv4 or IPv6, canonical form), optional port |
+| Function | Text ≤ 128 bytes (auto rows: fixed NOS label, for example "Switch management", "Firewall web UI and API", "PVE API", "Managed host SSH", "NOS server") |
+| Segment | Segment of D2 by longest prefix, or none |
+| Object | Auto rows: link to the NOS object (device, host, PVE remote, IPAM asset) |
+| URL | Optional, D12 |
+| Note | Manual rows only, ≤ 1 KiB printable UTF-8 |
+| Source | `manual` or `auto:<kind>` with the object ID |
+| First / last confirmed | Auto rows: when the source last listed it |
+
+**Automatic rows** are computed when the page is rendered from what the
+server already holds; they are not copied into the directory table:
+
+| Kind | Source | Status |
+| --- | --- | --- |
+| `netdev` | Executor registry endpoints (`internal/web/ui/netdev.go:112-113`) | Exists |
+| `netdev-reported` | `Facts.ManagementAddresses` (`internal/netdevcontract/observation.go:200`) | After ND-14; device-reported, labelled so |
+| `host` | `inventory.Host.Endpoints` (`internal/inventory/inventory.go:65`); only IP-literal endpoints, a DNS name is shown as text without segment | Exists |
+| `pve` | PVE remote endpoints | *verify* (the server store has none, `internal/pveinventory/store.go:147-156`); if the server cannot read them without a protected change, this kind waits and the step says so |
+| `ipam` | IPAM assets of kind switch, firewall and similar with addresses (`internal/ipam/ipam.go:76-85`) | Exists; the kinds that count as "management" are fixed in code |
+| `nos` | NOS server public origin and executor host | *verify* the configuration fields |
+
+- LLDP management addresses (`internal/netdevcontract/observation.go:312`)
+  are device-supplied and doubly untrusted; they appear only as
+  **suggestions** ("seen via LLDP on <switch> port <port>") that the admin
+  may copy into a manual row. They are never auto rows.
+- **Stale automatic rows:** the server keeps, per `(kind, object, address)`,
+  the first and last time a source listed it (small table, same migration).
+  A row whose source no longer lists it is shown as "stale since <time>"
+  for 30 days, then dropped. A row whose source data is stale (device
+  dataset stale) is shown with "source stale", never as removed.
+- **Manual rows** are stored in `server.db` (new table, same or next
+  migration, package `internal/mgmtdir`): address, port, function,
+  segment override, URL, note, created and changed by and at. At most
+  2,048 manual rows. Never deleted automatically.
+- **Conflicts:** two rows (auto or manual) with the same address and port
+  but a different function are both shown with a "conflict" badge; the
+  page has a "conflicts only" filter. A manual row with the same address
+  as an auto row and the same function is shown as "confirmed by
+  <source>". Nothing is merged or edited automatically.
+- **Cross-link to feature A:** when segment watch has a sighting with the
+  row's address, the row shows the MAC and its last seen; when no watched
+  source saw the address for 30 days, a hint "not seen by segment watch".
+
+### D12: No credentials, safe links, no actions
+
+- **No credentials.** The page and the store have no credential field. A
+  URL with user info (`user:pass@`) is refused. A URL whose query has a
+  key matching `pass|pwd|token|key|secret|auth|session|sig` (case
+  insensitive) is refused. Function and note texts matching
+  `password|passwd|secret|token|api[-_ ]?key` followed by `=` or `:` are
+  refused with a message to use a password manager. The page states:
+  "Do not store credentials here."
+- **URL rules (manual rows):** parsed with `net/url`; scheme `http` or
+  `https` only (so `javascript:`, `data:`, `file:` and every other scheme
+  are refused); host required (IP literal or DNS name, no IDN in v1,
+  *verify*); no fragment; at most 512 bytes; printable ASCII only. It is
+  rendered through `html/template` as `<a href="…" rel="noopener noreferrer"
+  target="_blank">` with the full URL as visible text, so the admin sees
+  where it goes (spec 09 `v23-09-05`).
+- **Auto rows** get links only from NOS-built templates: network devices
+  through `netdevDeepLink` (`internal/web/ui/netdev.go:479`); other kinds
+  get no link unless a template is added in the implementing step.
+- **No fetch, no preview, no favicon, no reachability check** from this
+  page. The server never dials an address or URL from the directory.
+- **No NOS action** starts from the page: no SSH, no read, no lease, no
+  discovery, no prefilled operation form.
+
+### D13: Permissions and audit
+
+- **Read:** admins only (the admin rule of `cmd/nebula-server/vuln.go:606`),
+  the same as the network device pages
+  (`cmd/nebula-server/netdev.go:30-32`). The directory is a map of the
+  management plane; it is reconnaissance gold. Q2 offers "every
+  logged-in user may read".
+- **Write (manual rows):** admins only, audited: user, action
+  (create, change, delete), row ID, address, function, URL host, note
+  length and SHA-256. Proposed without a fresh assertion (Q3).
+- No API scope, no export, not in the ops agent projection, not in the
+  help assistant facts (G7).
+
+## Non-goals
+
+- **Active scanning** of any kind: Nmap sweeps, ping or ARP sweeps, port
+  probes, mDNS or SSDP queries. The maintainer chose passive sources only.
+  The existing approved discovery job (ADR 0009 D1) stays separate and is
+  never triggered by segment watch.
+- Blocking, quarantine, network access control, port shutdown, DHCP or
+  firewall changes.
+- "Device gone" alerts (G5).
+- Automatic IPAM assets, managed hosts, placements or segments (G6).
+- The passive sensor `nebula-echo` (ADR 0009 D1 tier 3), DHCP or TCP
+  fingerprinting, OS detection.
+- Alerts on new **connections** (ADR 0009 "later" list); this ADR is about
+  devices.
+- Device-supplied text in notifications.
+- Credentials, password vault, or "open session" buttons in the directory.
+- Any LLM use (G7).
+
+## Threats
+
+| # | Threat | Mitigation |
+| --- | --- | --- |
+| T1 | A compromised host or an attacker on a segment sprays random MACs (neighbor table, switch CAM) to flood findings and notifications | Per-source hourly limit and `flooding` flag, per-segment and total caps with `capped`, notification limit, burst rule and digest (D7, D10) |
+| T2 | An attacker clones the MAC of an acknowledged device | Stated limit: segment watch is not access control and cannot see a clone. Hints only: "MAC on several edge ports", address change history |
+| T3 | Hostile device text (DHCP hostname, LLDP system name) attacks the browser or a chat client | Spec 09: bounded, printable UTF-8, escaped text; never a link; never in a notification (D10) |
+| T4 | A compromised host invents neighbors to make an attacker device look `known` | `known` comes only from NOS objects or an admin, never from a reporter's claim; every sighting shows its source |
+| T5 | Lab layout leaks through notifications | No IP, MAC or device text in messages; segment name and vendor only (D10) |
+| T6 | Script or phishing link in the directory | Scheme allowlist, no user info, visible URL text, `noopener noreferrer`, admin-only writes, audit (D12) |
+| T7 | Credentials stored in the directory | No field for them; user info and secret-like query keys refused; text pattern check; page warning (D12) |
+| T8 | Directory used as a target list by a non-admin | Admin-only read, no API, no export (D13) |
+| T9 | Stale or incomplete reads presented as "device removed" | G5, D6 |
+| T10 | New firewall reads expose more than ARP and leases | Typed read, fixed request, reduced contract fields only (D1); same redaction and limits as ADR 0010 |
+| T11 | A compromised server hides new devices or forges acknowledgements | Stated limit: segment watch is advisory and server-side; it grants nothing, so a forged state gains nothing beyond hiding a hint |
+
+## Open questions for the maintainer
+
+1. **Ops placement.** New page `/network/segments` plus one count line in
+   the Ops tab (proposed), or the full inbox in the Ops tab, or a generic
+   "Findings" page for non-vulnerability findings?
+2. **Directory read access.** Admins only (proposed), or every logged-in
+   user may read and only admins edit?
+3. **Assertions.** Acknowledging devices and editing directory rows with
+   the privileged session only (proposed), or with a fresh security-key
+   assertion per change?
+4. **Randomised MACs.** Default `notify` for every segment (proposed), or
+   `list-only` by default and `notify` opt-in per segment?
+5. **Notification content.** Segment name and vendor only (proposed), or
+   also the MAC (or its last three octets)? IP addresses stay out in
+   either case?
+6. **Retention.** 365 days after last seen (proposed), or shorter (for
+   example 180 days)?
+7. **OUI source.** IEEE `oui.csv` if its terms allow redistribution, else
+   the Wireshark `manuf` file? Is embedding about 1 MiB of vendor data in
+   the server binary acceptable?
+8. **Firewall reads.** Is the firewall the DHCP server for the watched
+   segments (S6 only makes sense then)? Should S5/S6 wait for the full
+   ND-14 chain or be scheduled with it?
+9. **Notification limits.** 5 immediate messages per hour and the burst
+   threshold of 10 per segment and hour: acceptable?
+10. **Baseline window.** 24 hours plus one complete read per source
+    (proposed), or longer (for example 7 days to catch weekly devices)?
+
+## Implementation steps
+
+Each row is one PR. **P** = touches a protected path and needs a
+maintainer review. All steps after SW-01 start only after this ADR is
+accepted and the spec revision (SW-02) is merged.
+
+| Step | Content | Paths | Depends on | P |
+| --- | --- | --- | --- | --- |
+| SW-01 | This ADR (Proposed) | `docs/adr/0017-segment-watch.md` | – | yes |
+| SW-02 | Spec revision: segments, device states, retention, limits (spec 03, 12); sighting and directory input rules (spec 09); events `segwatch.*` and daily digest count (spec 13); threat model rows T1–T11; ADR 0016 D11 amendment (Ops line) | `docs/spec/`, `docs/threat-model.md`, `docs/adr/0016-ops-agent.md` | SW-01 accepted | yes |
+| SW-03 | OUI table: generator, embedded reduced table, lookup, `NOTICE` entry | `internal/ouitable/` (new), `NOTICE` (*verify* location) | Q7 | no |
+| SW-04 | Segment model library: rules, mapping order, longest prefix, conflicts, MAC rules (multicast, randomised), baseline windows, state machine; pure, table tests and fuzz | `internal/segwatch/` (new) | SW-02 | no |
+| SW-05 | Store and migration: segments, devices, addresses, sources, baselines, caps, retention prune with injected time | `internal/segwatchstore/` (new), `internal/serverdb/migrations/` | SW-04 | no |
+| SW-06 | Ingestion S1 and S2: after `trafficingest` sync and PVE import; source states, incomplete never removes | `internal/segwatch/`, `cmd/nebula-server/` (wiring file) | SW-05 | no |
+| SW-07 | Ingestion S3 and S4 from `netdevinventory` current tables (tested with store fixtures; real data after ND-14) | `internal/segwatch/` | SW-05 | no |
+| SW-08 | Page `/network/segments`: suggestions, segment editor, device lists, filters, acknowledgement with audit, 404 for non-admins | `internal/web/ui/`, templates, `cmd/nebula-server/` | SW-06 | no |
+| SW-09 | Notifications: gate with hourly limit, burst rule, digest, mute per segment, notification log entries, daily digest count | `internal/notify/`, `internal/opsdigest/` (*verify*) | SW-06 | no |
+| SW-10 | Ops tab count line | `internal/web/ui/assistant.go`, templates | SW-08, SW-02 | no |
+| SW-11 | PAN-OS ARP and DHCP lease reads: enum values, contract datasets and limits, `internal/panapi` parsers with fixtures and fuzz, executor allowlist, collector schedule, `netdevinventory` read kinds | `proto/`, `internal/executor/`, `internal/netdevcontract/`, `internal/panapi/`, `internal/netdevcollect/`, `internal/netdevinventory/` | ND-14 real reads, ND-07, Q8 | yes |
+| SW-12 | Ingestion S5 and S6 | `internal/segwatch/` | SW-11, SW-05 | no |
+| SW-13 | Directory store and migration: manual rows, auto-row seen table, validation (URL, credential patterns, lengths) | `internal/mgmtdir/` (new), `internal/serverdb/migrations/` | SW-02 | no |
+| SW-14 | Directory auto sources: netdev registry, hosts, IPAM, NOS; PVE only if readable without a protected change (else a follow-up note) | `internal/mgmtdir/`, `cmd/nebula-server/` | SW-13 | no |
+| SW-15 | Directory page `/network/addresses`: table, conflicts, stale, suggestions from LLDP, edit forms with audit, safe links | `internal/web/ui/`, templates | SW-14 | no |
+| SW-16 | Security and browser tests: MAC flood caps, hostile DHCP and LLDP names, URL schemes, user info, 404 for non-admins, no device text in notifications | `test/security/`, `test/browser/` | SW-08, SW-09, SW-15 | yes |
+| SW-17 | Operator documentation and handbook (English and German) | `docs/operator/`, `docs/handbook/` | SW-08, SW-15 | no |
+
+SW-03, SW-04 and SW-13 have no dependency on each other and can run in
+parallel. SW-11 is the only step that adds an executor read method; it
+adds no write method.
+
+## Consequences
+
+- NOS gains a passive view of who joins a segment, built on data it
+  already reads, and a single place to look up management addresses.
+- Without switch reads (ND-14) segment watch sees only peers of managed
+  hosts; the page says so per segment.
+- The server stores a year of MAC and address history per watched segment;
+  this is personal data in many homes and is admin-only, bounded and
+  backed up encrypted.
+- About 1 MiB of embedded vendor data and a manual update routine for it.
+- No new dependency. No change to `internal/permit/`, no new executor
+  write RPC; one protected step (SW-11) adds two typed read methods.
