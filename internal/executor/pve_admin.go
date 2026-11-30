@@ -497,12 +497,17 @@ func pveImageScopeOf(s executordb.PveImagePrepare) PveImagePrepareScope {
 	return PveImagePrepareScope{Storages: slices.Clone(s.Storages), Pool: s.Pool, MinVMID: s.MinVMID, MaxVMID: s.MaxVMID}
 }
 
-// stored is the registry form of s.
-func (s PveImagePrepareScope) stored() executordb.PveImagePrepare {
+// registryScope is the registry form of s, storage IDs sorted; its
+// String is the nonsecret audit form. (No String method on the executor
+// type: test/security's read-path guard resolves calls by name inside
+// this package, and a new String would capture the read path's calls.)
+func (s PveImagePrepareScope) registryScope() executordb.PveImagePrepare {
 	if !s.enabled() {
 		return executordb.PveImagePrepare{}
 	}
-	return executordb.PveImagePrepare{Storages: slices.Clone(s.Storages), Pool: s.Pool, MinVMID: s.MinVMID, MaxVMID: s.MaxVMID}
+	storages := slices.Clone(s.Storages)
+	slices.Sort(storages)
+	return executordb.PveImagePrepare{Storages: storages, Pool: s.Pool, MinVMID: s.MinVMID, MaxVMID: s.MaxVMID}
 }
 
 // enabled reports whether any field of s is set.
@@ -565,13 +570,6 @@ func (s PveImagePrepareScope) covers(old PveImagePrepareScope) bool {
 		return false
 	}
 	return true
-}
-
-// String is the nonsecret audit form of s (see executordb.PveImagePrepare).
-func (s PveImagePrepareScope) String() string {
-	st := s.stored()
-	slices.Sort(st.Storages)
-	return st.String()
 }
 
 // admitsVMID reports whether vmid lies in the enabled VMID range of s.
@@ -963,7 +961,7 @@ func (a *PveAdmin) AddRemote(ctx context.Context, in PveAddRemote) (executordb.P
 		}
 		creds.ActionRef, creds.ActionVersion = actionID, actionVersion
 	}
-	rm, err := a.DB.AddRemoteWithImagePrepare(remote, creds, in.ImagePrepare.stored(), in.By)
+	rm, err := a.DB.AddRemoteWithImagePrepare(remote, creds, in.ImagePrepare.registryScope(), in.By)
 	if err != nil {
 		a.compensateVault(readID, readVersion)
 		if creds.ActionRef != "" {
@@ -1218,7 +1216,7 @@ func (a *PveAdmin) SetImagePrepare(ctx context.Context, in PveSetImagePrepare) (
 		return executordb.PveRemote{}, fmt.Errorf("executor: pve image prepare: %w: %s is removed", executordb.ErrRemoteState, in.RemoteID)
 	}
 	old := rm.ImagePrepare
-	next := in.Scope.stored()
+	next := in.Scope.registryScope()
 	if in.Scope.covers(pveImageScopeOf(old)) || rm.Credentials.ActionRef == "" {
 		// Widened, unchanged or without an action token: nothing to check.
 		out, err := a.DB.SetRemoteImagePrepare(rm, next, false, in.By)

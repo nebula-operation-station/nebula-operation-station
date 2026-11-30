@@ -244,8 +244,8 @@ func TestPveImagePrepareNarrowWithdrawsTokenWithTooManyPrivileges(t *testing.T) 
 			if err != nil {
 				t.Fatal(err)
 			}
-			if rm.ImagePrepare.String() != tc.scope.String() {
-				t.Fatalf("stored scope %q, want %q", rm.ImagePrepare.String(), tc.scope.String())
+			if want := tc.scope.registryScope().String(); rm.ImagePrepare.String() != want {
+				t.Fatalf("stored scope %q, want %q", rm.ImagePrepare.String(), want)
 			}
 			if rm.Credentials.ActionRef != "" || rm.Credentials.ActionVersion != 0 || rm.Credentials.ReadRef == "" {
 				t.Fatalf("action token not withdrawn: %+v", rm.Credentials)
@@ -322,7 +322,7 @@ func TestPveImagePrepareNarrowLockedVaultChangesNothing(t *testing.T) {
 		t.Fatalf("err = %v, want vault.ErrLocked", err)
 	}
 	rm, _, _ := e.db.GetRemote("lab-pve")
-	if rm.Credentials.ActionRef == "" || rm.ImagePrepare.String() != imgScope.String() {
+	if rm.Credentials.ActionRef == "" || rm.ImagePrepare.String() != imgScope.registryScope().String() {
 		t.Fatalf("locked vault changed the remote: %+v %q", rm.Credentials, rm.ImagePrepare.String())
 	}
 }
