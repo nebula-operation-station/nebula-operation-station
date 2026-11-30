@@ -408,6 +408,14 @@ these kinds:
   addresses, sources and state; acknowledgements go with it. Admins may
   shorten it per installation, never lengthen it (as ADR 0009 D3). Pruned
   daily with injected time. Q6 asks for the value.
+- **Shorter retention for unconfirmed rows:** a row that was never
+  acknowledged (state `new` or `baseline`) **and** was only ever reported
+  by one source is deleted **30 days** after its last sighting
+  (`UnconfirmedRetention`, named constant). Random MACs sprayed by one
+  reporter are therefore gone after a month, not a year. When such a row
+  was `new`, the segment keeps a counter "N unacknowledged devices
+  expired" with the time of the last expiry, shown in the inbox for 30
+  days, so the finding does not vanish without trace.
 - **Limits** (named constants next to the store code):
 
   | Limit | Value |
@@ -419,13 +427,46 @@ these kinds:
   | Addresses per device | 16 |
   | Sources per device | 32 |
   | New devices per source and segment per hour | 256 |
+  | Unconfirmed rows per source and segment (share of the segment cap) | 1,024 (25 % of 4,096) |
 
 - **Over a limit** the segment is marked `capped`: further new MACs are
   counted, not stored, and the page says so; one notification
   `segwatch.limit_reached` per segment and episode. A source that hits the
   hourly limit is marked `flooding` and its further new sightings in that
-  hour are counted, not stored. This bounds a compromised host or an
-  attacker who sprays random MACs (T1).
+  hour are counted, not stored.
+- **Per-source share.** Unconfirmed rows (state `new` or `baseline`, never
+  acknowledged) whose only source is one `(source kind, source ID)` count
+  against that source's share of the segment: at most **1,024**
+  (`MaxUnconfirmedPerSource`, a quarter of the segment cap). A source at
+  its share is marked `flooding` for that segment until the admin acts
+  (below) or its rows expire: its further new MACs in that segment are
+  counted, not stored, while every other source can still add rows up to
+  the segment cap. One compromised reporter can thus fill at most a
+  quarter of a segment, and at 256 per hour needs four hours for it.
+- **Flood finding.** Reaching the share is a segment-level finding
+  "source <source> flooding" (inbox and Ops line, as the baseline finding
+  of D4) and one notification `segwatch.source_flood` per
+  `(segment, source)` and episode (D10). The finding names the source
+  kind and the NOS object (host or device name from NOS records), never
+  device-supplied text.
+- **Admin source purge.** On the segment page the admin can **purge a
+  source** for that segment (admin rule of
+  `cmd/nebula-server/vuln.go:606`, audited: user, segment, source kind
+  and ID, number of rows deleted, number of source links removed):
+  - every unconfirmed row whose only source is that source is deleted
+    with its addresses;
+  - on every other row, that source's link (first and last seen per
+    source) is removed; acknowledged rows keep their state;
+  - the source's `flooding` mark and the flood finding are cleared;
+  - optionally the source is **paused** for the segment (its sightings are
+    ignored, shown as "paused by <admin> at <time>") until the admin
+    resumes it (audited). Pausing never touches the host or device.
+- **Segment reset.** The admin can also clear the `capped` mark by
+  purging sources or by re-baselining (D4); neither deletes acknowledged
+  rows. This bounds a compromised host or an attacker who sprays random
+  MACs (T1): the per-source share keeps room for the other sources, the
+  findings make the flood visible, the purge removes its rows at once, and
+  the 30-day retention removes them anyway.
 - **Backup:** the tables are part of `server.db` and therefore of the
   age-encrypted instance backup (*verify* that the backup copies the
   whole database). The MAC and address history is personal data in many
@@ -473,15 +514,23 @@ Options checked against the code:
   the suggestion list and the segment editor (D2).
 - The **finding** "new device in segment <segment>" is the device row in
   state `new`. The top of the page lists all `new` rows across segments
-  as the inbox.
+  as the inbox, preceded by the segment-level findings "baseline
+  incomplete" (D4) and "source <source> flooding" (D7), the group of
+  `unconfirmed baseline` rows (D4) and the "unacknowledged devices
+  expired" counters (D7).
 - The **Ops tab** gets one deterministic, server-rendered line: "N new
-  devices in M segments" with a link to `/network/segments?state=new`. It
+  devices in M segments" (plus "K segment findings" when D4 or D7
+  findings are open) with a link to `/network/segments?state=new`. It
   comes from the segment watch store, not from the notes store, and works
   without the ops agent. This amends ADR 0016 D11 (content of the Ops
   tab); the separation of backends in D11 is unchanged (the Help tab
   never reads the segment watch store).
-- Non-admins do not see the page or the Ops line; the page answers `404`
-  to them, as the Ops endpoints do.
+- Non-admins do not see the page or the Ops line. Every segment watch
+  endpoint (GET and POST) answers **`403`** to a session without the admin
+  role, as the network device pages do
+  (`internal/web/ui/netdev.go:541`, `:552`); the same holds for the
+  directory of D11–D13. The Ops line is simply not rendered for
+  non-admins.
 - Alternative (Q1): the full inbox inside the Ops tab, or a generic
   "Findings" page for non-vulnerability findings (segment watch,
   later others).
@@ -598,7 +647,8 @@ server already holds; they are not copied into the directory table:
 
 - **Read:** admins only (the admin rule of `cmd/nebula-server/vuln.go:606`),
   the same as the network device pages
-  (`cmd/nebula-server/netdev.go:30-32`). The directory is a map of the
+  (`cmd/nebula-server/netdev.go:30-32`), and like them it answers `403`
+  to non-admins (D9). The directory is a map of the
   management plane; it is reconnaissance gold. Q2 offers "every
   logged-in user may read".
 - **Write (manual rows):** admins only, audited: user, action
@@ -629,7 +679,7 @@ server already holds; they are not copied into the directory table:
 
 | # | Threat | Mitigation |
 | --- | --- | --- |
-| T1 | A compromised host or an attacker on a segment sprays random MACs (neighbor table, switch CAM) to flood findings and notifications | Per-source hourly limit and `flooding` flag, per-segment and total caps with `capped`, notification limit, burst rule and digest (D7, D10) |
+| T1 | A compromised host or an attacker on a segment sprays random MACs (neighbor table, switch CAM) to flood findings and notifications | Per-source hourly limit and per-source share of 1,024 unconfirmed rows per segment, both with the `flooding` mark; flood finding and `segwatch.source_flood`; admin source purge and pause with audit; 30-day retention for unconfirmed single-source rows; per-segment and total caps with `capped`; notification limit, burst rule and digest (D7, D10). Residual: one compromised reporter can still fill its share and hide new devices it alone would have reported, until the admin purges or pauses it |
 | T2 | An attacker clones the MAC of an acknowledged device | Stated limit: segment watch is not access control and cannot see a clone. Hints only: "MAC on several edge ports", address change history |
 | T3 | Hostile device text (DHCP hostname, LLDP system name) attacks the browser or a chat client | Spec 09: bounded, printable UTF-8, escaped text; never a link; never in a notification (D10) |
 | T4 | A compromised host invents neighbors to make an attacker device look `known` | `known` comes only from NOS objects or an admin, never from a reporter's claim; every sighting shows its source |
@@ -683,10 +733,10 @@ accepted and the spec revision (SW-02) is merged.
 | SW-02 | Spec revision: segments, device states, retention, limits (spec 03, 12); sighting and directory input rules (spec 09); events `segwatch.*` and daily digest count (spec 13); threat model rows T1–T11; ADR 0016 D11 amendment (Ops line) | `docs/spec/`, `docs/threat-model.md`, `docs/adr/0016-ops-agent.md` | SW-01 accepted | yes |
 | SW-03 | OUI table: generator, embedded reduced table, lookup, `NOTICE` entry | `internal/ouitable/` (new), `NOTICE` (*verify* location) | Q7 | no |
 | SW-04 | Segment model library: rules, mapping order, longest prefix, conflicts, MAC rules (multicast, randomised), baseline windows, state machine; pure, table tests and fuzz | `internal/segwatch/` (new) | SW-02 | no |
-| SW-05 | Store and migration: segments, devices, addresses, sources, baselines, caps, retention prune with injected time | `internal/segwatchstore/` (new), `internal/serverdb/migrations/` | SW-04 | no |
+| SW-05 | Store and migration: segments, devices, addresses, sources, baselines with the 7-day bound, caps and per-source share, source purge and pause, retention prune (365 days, 30 days for unconfirmed single-source rows) with injected time | `internal/segwatchstore/` (new), `internal/serverdb/migrations/` | SW-04 | no |
 | SW-06 | Ingestion S1 and S2: after `trafficingest` sync and PVE import; source states, incomplete never removes | `internal/segwatch/`, `cmd/nebula-server/` (wiring file) | SW-05 | no |
 | SW-07 | Ingestion S3 and S4 from `netdevinventory` current tables (tested with store fixtures; real data after ND-14) | `internal/segwatch/` | SW-05 | no |
-| SW-08 | Page `/network/segments`: suggestions, segment editor, device lists, filters, acknowledgement with audit, 404 for non-admins | `internal/web/ui/`, templates, `cmd/nebula-server/` | SW-06 | no |
+| SW-08 | Page `/network/segments`: suggestions, segment editor, device lists, filters, acknowledgement with audit, baseline and flood findings, source purge and pause with audit, 403 for non-admins | `internal/web/ui/`, templates, `cmd/nebula-server/` | SW-06 | no |
 | SW-09 | Notifications: gate with hourly limit, burst rule, digest, mute per segment, notification log entries, daily digest count | `internal/notify/`, `internal/opsdigest/` (*verify*) | SW-06 | no |
 | SW-10 | Ops tab count line | `internal/web/ui/assistant.go`, templates | SW-08, SW-02 | no |
 | SW-11 | PAN-OS ARP and DHCP lease reads: enum values, contract datasets and limits, `internal/panapi` parsers with fixtures and fuzz, executor allowlist, collector schedule, `netdevinventory` read kinds | `proto/`, `internal/executor/`, `internal/netdevcontract/`, `internal/panapi/`, `internal/netdevcollect/`, `internal/netdevinventory/` | ND-14 real reads, ND-07, Q8 | yes |
@@ -694,7 +744,7 @@ accepted and the spec revision (SW-02) is merged.
 | SW-13 | Directory store and migration: manual rows, auto-row seen table, validation (URL, credential patterns, lengths) | `internal/mgmtdir/` (new), `internal/serverdb/migrations/` | SW-02 | no |
 | SW-14 | Directory auto sources: netdev registry, hosts, IPAM, NOS; PVE only if readable without a protected change (else a follow-up note) | `internal/mgmtdir/`, `cmd/nebula-server/` | SW-13 | no |
 | SW-15 | Directory page `/network/addresses`: table, conflicts, stale, suggestions from LLDP, edit forms with audit, safe links | `internal/web/ui/`, templates | SW-14 | no |
-| SW-16 | Security and browser tests: MAC flood caps, hostile DHCP and LLDP names, URL schemes, user info, 404 for non-admins, no device text in notifications | `test/security/`, `test/browser/` | SW-08, SW-09, SW-15 | yes |
+| SW-16 | Security and browser tests: MAC flood caps and per-source share, hostile DHCP and LLDP names, URL schemes, user info, credential query keys, 403 for non-admins, no device text in notifications, vendor names limited to the D8 character set | `test/security/`, `test/browser/` | SW-08, SW-09, SW-15 | yes |
 | SW-17 | Operator documentation and handbook (English and German) | `docs/operator/`, `docs/handbook/` | SW-08, SW-15 | no |
 
 SW-03, SW-04 and SW-13 have no dependency on each other and can run in
