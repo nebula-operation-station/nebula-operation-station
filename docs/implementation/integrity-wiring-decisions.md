@@ -46,6 +46,17 @@ Work that follows from the decisions (moved here from section 3.1 on
   `internal/executorclient/` (both unprotected; the executor is not changed).
   Test: `httptest` server returns the executor status; a failing executor call shows
   "unavailable", not "ok".
+- **fi05 follow-ups, `fim.scan` on the read-lease page: done** (fi05h,
+  2026-11-29, Claude; own ticket by maintainer decision of 2026-11-29;
+  previously: open, `fim.scan` was leaseable but not offered because the page
+  had no mode choice). `executions.ReadGrantActions` lists `fim.scan` with
+  `NeedsMode`; *New read lease* shows a required mode choice (`incremental` or
+  `full`, no default). Without exactly one valid mode the page answers with a
+  form error before the throttle and the executor, and the service rejects it
+  again (`checkReadGrantRequest`). The chosen mode goes into the proposal as
+  `FimScanMode` and is bound through the parameters hash of that mode, as
+  before (`fimScanModeParams`). Tests: `internal/executions/readgrants_propose_fimscan_test.go`,
+  `internal/web/ui/leases_new_test.go`.
 
 ## Summary
 
