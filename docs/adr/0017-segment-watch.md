@@ -12,6 +12,17 @@ History:
 - 2026-11-30: first draft from the maintainer's requirements (Axel, chat
   2026-11-30): feature A "segment watch" and feature B "management address
   directory".
+- 2026-11-30, round 1 (Claude): review fixes. S1 ingestion reads the stored
+  `net.facts` result itself, because the traffic store keeps no interface
+  (D2, D7; previously "from existing stores after the `trafficingest` sync");
+  baseline window bounded to 7 days with a visible state and a finding
+  "baseline incomplete" (D4); per-source share limit, flood finding,
+  admin source purge with audit and 30-day retention for unconfirmed rows
+  (D7, T1); network device own MAC narrowed to what the contract carries
+  (D3); non-admins get `403` (D9; previously `404`); vendor names limited to a
+  fixed character set (D8, D10); a refresh job writes the directory seen
+  table, the page GET writes nothing (D11); credential query keys matched
+  by whole tokens (D12).
 
 ## Context
 
@@ -46,6 +57,25 @@ The maintainer wants two things:
   (`internal/trafficingest/hops.go:78-88`) and MACs that are multicast or
   all-zero (`internal/trafficingest/hops.go:59-73`). Locally administered
   (randomised) MACs are **kept** and not flagged.
+- `trafficingest` **does not keep the neighbor's interface**: it reduces
+  the device name to a VLAN ID, and only for links of kind `vlan`
+  (`internal/trafficingest/extract.go:121-126`, `:139-140`), and drops
+  the zone of every address (`internal/trafficingest/extract.go:134`;
+  the zone "names the reporter's interface",
+  `internal/trafficstore/endpoints.go:42-44`). `trafficstore.Endpoint`
+  and `trafficstore.Observation` have no interface field
+  (`internal/trafficstore/endpoints.go:34-97`, `:100-110`).
+- The stored result itself keeps it: `trafficingest.Source.LatestNetFacts`
+  returns the latest successful raw `net.facts` result of a host
+  (`internal/trafficingest/ingest.go:39-42`, implemented by
+  `ExecutionSource` at `internal/trafficingest/source.go:33`), and
+  `nfresult.Decode` (`internal/executions/actions/netfacts/decode.go:211`)
+  yields `Facts` with `Addrs`, `Links`, `Neigh` and `Neigh6`
+  (`internal/executions/actions/netfacts/decode.go:122-130`): per neighbor
+  the `Dev` (`internal/netfacts/neigh.go:16-18`), per interface its name
+  and prefixes (`internal/netfacts/addr.go:13-29`). `ListenerReader`
+  already reads stored results this way for listening ports
+  (`internal/trafficingest/listeners.go:62-84`).
 - The traffic store holds endpoints with MAC, addresses, VLAN, OUI (six
   hex digits only, no vendor name), first and last seen and the reporters
   (`internal/trafficstore/endpoints.go:34-97`; OUI derivation at
@@ -148,7 +178,7 @@ The maintainer wants two things:
 
 | # | Source | Data used | Status on `main` | New work |
 | --- | --- | --- | --- | --- |
-| S1 | Managed host neighbor tables (`net.facts` `neigh`, `neigh6`) | IP, interface, MAC, NUD state | Read, parsed and ingested (`internal/netfacts/neigh.go:94`, `internal/trafficingest/extract.go:159`) | Segment mapping and the watch store only; no new host read |
+| S1 | Managed host neighbor tables (`net.facts` `neigh`, `neigh6`) | IP, interface, MAC, NUD state | Read, parsed and ingested (`internal/netfacts/neigh.go:94`, `internal/trafficingest/extract.go:159`); the interface is lost in the traffic store (Context) | Segment watch decodes the stored result itself (D7); no new host read, no change to `trafficingest` or `trafficstore` |
 | S2 | PVE guest NICs | MAC, bridge, VLAN tag | Stored (`internal/trafficstore/guestnics.go:70-73`) | Used for segment mapping and as "known" annotation, not as a sighting source |
 | S3 | Switch MAC address table (CBS) | VLAN, MAC, port, type | Enum, contract, parser and store exist; **device I/O missing** (`internal/executor/netdev_read.go:112`, ND-14) | None beyond ND-14; segment watch consumes `CurrentMACTables` |
 | S4 | Switch LLDP neighbors (CBS) | Local port, chassis ID, management address | Same as S3 | None beyond ND-14. Used as an annotation (what sits on the port), never as identity (ADR 0010 D4: LLDP is doubly untrusted) |
@@ -186,7 +216,7 @@ these kinds:
 | --- | --- | --- |
 | `prefix` | Its IP lies in the IPv4 or IPv6 prefix | IPAM network (`ipam.Network.Prefix`, `internal/ipam/ipam.go:94-101`), host interface prefixes (`net.facts` `addr`) |
 | `vlan` | A switch saw it in that VLAN ID, optionally on one named device | IPAM network VLAN (`internal/ipam/ipam.go:97`), switch VLAN list |
-| `host-if` | A managed host saw it on that interface | `net.facts` `addr` and `link` of the host |
+| `host-if` | A managed host saw it on that interface (the neighbor entry's `Dev`, `internal/netfacts/neigh.go:16-18`, from the stored result, D7) | `net.facts` `addr` and `link` of the host |
 | `pve-bridge` | It is a PVE guest NIC on that bridge and tag | PVE guest NICs |
 
 - **Suggestions, never automatic segments.** NOS lists suggestions: one
@@ -208,8 +238,16 @@ these kinds:
   sighting that hits a conflict is mapped to both and flagged.
 - A host neighbor entry on an interface without a `host-if` rule and
   whose IP is link-local (`fe80::/10`, `169.254.0.0/16`) is mapped through
-  the interface's own prefixes from the same `net.facts` result; if that
-  fails it is Unassigned.
+  the interface's own non-link-local prefixes (`Addrs` entry with the same
+  `Name` as the neighbor's `Dev`, `internal/netfacts/addr.go:13-29`) from
+  the same decoded `net.facts` result; if that fails it is Unassigned.
+- Both rules need the interface, which only the stored result carries
+  (Context: `trafficingest` drops it). They therefore apply to S1
+  sightings decoded by segment watch itself (D7), never to rows of the
+  traffic store. A neighbor whose `Dev` is not in the result's `Addrs`
+  table, or a result whose `addr` section is not complete, gives no
+  `host-if` fallback; the sighting falls through to `prefix` or
+  Unassigned.
 
 ### D3: Device identity
 
@@ -314,9 +352,21 @@ these kinds:
   sources `(source kind, source ID)` with first and last seen; baseline
   windows per `(segment, source)`. Device-supplied text (DHCP hostname,
   LLDP system name of the port neighbor) is stored per source, bounded.
-- **Ingestion** is server-side and reads only stores that exist or that
-  ADR 0010 fills: after each `trafficingest` sync (S1), after each netdev
-  import pass (S3–S6), after each PVE import (S2). It makes no read of
+- **Ingestion** is server-side and reads only data the server already
+  stores: after each netdev import pass (S3–S6) from `netdevinventory`,
+  after each PVE import (S2) from the guest NIC table. **S1** runs after
+  each `trafficingest` sync but does **not** read the traffic store
+  (it has no interface, Context): per host it loads the latest stored
+  result through the same `trafficingest.Source` interface
+  (`internal/trafficingest/ingest.go:39-42`), skips a result whose
+  execution ID it already processed, applies the same host, finish-time
+  and skew checks as `ingestHost`
+  (`internal/trafficingest/ingest.go:306-325`), decodes it with
+  `nfresult.Decode`, and applies the NUD and MAC filters of
+  `internal/trafficingest/hops.go:59-88`. The filters are reused, not
+  copied (exporting them from `trafficingest` is part of SW-06, a
+  non-protected path; *verify* at implementation whether a shared helper
+  package is cleaner). Ingestion makes no read on any host or device of
   its own and needs no new lease.
 - **Retention:** a device row not seen for **365 days** is deleted with its
   addresses, sources and state; acknowledgements go with it. Admins may
