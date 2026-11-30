@@ -509,3 +509,55 @@ No Go code changed; no test is possible for a document. Instead:
   `authorizeGrant` on the permit path. The IG-03 row and `integrity_findings` were
   checked against ADR 0015:1674. Work items from the decided (f) option 3 moved
   under the Decision block.
+
+## 7. D6 installation key (fi06k, Claude)
+
+Decided by the maintainer on 2026-11-29: the installation key is its own ticket
+before fi06. Source: ADR 0015 D6 "Content hashes and secrets". Code:
+`internal/executor/fim_key.go`, tests in `internal/executor/fim_key_test.go`.
+
+- **Where it lives:** only in the executor vault (spec 06), as the secret with
+  the fixed ID `fim-installation-key-v1`, encrypted like every other vault
+  secret. It is written through `vault.PutWithCommit` with the author
+  `executor fim-key` and read with `vault.OpenVersion`. No RPC, CLI, export,
+  log line or error message carries the installation key or a derived `k_host`.
+  The executor has no operation that keys a caller-supplied value (D6 oracle
+  ban); `fimHostKey` takes only a host ID.
+- **Creation:** 32 bytes from `crypto/rand` on first use (the first
+  `fimHostKey` call), not at vault init. It is stored only as version 1: the
+  commit refuses any other version and the store inserts with
+  `ON CONFLICT DO NOTHING`. A call that loses the insert race reads the stored
+  key back, so concurrent first calls end with exactly one key. The executor
+  never overwrites or rotates it; rotation would be a re-baseline and is not
+  implemented.
+- **Integrity of the stored key:** the executor uses the key only if it is
+  version 1, written by `executor fim-key`, 32 bytes long and not all zero.
+  Otherwise `fimHostKey` fails with `ErrFIMKeyInvalid` and does not repair
+  anything. This catches a key replaced or planted through the generic
+  `SetSecret` RPC (its author is `<role>:uid<n>`).
+- **`k_host` encoding (fixed):**
+  `k_host = HKDF-SHA-256(ikm = installation key, salt = empty,
+  info = "nebula-fim-content-v1" || 0x00 || host ID as UTF-8)`, 32 bytes
+  (`fimscan.HostKeySize`), with `crypto/hkdf`. The host ID must pass
+  `canonical.ValidHostID`; an empty or invalid one is `ErrFIMHostID`. A test
+  vector pins the encoding (`TestFIMHostKeyDerivationVector`). Any change to
+  the vault ID, key size or encoding re-baselines every keyed path on every
+  host.
+- **Locked or missing vault:** `fimHostKey` fails with `ErrFIMKeyUnavailable`
+  (wrapping `vault.ErrLocked` or `vault.ErrNotInitialized`) and returns no key.
+  There is never a substitute or zero key, and a failed call writes nothing.
+- **Backup:** the key is a row of `vault_secrets` in `executor.db`, so the
+  executor backup (spec 15) contains it encrypted under the vault master key,
+  never in plaintext.
+- **Loss = re-baseline:** if the key is lost (new installation, executor.db
+  restored without it, secret deleted), every keyed content hash changes and
+  every keyed path must be re-baselined. Plain SHA-256 roots are not affected.
+- **Not yet wired:** `fimscan.Parse` (`Options.HostKey`) gets `k_host` in fi06.
+  `internal/executor` is already reachable from `cmd/`, so the package-level
+  wiring guard needs no allowlist entry.
+- **Open for the maintainer:** the generic `SetSecret` and `DeleteSecret` RPCs
+  (`internal/executor/vault.go`) do not reserve `fim-installation-key-v1`, as
+  they do for container definition secrets. A replaced key is refused (see
+  above), but a deleted one is silently created anew on next use, which
+  shows as a re-baseline of every keyed path. A follow-up ticket should make
+  both RPCs refuse this ID.
