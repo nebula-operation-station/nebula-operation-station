@@ -9,6 +9,9 @@ Update (2026-11-29, pi14s): the maintainer decided the privileges; the
 spec row and the executor check exist, disabled by default; per-remote
 enabling (pi14t) and the open questions of section 7 remain (previously:
 blocked, no decision).
+Update (2026-11-30, pi14t): per-remote enabling by the local admin exists
+(section 7, "Operation"); the open questions of section 7 remain
+(previously: per-remote enabling missing).
 Date: 2026-11-20. Ticket: uf18 (gap G04). Scope: the path that prepares a
 PVE template from a signed catalog entry, so that `pve.guest.provision` can
 clone it. Read with [ADR 0008](../adr/0008-guest-provisioning.md) section 2
@@ -457,9 +460,57 @@ disabled by default.
   Every other privilege or path, a malformed or incomplete scope, and an
   extension without the baseline `VM.PowerMgmt` refuse the token with
   `ErrPveTokenRejected`. The read-token check ignores the scope.
-- The only caller (`defaultPveTokenValidate`) passes "off". Per-remote
-  enabling with storage is ticket pi14t; until then preparation against a
-  real PVE stays blocked.
+- Callers (pi14t): adding a remote and rotating its action token pass the
+  remote's stored scope; a remote without one passes "off" (previously:
+  the only caller passed "off" until pi14t).
+- A misconfigured scope (no or more than 16 storage IDs, a malformed or
+  repeated ID, neither pool nor VMID range, an inverted range or one
+  outside 100..4294967295) is `ErrPveImageScopeInvalid`, separate from
+  `ErrPveTokenRejected` ("the token has too many privileges"). The VMID
+  range is 32-bit, the same range as the `/vms/<vmid>` path check
+  (previously: 64-bit range, 32-bit path check).
+
+**Operation (pi14t).** Only the local admin (peer-credential role admin)
+enables the extension, per remote; it is off by default and without the
+options below stays off.
+
+- New remote: `nebula pve remote add <id> ... --action-token
+  --image-storage <id> [--image-storage <id> ...] --image-vmids MIN-MAX
+  [--image-pool POOL]`. The action token is checked against exactly that
+  scope.
+- Existing remote: `nebula pve remote image-prepare <id> --storage <id>
+  [--storage <id> ...] [--vmids MIN-MAX] [--pool POOL]`, or `--off`; both
+  ask for a typed `yes`. (RPC: `SetPVERemoteSite` with `image_prepare`
+  instead of a site; a dedicated method would have needed changes to the
+  role and integrity-lock tables, outside this ticket.)
+- Every change is in the remote's change trail (`image_prepare`, actor =
+  admin UID, old and new scope) and in an `audit` log line
+  (`kind=pve_image_prepare_scope`, remote, by, old, new, what happened to
+  the action token); never a token value. `nebula pve remote list` shows
+  the scope.
+- A scope that does not cover the previous one (storage removed, pool
+  changed or removed, VMID range shortened or removed, `--off`) re-checks
+  the stored action token against the new scope through the pinned trust,
+  like a rotation. A token that fits stays. A token with privileges
+  outside the new scope, or one that cannot be checked (remote blocked,
+  PVE unreachable, trust failure), is withdrawn like a failed rotation:
+  vault secret removed, registry reference cleared, grants revoked; the
+  new scope is stored and the CLI reports the withdrawal. The admin then
+  rotates in a fitting action token (`rotate-token --purpose action`). A
+  locked vault refuses the narrowing before anything changes.
+- Defense in depth: `pve.image.prepare` checks, before the first PVE write,
+  that the target storage and the import storage are enabled storage IDs
+  and that the VMID lies in the enabled range; otherwise it refuses with
+  nothing sent. A pool-only scope admits no preparation (open question 2:
+  the create call names no pool).
+- Pool members (review question of #920): PVE's effective permission
+  listing (`/access/permissions` without `path`) is built from the ACL
+  paths and `/pool/<pool>`, not from the pool's members, as far as the PVE
+  source (`PVE::RPCEnvironment::get_effective_permissions`) shows; this
+  was not verified against a running PVE. The check therefore admits a
+  `/vms/<vmid>` path only inside the VMID range; a listed member outside
+  it refuses the token (fail closed, test
+  `TestPveImagePreparePoolMembersNotAdmittedByMembership`).
 
 **Derivation from the write calls** (`internal/pveapi`, used by
 `pve_images.go` steps `pve.image.download`, `pve.image.create_vm`,
@@ -493,9 +544,11 @@ supported PVE minor version before the extension is enabled.
    `/pool/<pool>`. `CreateImageVM` sends no `pool`, so a pool-only scope
    does not cover create today; a VMID range does. Adding `pool` to the
    create call is outside pi14s.
-3. **Pool members in the permission tree.** PVE lists the `/vms/<vmid>` of
-   pool members with the pool's privileges. A member outside the enabled
-   VMID range therefore refuses the token (fail closed). Spec 06 v23-06-04
+3. **Pool members in the permission tree.** Whether PVE lists the
+   `/vms/<vmid>` of pool members with the pool's privileges is unverified
+   (pi14t: the PVE source suggests it does not; previously stated as
+   fact). Either way a member outside the enabled VMID range refuses the
+   token (fail closed). Spec 06 v23-06-04
    says pool membership changes must not widen action scope; a pool scope
    lets whoever adds guests to the pool in PVE widen it. Is the pool variant
    wanted at all, or only the VMID range?
