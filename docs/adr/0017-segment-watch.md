@@ -475,9 +475,23 @@ these kinds:
 ### D8: OUI vendor table
 
 - **Embedded, never fetched at runtime.** A new package `internal/ouitable`
-  embeds a reduced table (24-bit OUI → vendor short name ≤ 32 bytes,
-  printable ASCII after normalisation) with `go:embed`. Lookup is a binary
-  search; no network access, no file read at runtime.
+  embeds a reduced table (24-bit OUI → vendor short name) with
+  `go:embed`. Lookup is a binary search; no network access, no file read
+  at runtime.
+- **Vendor names are third-party text** and go into Telegram messages
+  (D10), so they are limited, not just escaped: at most 32 bytes from the
+  character set `[A-Za-z0-9 .,&-]`; a `.` only when followed by a space or
+  at the end (so "Inc." stays, but nothing looks like a domain a chat
+  client would turn into a link); no leading or trailing space, no double
+  space. The generator maps other characters to a space or drops them and
+  drops an entry that ends up empty ("unknown vendor"). A unit test checks
+  every embedded name against the same rule, and the lookup re-checks the
+  name it returns and answers "unknown vendor" for one that fails, so a
+  bad table cannot reach a message. This excludes every markup and link character of chat clients
+  (`*`, `_`, `` ` ``, `[`, `]`, `(`, `)`, `<`, `>`, `#`, `@`, `/`, `:`).
+  Messages are additionally sent as plain text without `parse_mode` and
+  without link previews (`internal/notify/notify.go:663-664`); together
+  this meets the spec 13 integrity rule for third-party text.
 - **Source:** the IEEE Registration Authority public listing of MA-L
   assignments (`oui.csv`). MA-M and MA-S are out of v1 (the 24-bit prefix
   then names the IEEE block, shown as such).
@@ -557,7 +571,8 @@ notification log (`internal/notifylog`).
   ones of that segment go to the digest only, with one line "burst in
   segment <segment>".
 - **Message content:** segment name (admin text), OUI vendor from the
-  embedded table or "randomised MAC", source kinds, time, NOS link. **No
+  embedded table limited to the D8 character set, or "randomised MAC",
+  source kinds, time, NOS link. **No
   IP, no MAC, no DHCP hostname, no LLDP name** in the message: the IP and
   MAC describe the lab layout and leave the lab through Telegram; device
   text can carry Markdown or links (spec 13 integrity rule). Q5 asks
@@ -583,10 +598,12 @@ one table, each row:
 | URL | Optional, D12 |
 | Note | Manual rows only, ≤ 1 KiB printable UTF-8 |
 | Source | `manual` or `auto:<kind>` with the object ID |
-| First / last confirmed | Auto rows: when the source last listed it |
+| First / last listed | Auto rows: when the refresh job first and last found it in its source (seen table, below) |
 
-**Automatic rows** are computed when the page is rendered from what the
-server already holds; they are not copied into the directory table:
+**Automatic rows** come from what the server already holds. They are
+not copied into the manual-row table; a **refresh job** (below) records
+per `(kind, object, address)` when a source listed them, and the page
+renders from that seen table. Sources:
 
 | Kind | Source | Status |
 | --- | --- | --- |
@@ -601,11 +618,34 @@ server already holds; they are not copied into the directory table:
   are device-supplied and doubly untrusted; they appear only as
   **suggestions** ("seen via LLDP on <switch> port <port>") that the admin
   may copy into a manual row. They are never auto rows.
-- **Stale automatic rows:** the server keeps, per `(kind, object, address)`,
-  the first and last time a source listed it (small table, same migration).
-  A row whose source no longer lists it is shown as "stale since <time>"
-  for 30 days, then dropped. A row whose source data is stale (device
-  dataset stale) is shown with "source stale", never as removed.
+- **Seen table and refresh job:** the server keeps, per
+  `(kind, object, address)`, the first and last time a source listed it
+  (small table, same migration). Only the server-side refresh job
+  `mgmtdir.Refresh` writes it. It reads every auto source of the table
+  above, upserts `last listed` for what they list now and leaves the rest
+  untouched. It runs:
+  - after each netdev import pass (`netdev-reported`; the spool import of
+    `cmd/nebula-server/netdev.go`, spool directory at `:39`, interval at
+    `:42`; *verify* the exact hook);
+  - every 15 minutes (`RefreshInterval`, named constant, injected time) for
+    the sources without an import pass of their own (`netdev` registry,
+    `host`, `ipam`, `nos`, `pve`); an admin write to IPAM or the
+    inventory does **not** hook into the refresh, so a change shows up
+    within one interval;
+  - once at server start.
+  A source whose read fails in a run is skipped for that run (its rows keep
+  their `last listed`, the page shows "source not read since <time>").
+  Whether the registry read of the `netdev` kind works outside a web
+  request (`NetDevRegistryFunc`, `internal/web/ui/netdev.go:122-125`) is
+  *verify*.
+- **The page GET writes nothing.** `/network/addresses` only reads the seen
+  table, the manual rows and the segment watch store; an address a source
+  lists but the job has not yet recorded appears after the next run.
+- **Stale automatic rows:** a row whose source no longer lists it (its
+  `last listed` is older than the source's last successful refresh) is
+  shown as "stale since <last listed>" for 30 days, then dropped by the
+  refresh job. A row whose source data is stale (device dataset stale) is
+  shown with "source stale", never as removed.
 - **Manual rows** are stored in `server.db` (new table, same or next
   migration, package `internal/mgmtdir`): address, port, function,
   segment override, URL, note, created and changed by and at. At most
@@ -623,8 +663,15 @@ server already holds; they are not copied into the directory table:
 
 - **No credentials.** The page and the store have no credential field. A
   URL with user info (`user:pass@`) is refused. A URL whose query has a
-  key matching `pass|pwd|token|key|secret|auth|session|sig` (case
-  insensitive) is refused. Function and note texts matching
+  credential-like key is refused. Keys are matched by **whole tokens**,
+  not substrings: each query key is split at every character that is not
+  a letter or digit and at lower-to-upper case changes (`apiKey` → `api`,
+  `Key`), then the key and its tokens are lowercased; the URL is refused when the whole key
+  or any token is one of `pass`, `passwd`, `password`, `pwd`, `token`,
+  `key`, `apikey`, `secret`, `auth`, `session`, `sessionid`, `sid`, `sig`,
+  `signature`, `credential`, `credentials` (named list next to the
+  validator). So `api_key`, `X-Auth-Token` and `sessionid` are refused,
+  while `monkey`, `keyboard` or `author` are not. Function and note texts matching
   `password|passwd|secret|token|api[-_ ]?key` followed by `=` or `:` are
   refused with a message to use a password manager. The page states:
   "Do not store credentials here."
@@ -742,7 +789,7 @@ accepted and the spec revision (SW-02) is merged.
 | SW-11 | PAN-OS ARP and DHCP lease reads: enum values, contract datasets and limits, `internal/panapi` parsers with fixtures and fuzz, executor allowlist, collector schedule, `netdevinventory` read kinds | `proto/`, `internal/executor/`, `internal/netdevcontract/`, `internal/panapi/`, `internal/netdevcollect/`, `internal/netdevinventory/` | ND-14 real reads, ND-07, Q8 | yes |
 | SW-12 | Ingestion S5 and S6 | `internal/segwatch/` | SW-11, SW-05 | no |
 | SW-13 | Directory store and migration: manual rows, auto-row seen table, validation (URL, credential patterns, lengths) | `internal/mgmtdir/` (new), `internal/serverdb/migrations/` | SW-02 | no |
-| SW-14 | Directory auto sources: netdev registry, hosts, IPAM, NOS; PVE only if readable without a protected change (else a follow-up note) | `internal/mgmtdir/`, `cmd/nebula-server/` | SW-13 | no |
+| SW-14 | Directory auto sources and the refresh job `mgmtdir.Refresh` (sole writer of the seen table; the page GET writes nothing): netdev registry, hosts, IPAM, NOS; PVE only if readable without a protected change (else a follow-up note) | `internal/mgmtdir/`, `cmd/nebula-server/` | SW-13 | no |
 | SW-15 | Directory page `/network/addresses`: table, conflicts, stale, suggestions from LLDP, edit forms with audit, safe links | `internal/web/ui/`, templates | SW-14 | no |
 | SW-16 | Security and browser tests: MAC flood caps and per-source share, hostile DHCP and LLDP names, URL schemes, user info, credential query keys, 403 for non-admins, no device text in notifications, vendor names limited to the D8 character set | `test/security/`, `test/browser/` | SW-08, SW-09, SW-15 | yes |
 | SW-17 | Operator documentation and handbook (English and German) | `docs/operator/`, `docs/handbook/` | SW-08, SW-15 | no |
