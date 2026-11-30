@@ -324,10 +324,18 @@ func (s *Service) dispatchDurableRead(ctx context.Context, dispatch func(permit.
 		if err := recheck(dispatchCtx); err != nil {
 			return err
 		}
+		// The mode and profile frozen by the grant are recorded with the
+		// run, so its result is parsed with them even after a restart.
+		// The authority admitted only the pinned parameter documents.
+		mode, profile, ok := fimScanRunOptions(grant.Parameters)
+		if !ok {
+			return status.Error(codes.InvalidArgument, "read: fim.scan parameters are not one of the pinned modes")
+		}
 		// Recorded before anything goes to the host: a crash from here on
 		// is reconciled, never dispatched again.
 		if err := s.db.CreateRun(executordb.Run{ExecutionID: id, HostID: host, Digest: label, Endpoints: req.GetEndpoints(),
-			Fingerprint: r.GetHostKeyFingerprint(), Timeout: timeout, ActionID: permit.FimScanActionID}); err != nil {
+			Fingerprint: r.GetHostKeyFingerprint(), Timeout: timeout, ActionID: permit.FimScanActionID,
+			FimMode: string(mode), FimProfile: profile}); err != nil {
 			s.log.Error("audit", "kind", "store_error", "op", "create_run", "digest", label, "host", host, "detail", err.Error())
 			notRecorded = true
 			return status.Error(codes.Unavailable, "storage_error: the read was authorized but could not be recorded; it was not started")

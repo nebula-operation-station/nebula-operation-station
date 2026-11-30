@@ -22,7 +22,6 @@ internal/cbsparse | planned: parsers for Cisco CBS CLI output, no caller wired |
 internal/edl | planned: pure rules for External Dynamic Lists (ADR 0012 D7), no caller wired | NS-17
 internal/fimfinding | planned: maps I2 baseline deviations to findings (ADR 0015 D9), no caller wired | IG-08
 internal/fimresolve | planned: resolves paths of fim-scan-v1 records (ADR 0015 D6), no caller wired | IG-05
-internal/fimretain | planned: merges fim-scan-v1 runs into retained records (ADR 0015 D6), no caller wired | IG-06
 internal/fimsshd | planned: SSH login file set of ADR 0015 D7/D9, no caller wired | IG-06
 internal/fimstore | planned: per-host FIM baseline store (ADR 0015 D7), no caller wired | IG-06
 internal/helpassist/answer | planned: in-app help assistant answer checks (ADR 0014), package tree not mounted | AS-09

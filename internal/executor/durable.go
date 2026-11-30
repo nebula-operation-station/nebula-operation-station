@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"strings"
 	"sync"
 	"time"
@@ -14,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executordb"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/fimscan"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/hostrun"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/permit"
 	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
@@ -643,15 +645,19 @@ func (s *Service) startFimCollect(ctx context.Context, c *sshtransport.Client, r
 	return true
 }
 
-// lockCheckWriter discards the checked result bytes and aborts the stream
-// at the first chunk that arrives while the executor is locked.
-type lockCheckWriter struct{ s *Service }
+// lockCheckWriter passes the checked result bytes to next (the fim.scan
+// parser) and aborts the stream at the first chunk that arrives while the
+// executor is locked.
+type lockCheckWriter struct {
+	s    *Service
+	next io.Writer
+}
 
 func (w lockCheckWriter) Write(p []byte) (int, error) {
 	if !w.s.keys.Unlocked() {
 		return 0, errCollectLocked
 	}
-	return len(p), nil
+	return w.next.Write(p)
 }
 
 // collectFimScan closes a finished fim.scan run (a durable read, see
@@ -659,9 +665,11 @@ func (w lockCheckWriter) Write(p []byte) (int, error) {
 // document limit (hostrun.MaxDurableResultLimit, 128 MiB), streamed and
 // checked as it passes, never buffered: the run keeps class, exit status
 // and the bounded log, never the document (MaxResponseSize is 64 MiB, the
-// document up to 128 MiB). No integrity intake is wired to the executor yet
-// (docs/implementation/integrity-wiring-decisions.md, 3.2), so the checked
-// bytes go nowhere and the detail says so.
+// document up to 128 MiB). The streamed bytes go to the fim.scan parser
+// (startFimScanStream) under the run's frozen mode and profile and k_host;
+// a complete run becomes the host's retained set, an incomplete one
+// replaces nothing (intakeFimScan, integrity_scan.go). The detail says
+// which, without host bytes. Previously the checked bytes were discarded.
 //
 // The collect is bounded by fimCollectTimeout and aborted at Lock: Lock
 // closes its connection (reconcileConns), so no session of it starts after
@@ -681,6 +689,27 @@ func (s *Service) collectFimScan(ctx context.Context, c *sshtransport.Client, ru
 	defer closeReadConnectionOnCancel(collectCtx, c)()
 	if !s.hostOpAllowed("collect", run.ExecutionID) {
 		s.log.Info("audit", "kind", "reconcile_collect_paused", "execution", run.ExecutionID, "host", run.HostID, "detail", "executor locked")
+		return
+	}
+	// The parse options (frozen mode and profile, k_host) are settled
+	// before the host is touched. A locked or uninitialised vault is no
+	// failure: the run waits, like a redaction that needs the vault. A run
+	// that can never be parsed is still collected, so its job is closed,
+	// and reported as incomplete.
+	var noParse fimIntakeReason
+	opts, err := s.fimScanOptions(collectCtx, run)
+	switch {
+	case err == nil:
+		defer clear(opts.HostKey)
+	case errors.Is(err, errFimNoOptions):
+		noParse = fimReasonNoOptions
+	case errors.Is(err, ErrFIMKeyInvalid) || errors.Is(err, ErrFIMHostID):
+		noParse = fimReasonKeyInvalid
+	case errors.Is(err, ErrFIMKeyUnavailable):
+		s.log.Warn("audit", "kind", "reconcile_waits_for_vault", "execution", run.ExecutionID, "host", run.HostID, "detail", "fim host key unavailable")
+		return
+	default:
+		// The collect context ended.
 		return
 	}
 	start := s.clock()
@@ -704,7 +733,13 @@ func (s *Service) collectFimScan(ctx context.Context, c *sshtransport.Client, ru
 			}
 		}
 	}()
-	res, err := hostrun.CollectStream(collectCtx, c.Client, s.jobs, run.ExecutionID, exitCode, hostrun.MaxDurableResultLimit, lockCheckWriter{s})
+	var parseOpts *fimscan.Options
+	if noParse == "" {
+		parseOpts = &opts
+	}
+	stream := startFimScanStream(collectCtx, parseOpts)
+	res, err := hostrun.CollectStream(collectCtx, c.Client, s.jobs, run.ExecutionID, exitCode, hostrun.MaxDurableResultLimit, lockCheckWriter{s, stream})
+	parsed, parseErr := stream.finish(err)
 	if err != nil {
 		cause := context.Cause(collectCtx)
 		switch {
@@ -739,8 +774,17 @@ func (s *Service) collectFimScan(ctx context.Context, c *sshtransport.Client, ru
 	s.clearReconcileBackoff(key)
 	fin.Class, fin.Detail, fin.ExitCode = res.Class, res.Detail, res.ExitCode
 	fin.Log, fin.LogTruncated = res.Log, res.LogTruncated
-	if res.Class == hostrun.ClassSuccess {
-		fin.Detail = fmt.Sprintf("fim-scan document of %d bytes checked; not kept: no integrity intake is wired", res.Bytes)
+	// The intake runs before the run is closed: a crash in between
+	// collects the run again, and retaining the same run twice gives the
+	// same set.
+	outcome := s.intakeFimScan(fimIntakeInput{run: run, res: parsed, parseErr: parseErr, noParse: noParse,
+		exitCode: res.ExitCode, truncated: res.Truncated})
+	s.auditFimIntake(run, outcome)
+	intake := outcome.detail(res.Bytes)
+	if res.Class == hostrun.ClassSuccess || fin.Detail == "" {
+		fin.Detail = intake
+	} else {
+		fin.Detail = boundReason(fin.Detail) + "; " + intake
 	}
 	s.finishRunChecked(fin, check)
 	s.removeJob(collectCtx, c, run, true)
