@@ -23,6 +23,24 @@ History:
   fixed character set (D8, D10); a refresh job writes the directory seen
   table, the page GET writes nothing (D11); credential query keys matched
   by whole tokens (D12).
+- 2026-11-30, round 2 (Claude): review fixes. Baseline rows no longer
+  count against the per-source flood share; only rows that entered as
+  `new` do (D7; previously every unconfirmed row). A per-source bound
+  across all segments, a separate bound for baseline rows, and a rule
+  for the total cap that throttles only the top source instead of every
+  segment (D7, T1; previously the total cap was not resolved per
+  segment). Silent baseline windows open only on first coverage at
+  enable or on an audited re-baseline; a source that first covers an
+  already watched segment gets a late window whose rows are flagged
+  `late` with one bundled finding per source; pause, purge, stale,
+  re-enable and rule edits are defined (D4, T12; previously "starts
+  covering later" opened a silent window and was undefined). Host source
+  staleness no longer rests on a read cadence that does not exist (D6,
+  *verify*); SW-06 may export the `hops.go` filters and lists
+  `internal/trafficingest/` (D1, D7, steps); `host-if` names host and
+  interface (D2); no link-local fallback across segments (D2); the
+  credential text check is case-insensitive, knows `pw`, `pin`,
+  `community` and is a best-effort hint only (D12, T7).
 
 ## Context
 
@@ -178,7 +196,7 @@ The maintainer wants two things:
 
 | # | Source | Data used | Status on `main` | New work |
 | --- | --- | --- | --- | --- |
-| S1 | Managed host neighbor tables (`net.facts` `neigh`, `neigh6`) | IP, interface, MAC, NUD state | Read, parsed and ingested (`internal/netfacts/neigh.go:94`, `internal/trafficingest/extract.go:159`); the interface is lost in the traffic store (Context) | Segment watch decodes the stored result itself (D7); no new host read, no change to `trafficingest` or `trafficstore` |
+| S1 | Managed host neighbor tables (`net.facts` `neigh`, `neigh6`) | IP, interface, MAC, NUD state | Read, parsed and ingested (`internal/netfacts/neigh.go:94`, `internal/trafficingest/extract.go:159`); the interface is lost in the traffic store (Context) | Segment watch decodes the stored result itself (D7); no new host read, no change to `trafficstore`, no behaviour change in `trafficingest` (SW-06 only exports its existing `hops.go` filters, D7) |
 | S2 | PVE guest NICs | MAC, bridge, VLAN tag | Stored (`internal/trafficstore/guestnics.go:70-73`) | Used for segment mapping and as "known" annotation, not as a sighting source |
 | S3 | Switch MAC address table (CBS) | VLAN, MAC, port, type | Enum, contract, parser and store exist; **device I/O missing** (`internal/executor/netdev_read.go:112`, ND-14) | None beyond ND-14; segment watch consumes `CurrentMACTables` |
 | S4 | Switch LLDP neighbors (CBS) | Local port, chassis ID, management address | Same as S3 | None beyond ND-14. Used as an annotation (what sits on the port), never as identity (ADR 0010 D4: LLDP is doubly untrusted) |
@@ -216,7 +234,7 @@ these kinds:
 | --- | --- | --- |
 | `prefix` | Its IP lies in the IPv4 or IPv6 prefix | IPAM network (`ipam.Network.Prefix`, `internal/ipam/ipam.go:94-101`), host interface prefixes (`net.facts` `addr`) |
 | `vlan` | A switch saw it in that VLAN ID, optionally on one named device | IPAM network VLAN (`internal/ipam/ipam.go:97`), switch VLAN list |
-| `host-if` | A managed host saw it on that interface (the neighbor entry's `Dev`, `internal/netfacts/neigh.go:16-18`, from the stored result, D7) | `net.facts` `addr` and `link` of the host |
+| `host-if` | The rule names **both** a managed host (its inventory host ID, `inventory.Host.ID`, `internal/inventory/inventory.go:61`) and an interface name; it matches only a sighting reported by that host on that interface (the neighbor entry's `Dev`, `internal/netfacts/neigh.go:16-18`, from the stored result, D7). Interface names such as `eth0` repeat across hosts, so a rule without a host is refused by the editor | `net.facts` `addr` and `link` of the host |
 | `pve-bridge` | It is a PVE guest NIC on that bridge and tag | PVE guest NICs |
 
 - **Suggestions, never automatic segments.** NOS lists suggestions: one
@@ -241,6 +259,13 @@ these kinds:
   the interface's own non-link-local prefixes (`Addrs` entry with the same
   `Name` as the neighbor's `Dev`, `internal/netfacts/addr.go:13-29`) from
   the same decoded `net.facts` result; if that fails it is Unassigned.
+  Each of those prefixes is mapped by longest `prefix` rule; the fallback
+  applies only when all of them map to the **same** segment. When they
+  map to different segments (or some map and some do not), there is **no
+  fallback**: the sighting is Unassigned with the flag "interface spans
+  segments", and the segment page shows a configuration finding for that
+  host and interface suggesting a `host-if` rule. NOS never picks one of
+  the segments.
 - Both rules need the interface, which only the stored result carries
   (Context: `trafficingest` drops it). They therefore apply to S1
   sightings decoded by segment watch itself (D7), never to rows of the
@@ -330,14 +355,48 @@ these kinds:
   that source is `new`, whatever the source state is later.
 - Every device first seen inside its source's baseline window is stored
   in state `baseline`: listed, no finding, no notification.
-- A source that starts covering a segment later (for example switch
-  reads after ND-14, or a newly added host) gets its own baseline window
-  for that segment. A MAC first seen by such a source inside its window
-  is `baseline`, even if the segment's other sources are past theirs.
-  This prevents a flood when a switch with hundreds of MACs is added.
+- **Silent windows only on first coverage.** A silent baseline window
+  (above) opens only (a) for each source that covers the segment at the
+  moment the admin first enables its watch, and (b) on an audited
+  re-baseline (below). Nothing else ever opens a silent window.
+- **Coverage record.** The store keeps one coverage record per
+  `(segment, source kind, source ID)`, written the first time a sighting
+  of that source maps to the segment while the watch is on (or at first
+  enable). It is deleted only with the segment. "A source starts
+  covering a segment" means: no coverage record exists yet for it.
+- **Late sources.** A source that first covers a segment whose watch is
+  already on (for example switch reads after ND-14, a newly added host, a
+  host whose interface now maps to the segment after a rule edit) gets a
+  **late window** under the same 24-hour, one-complete-read and 7-day
+  rules. A MAC first seen by it inside that window that no other source
+  has reported in the segment is stored as `baseline` with the flag
+  `late` ("baseline (late)"): no notification per device, but **one
+  bundled finding per `(segment, source)`**, "N devices first reported
+  by late source <source>" (inbox and Ops line count, D9; source named
+  from NOS records only), and one notification
+  `segwatch.late_baseline` when the window closes with N > 0 (D10). The
+  finding stays until the admin acknowledges the rows (D5) or the
+  finding (audited). A large switch added later therefore does not
+  flood, and a new device only it sees is never accepted silently.
+- **What does not open a window** (the coverage record exists, so MACs
+  first seen afterwards are `new`, subject to the limits of D7):
+  - **pause and resume** of a source (D7);
+  - **source purge** (D7): it deletes rows and links, never the coverage
+    record;
+  - a source that turns **stale or incomplete and fresh again** (D6);
+  - switching the watch **off and on** again; only re-baseline opens new
+    silent windows;
+  - a **segment rule edit**, for every source that already has a
+    coverage record; a source that maps to the segment for the first
+    time because of the edit is a late source (above).
+  A source that NOS deletes and re-creates with a new object ID (a host
+  removed from and added back to the inventory, *verify* that the
+  inventory assigns a new ID) has no coverage record and is a late
+  source, so it is visible through the bundled finding.
 - The admin can **re-baseline** a segment (audited): every `new` row
-  becomes `baseline`, and a new window opens per source under the same
-  rules and the same 7-day bound. Acknowledged rows keep their state.
+  becomes `baseline`, and a new silent window opens per covering source
+  under the same rules and the same 7-day bound. Acknowledged rows keep
+  their state. This is the only admin action that opens silent windows.
 
 ### D5: Device states and acknowledgement
 
@@ -366,9 +425,15 @@ these kinds:
 
 - Each `(segment, source)` has a source state: `fresh`, `incomplete`
   (last read cut at a limit or the `net.facts` table flagged incomplete)
-  or `stale` (no successful read within three intervals, as
-  `internal/netdevinventory/store.go:970` for devices; for hosts the
-  read-lease cadence).
+  or `stale` (for devices: no successful read within three intervals, as
+  `internal/netdevinventory/store.go:970`). **Hosts have no fixed read
+  cadence on `main`:** `net.facts` runs whenever someone starts one, and
+  the traffic sync only reacts to finished runs, a host-record change or
+  a clock hour (`cmd/nebula-server/traffic.go:24-28`). A host source is
+  therefore `stale` when its latest successful stored `net.facts` result
+  is older than `HostSourceStaleAfter` (named constant, proposed 72
+  hours). Whether a scheduled `net.facts` run exists or is planned, and
+  which value fits it, is *verify* in SW-06.
 - An incomplete read may **add** sightings and update `last seen`; it never
   removes anything. A stale source updates nothing.
 - **There is no "device gone" event or finding.** The page shows "last
@@ -400,9 +465,11 @@ these kinds:
   (`internal/trafficingest/ingest.go:306-325`), decodes it with
   `nfresult.Decode`, and applies the NUD and MAC filters of
   `internal/trafficingest/hops.go:59-88`. The filters are reused, not
-  copied (exporting them from `trafficingest` is part of SW-06, a
-  non-protected path; *verify* at implementation whether a shared helper
-  package is cleaner). Ingestion makes no read on any host or device of
+  copied: SW-06 exports them from `trafficingest` without changing their
+  behaviour (`internal/trafficingest/` is in SW-06's path list and is
+  not protected); *verify* at implementation whether a shared helper
+  package is cleaner, in which case that package replaces
+  `internal/trafficingest/` in the path list. Ingestion makes no read on any host or device of
   its own and needs no new lease.
 - **Retention:** a device row not seen for **365 days** is deleted with its
   addresses, sources and state; acknowledgements go with it. Admins may
@@ -426,27 +493,74 @@ these kinds:
   | Devices in total | 65,536 |
   | Addresses per device | 16 |
   | Sources per device | 32 |
-  | New devices per source and segment per hour | 256 |
-  | Unconfirmed rows per source and segment (share of the segment cap) | 1,024 (25 % of 4,096) |
+  | New devices per source and segment per hour (rows entering as `new`) | 256 |
+  | New-entered unconfirmed rows per source and segment (share of the segment cap) | 1,024 (25 % of 4,096) |
+  | New-entered unconfirmed rows per source across all segments | 4,096 |
+  | Baseline rows (silent and `late`) per source across all segments | 8,192 |
 
-- **Over a limit** the segment is marked `capped`: further new MACs are
-  counted, not stored, and the page says so; one notification
-  `segwatch.limit_reached` per segment and episode. A source that hits the
-  hourly limit is marked `flooding` and its further new sightings in that
-  hour are counted, not stored.
-- **Per-source share.** Unconfirmed rows (state `new` or `baseline`, never
-  acknowledged) whose only source is one `(source kind, source ID)` count
-  against that source's share of the segment: at most **1,024**
+- **Which rows count.** A row is *single-source unconfirmed* while it was
+  never acknowledged and only one `(source kind, source ID)` reported it.
+  The flood limits (hourly limit, share per segment, bound across
+  segments) count only single-source unconfirmed rows that **entered as
+  `new`**, after the source's baseline or late window for that segment
+  had closed. Rows that entered as `baseline` (silent or `late`) never
+  count against them, so a switch that alone sees more than 1,024 MACs
+  in a large client segment is not marked `flooding` when its legitimate
+  baseline lands, and real new devices it reports later are stored.
+  Baseline rows have their own bound per source across all segments
+  (8,192, `MaxBaselinePerSource`, the per-device MAC table limit of
+  `internal/netdevcontract/limits.go:51-55`): further baseline sightings
+  of that source are counted, not stored, and each of its open windows
+  closes **incomplete** with the reason "source over baseline bound"
+  (finding of D4). Baseline rows are also bounded by the segment cap and
+  the 7-day window, and they stay visible (`unconfirmed baseline` group
+  or `late` finding, D4) and expire after 30 days (below).
+- **Over the segment cap** the segment is marked `capped`: further new
+  MACs in it are counted, not stored, and the page says so; one
+  notification `segwatch.limit_reached` per segment and episode. A source
+  that hits the hourly limit is marked `flooding` for that segment and
+  its further new sightings there in that hour are counted, not stored.
+- **Per-source share.** New-entered single-source unconfirmed rows of one
+  source count against its share of the segment: at most **1,024**
   (`MaxUnconfirmedPerSource`, a quarter of the segment cap). A source at
   its share is marked `flooding` for that segment until the admin acts
   (below) or its rows expire: its further new MACs in that segment are
   counted, not stored, while every other source can still add rows up to
   the segment cap. One compromised reporter can thus fill at most a
-  quarter of a segment, and at 256 per hour needs four hours for it.
-- **Flood finding.** Reaching the share is a segment-level finding
-  "source <source> flooding" (inbox and Ops line, as the baseline finding
-  of D4) and one notification `segwatch.source_flood` per
-  `(segment, source)` and episode (D10). The finding names the source
+  quarter of a segment with `new` rows, and at 256 per hour needs four
+  hours for it.
+- **Per-source bound across segments.** The same rows of one source
+  summed over **all** segments: at most **4,096**
+  (`MaxUnconfirmedPerSourceTotal`). A source at this bound is marked
+  `flooding` in every segment it covers (its further new MACs are
+  counted, not stored, everywhere); every other source is unaffected. A
+  compromised S1 host with interfaces in many segments can therefore add
+  at most 4,096 `new` rows in total, not 1,024 per segment, and together
+  with its baseline bound at most 12,288 rows, under a fifth of the total
+  cap.
+- **Total cap (65,536 devices).** Reaching it never caps every segment.
+  The source holding the most single-source unconfirmed rows (any entry
+  state; ties broken by the oldest coverage record) is the *top holder*:
+  it is marked `flooding` in every segment, and to admit a new row from
+  another source the store deletes the top holder's single-source
+  unconfirmed row with the oldest last sighting (`baseline` rows before
+  `new` rows; a deleted `new` row is added to the "unacknowledged devices
+  expired" counter of its segment, below). This repeats per admitted row,
+  re-evaluating the top holder each time. Only when **no** source holds a
+  single-source unconfirmed row (every stored row is acknowledged or
+  reported by two or more sources) is a new row refused; then only the
+  segment that received the refused sighting is marked `capped (total)`,
+  and every other segment stays open. Reaching the total cap is a
+  segment-independent finding "device store full" (inbox, Ops line) and
+  one `segwatch.limit_reached` per episode, naming the top holder from NOS
+  records.
+- **Flood finding.** Reaching the share or the hourly limit is a
+  segment-level finding "source <source> flooding" (inbox and Ops line, as
+  the baseline finding of D4) and one notification `segwatch.source_flood`
+  per `(segment, source)` and episode (D10). Reaching the bound across
+  segments is one finding and one `segwatch.source_flood` per source and
+  episode, listing the segments it covers; the mark clears when a purge
+  or expiry brings the source below the bound. The finding names the source
   kind and the NOS object (host or device name from NOS records), never
   device-supplied text.
 - **Admin source purge.** On the segment page the admin can **purge a
@@ -464,7 +578,8 @@ these kinds:
 - **Segment reset.** The admin can also clear the `capped` mark by
   purging sources or by re-baselining (D4); neither deletes acknowledged
   rows. This bounds a compromised host or an attacker who sprays random
-  MACs (T1): the per-source share keeps room for the other sources, the
+  MACs (T1): the per-source share and the bound across segments keep room
+  for the other sources, the total cap throttles only the top holder, the
   findings make the flood visible, the purge removes its rows at once, and
   the 30-day retention removes them anyway.
 - **Backup:** the tables are part of `server.db` and therefore of the
@@ -529,9 +644,10 @@ Options checked against the code:
 - The **finding** "new device in segment <segment>" is the device row in
   state `new`. The top of the page lists all `new` rows across segments
   as the inbox, preceded by the segment-level findings "baseline
-  incomplete" (D4) and "source <source> flooding" (D7), the group of
-  `unconfirmed baseline` rows (D4) and the "unacknowledged devices
-  expired" counters (D7).
+  incomplete" and "N devices first reported by late source <source>"
+  (D4), "source <source> flooding" and "device store full" (D7),
+  "interface spans segments" (D2), the group of `unconfirmed baseline`
+  rows (D4) and the "unacknowledged devices expired" counters (D7).
 - The **Ops tab** gets one deterministic, server-rendered line: "N new
   devices in M segments" (plus "K segment findings" when D4 or D7
   findings are open) with a link to `/network/segments?state=new`. It
@@ -559,9 +675,10 @@ notification log (`internal/notifylog`).
 | --- | --- |
 | `segwatch.device_new` | A device enters state `new` in a watched segment whose randomised-MAC mode allows it (D3). Once per `(segment, MAC)` episode; an episode ends only when the row is pruned |
 | `segwatch.digest` | The hourly digest of held `segwatch.device_new` messages: counts per segment |
-| `segwatch.limit_reached` | D7, once per segment or source and episode |
-| `segwatch.source_flood` | D7, a source reaches its share of a segment; once per `(segment, source)` and episode |
+| `segwatch.limit_reached` | D7, a segment cap (once per segment and episode) or the total cap (once per episode) |
+| `segwatch.source_flood` | D7, a source reaches its hourly limit or share of a segment (once per `(segment, source)` and episode) or its bound across segments (once per source and episode) |
 | `segwatch.baseline_incomplete` | D4, a baseline window closes incomplete; once per window |
+| `segwatch.late_baseline` | D4, a late window closes with at least one `late` row; once per window, with the count only |
 
 - **Immediate with a limit, then digest** (proposed): at most **5**
   `segwatch.device_new` messages per hour across all segments, the rest
@@ -671,9 +788,17 @@ renders from that seen table. Sources:
   `key`, `apikey`, `secret`, `auth`, `session`, `sessionid`, `sid`, `sig`,
   `signature`, `credential`, `credentials` (named list next to the
   validator). So `api_key`, `X-Auth-Token` and `sessionid` are refused,
-  while `monkey`, `keyboard` or `author` are not. Function and note texts matching
-  `password|passwd|secret|token|api[-_ ]?key` followed by `=` or `:` are
-  refused with a message to use a password manager. The page states:
+  while `monkey`, `keyboard` or `author` are not.
+- **Text check (best-effort hint only).** Function and note texts are
+  matched **case-insensitively** against a named keyword list
+  (`password`, `passwd`, `pwd`, `pw`, `pin`, `secret`, `token`,
+  `community`, `api key` with `-`, `_`, space or nothing between the
+  words) as a whole word followed by optional spaces and `=` or `:`
+  (for example `(?i)\b(password|passwd|pwd|pw|pin|secret|token|community|api[-_ ]?key)\s*[=:]`);
+  a match is refused with a message to use a password manager. This
+  catches the common copy-paste mistake and nothing more: a credential
+  written in other words, another language or without a separator passes.
+  It is **not** a guarantee and T7 does not rest on it. The page states:
   "Do not store credentials here."
 - **URL rules (manual rows):** parsed with `net/url`; scheme `http` or
   `https` only (so `javascript:`, `data:`, `file:` and every other scheme
@@ -726,17 +851,18 @@ renders from that seen table. Sources:
 
 | # | Threat | Mitigation |
 | --- | --- | --- |
-| T1 | A compromised host or an attacker on a segment sprays random MACs (neighbor table, switch CAM) to flood findings and notifications | Per-source hourly limit and per-source share of 1,024 unconfirmed rows per segment, both with the `flooding` mark; flood finding and `segwatch.source_flood`; admin source purge and pause with audit; 30-day retention for unconfirmed single-source rows; per-segment and total caps with `capped`; notification limit, burst rule and digest (D7, D10). Residual: one compromised reporter can still fill its share and hide new devices it alone would have reported, until the admin purges or pauses it |
+| T1 | A compromised host or an attacker on a segment sprays random MACs (neighbor table, switch CAM) to flood findings and notifications | Per-source hourly limit, per-source share of 1,024 new-entered unconfirmed rows per segment and bound of 4,096 across all segments, all with the `flooding` mark; separate per-source baseline bound of 8,192; flood finding and `segwatch.source_flood`; admin source purge and pause with audit; 30-day retention for unconfirmed single-source rows; per-segment cap with `capped`; total cap that throttles and evicts only the top holder and caps only the segment of a refused sighting; notification limit, burst rule and digest (D7, D10). Residual: one compromised reporter can still fill its share and bound and hide new devices it alone would have reported, until the admin purges or pauses it; other sources and segments stay open |
 | T2 | An attacker clones the MAC of an acknowledged device | Stated limit: segment watch is not access control and cannot see a clone. Hints only: "MAC on several edge ports", address change history |
 | T3 | Hostile device text (DHCP hostname, LLDP system name) attacks the browser or a chat client | Spec 09: bounded, printable UTF-8, escaped text; never a link; never in a notification (D10) |
 | T4 | A compromised host invents neighbors to make an attacker device look `known` | `known` comes only from NOS objects or an admin, never from a reporter's claim; every sighting shows its source |
 | T5 | Lab layout leaks through notifications | No IP, MAC or device text in messages; segment name and vendor only (D10) |
 | T6 | Script or phishing link in the directory | Scheme allowlist, no user info, visible URL text, `noopener noreferrer`, admin-only writes, audit (D12) |
-| T7 | Credentials stored in the directory | No field for them; user info and secret-like query keys refused; text pattern check; page warning (D12) |
+| T7 | Credentials stored in the directory | No field for them; user info and secret-like query keys refused; page warning (D12). The case-insensitive text keyword check is a best-effort hint for copy-paste mistakes, not part of the guarantee |
 | T8 | Directory used as a target list by a non-admin | Admin-only read, no API, no export (D13) |
 | T9 | Stale or incomplete reads presented as "device removed" | G5, D6 |
 | T10 | New firewall reads expose more than ARP and leases | Typed read, fixed request, reduced contract fields only (D1); same redaction and limits as ADR 0010 |
 | T11 | A compromised server hides new devices or forges acknowledgements | Stated limit: segment watch is advisory and server-side; it grants nothing, so a forged state gains nothing beyond hiding a hint |
+| T12 | An admin action (pause, purge, re-enable, rule edit) or a source outage reopens a window in which a new device enters silently as `baseline` | Silent windows only at first enable and on an audited re-baseline; a per-`(segment, source)` coverage record that survives pause, purge, staleness, re-enable and rule edits; sources that first cover an already watched segment get a late window whose rows are flagged `late` with a bundled finding and `segwatch.late_baseline` (D4). Residual: a device that joins inside the first silent window at enable, or inside an admin's re-baseline, is accepted as `baseline` by design |
 
 ## Open questions for the maintainer
 
@@ -777,11 +903,11 @@ accepted and the spec revision (SW-02) is merged.
 | Step | Content | Paths | Depends on | P |
 | --- | --- | --- | --- | --- |
 | SW-01 | This ADR (Proposed) | `docs/adr/0017-segment-watch.md` | – | yes |
-| SW-02 | Spec revision: segments, device states, retention, limits (spec 03, 12); sighting and directory input rules (spec 09); events `segwatch.*` and daily digest count (spec 13); threat model rows T1–T11; ADR 0016 D11 amendment (Ops line) | `docs/spec/`, `docs/threat-model.md`, `docs/adr/0016-ops-agent.md` | SW-01 accepted | yes |
+| SW-02 | Spec revision: segments, device states, retention, limits (spec 03, 12); sighting and directory input rules (spec 09); events `segwatch.*` and daily digest count (spec 13); threat model rows T1–T12; ADR 0016 D11 amendment (Ops line) | `docs/spec/`, `docs/threat-model.md`, `docs/adr/0016-ops-agent.md` | SW-01 accepted | yes |
 | SW-03 | OUI table: generator, embedded reduced table, lookup, `NOTICE` entry | `internal/ouitable/` (new), `NOTICE` (*verify* location) | Q7 | no |
-| SW-04 | Segment model library: rules, mapping order, longest prefix, conflicts, MAC rules (multicast, randomised), baseline windows, state machine; pure, table tests and fuzz | `internal/segwatch/` (new) | SW-02 | no |
-| SW-05 | Store and migration: segments, devices, addresses, sources, baselines with the 7-day bound, caps and per-source share, source purge and pause, retention prune (365 days, 30 days for unconfirmed single-source rows) with injected time | `internal/segwatchstore/` (new), `internal/serverdb/migrations/` | SW-04 | no |
-| SW-06 | Ingestion S1 and S2: after `trafficingest` sync and PVE import; source states, incomplete never removes | `internal/segwatch/`, `cmd/nebula-server/` (wiring file) | SW-05 | no |
+| SW-04 | Segment model library: rules, mapping order, longest prefix, conflicts, MAC rules (multicast, randomised), `host-if` with host and interface, link-local fallback only within one segment, baseline and late windows with coverage records, state machine; pure, table tests and fuzz | `internal/segwatch/` (new) | SW-02 | no |
+| SW-05 | Store and migration: segments, devices, addresses, sources, baselines with the 7-day bound, coverage records, caps, per-source share and bound across segments counting only new-entered rows, baseline bound per source, total cap with top-holder throttling, source purge and pause, retention prune (365 days, 30 days for unconfirmed single-source rows) with injected time | `internal/segwatchstore/` (new), `internal/serverdb/migrations/` | SW-04 | no |
+| SW-06 | Ingestion S1 and S2: after `trafficingest` sync and PVE import; source states (host staleness by `HostSourceStaleAfter`, D6), incomplete never removes; export of the `hops.go` NUD and MAC filters without behaviour change | `internal/segwatch/`, `internal/trafficingest/` (export only), `cmd/nebula-server/` (wiring file) | SW-05 | no |
 | SW-07 | Ingestion S3 and S4 from `netdevinventory` current tables (tested with store fixtures; real data after ND-14) | `internal/segwatch/` | SW-05 | no |
 | SW-08 | Page `/network/segments`: suggestions, segment editor, device lists, filters, acknowledgement with audit, baseline and flood findings, source purge and pause with audit, 403 for non-admins | `internal/web/ui/`, templates, `cmd/nebula-server/` | SW-06 | no |
 | SW-09 | Notifications: gate with hourly limit, burst rule, digest, mute per segment, notification log entries, daily digest count | `internal/notify/`, `internal/opsdigest/` (*verify*) | SW-06 | no |
@@ -791,7 +917,7 @@ accepted and the spec revision (SW-02) is merged.
 | SW-13 | Directory store and migration: manual rows, auto-row seen table, validation (URL, credential patterns, lengths) | `internal/mgmtdir/` (new), `internal/serverdb/migrations/` | SW-02 | no |
 | SW-14 | Directory auto sources and the refresh job `mgmtdir.Refresh` (sole writer of the seen table; the page GET writes nothing): netdev registry, hosts, IPAM, NOS; PVE only if readable without a protected change (else a follow-up note) | `internal/mgmtdir/`, `cmd/nebula-server/` | SW-13 | no |
 | SW-15 | Directory page `/network/addresses`: table, conflicts, stale, suggestions from LLDP, edit forms with audit, safe links | `internal/web/ui/`, templates | SW-14 | no |
-| SW-16 | Security and browser tests: MAC flood caps and per-source share, hostile DHCP and LLDP names, URL schemes, user info, credential query keys, 403 for non-admins, no device text in notifications, vendor names limited to the D8 character set | `test/security/`, `test/browser/` | SW-08, SW-09, SW-15 | yes |
+| SW-16 | Security and browser tests: MAC flood caps, per-source share and bound across segments, total cap throttling only the top holder, no silent baseline after pause, purge or re-enable, hostile DHCP and LLDP names, URL schemes, user info, credential query keys, 403 for non-admins, no device text in notifications, vendor names limited to the D8 character set | `test/security/`, `test/browser/` | SW-08, SW-09, SW-15 | yes |
 | SW-17 | Operator documentation and handbook (English and German) | `docs/operator/`, `docs/handbook/` | SW-08, SW-15 | no |
 
 SW-03, SW-04 and SW-13 have no dependency on each other and can run in
