@@ -5,6 +5,10 @@ maintainer)" below (previously: decision paper, proposal). No code is changed
 by this document.
 Implementation status (2026-11-28): the PV-03 tickets up to the documentation (PV-03i) are merged (see [status](../status.md)); the end-to-end
 acceptance run against a real PVE is blocked on the action token privileges (pi14, maintainer decision).
+Update (2026-11-29, pi14s): the maintainer decided the privileges; the
+spec row and the executor check exist, disabled by default; per-remote
+enabling (pi14t) and the open questions of section 7 remain (previously:
+blocked, no decision).
 Date: 2026-11-20. Ticket: uf18 (gap G04). Scope: the path that prepares a
 PVE template from a signed catalog entry, so that `pve.guest.provision` can
 clone it. Read with [ADR 0008](../adr/0008-guest-provisioning.md) section 2
@@ -422,3 +426,88 @@ those lines, because they are outside the change allowed for this ticket.
    removal and no new write path to `pve-templates.json`.
 6. Accept the follow-up tickets PV-03j (ADR 0008 amendment) and PV-03k
    (threat-model update) before PV-03a-b start.
+
+## 7. Action token privileges (pi14 blocker; updated 2026-11-29, pi14s)
+
+**Blocker (pi14, before).** The action token was accepted only with
+`VM.PowerMgmt` on `/vms/<vmid>` (spec 06 v23-06-03 "Action baseline";
+`validatePvePermissions` in `internal/executor/pve_admin.go`). The three
+write calls of `pve.image.prepare` need more, so the acceptance run against
+a real PVE could not pass.
+
+**Decision (maintainer, 2026-11-29).** Image preparation may get the PVE
+privileges it needs, narrowly scoped: datastore privileges only on
+`/storage/<id>`, VM privileges only on a template pool or a VMID range,
+disabled by default.
+
+**Current state (pi14s).**
+
+- Spec: new row "Image preparation extension" in
+  [06-credentials.md v23-06-03](../spec/06-credentials.md#v23-06-03); v23-06-04
+  refers to it and otherwise stays as it was.
+- Code: `validatePvePermissions(perms, purpose, image PveImagePrepareScope)`.
+  The zero scope is "off" and keeps the action check exactly as before
+  (only `VM.PowerMgmt` on `/vms/<vmid>`). An enabled scope (storage IDs plus
+  a template pool and/or a VMID range) adds exactly:
+  - `Datastore.AllocateTemplate`, `Datastore.AllocateSpace` on exactly the
+    enabled `/storage/<id>`;
+  - `VM.Allocate`, `VM.Config.CPU`, `VM.Config.Memory`, `VM.Config.Disk`,
+    `VM.Config.HWType`, `VM.Config.Options` on exactly `/pool/<pool>` or on
+    `/vms/<vmid>` inside the range.
+  Every other privilege or path, a malformed or incomplete scope, and an
+  extension without the baseline `VM.PowerMgmt` refuse the token with
+  `ErrPveTokenRejected`. The read-token check ignores the scope.
+- The only caller (`defaultPveTokenValidate`) passes "off". Per-remote
+  enabling with storage is ticket pi14t; until then preparation against a
+  real PVE stays blocked.
+
+**Derivation from the write calls** (`internal/pveapi`, used by
+`pve_images.go` steps `pve.image.download`, `pve.image.create_vm`,
+`pve.image.template`):
+
+| Step | PVE call | Parameters | Privilege |
+| --- | --- | --- | --- |
+| download | `POST /nodes/{node}/storage/{storage}/download-url` (`write_storage.go`) | content `import` | `Datastore.AllocateTemplate` on `/storage/<import storage>` |
+| create_vm | `POST /nodes/{node}/qemu` (`write_create.go`) | `vmid` | `VM.Allocate` on `/vms/<vmid>` |
+| | | `cores` | `VM.Config.CPU` |
+| | | `memory` | `VM.Config.Memory` |
+| | | `scsi0` (`import-from`), `ide2` cloud-init drive, `boot` | `VM.Config.Disk`; `Datastore.AllocateSpace` on `/storage/<storage>` and on the import storage (volume access) |
+| | | `ostype`, `scsihw`, `vga`, `serial0=socket` | `VM.Config.HWType` |
+| | | `name`, `agent` | `VM.Config.Options` |
+| template | `POST /nodes/{node}/qemu/{vmid}/template` (`write_guest.go`) | none | `VM.Allocate` on `/vms/<vmid>` |
+
+This mapping follows the PVE ACL checks as understood from the PVE API
+documentation and was not verified against a running PVE in pi14s. Spec 06
+v23-06-04 requires the endpoint/parameter ACL checks to be verified for every
+supported PVE minor version before the extension is enabled.
+
+**Open questions for the maintainer (Axel)** (not added to the profile):
+
+1. **Download needs `Sys.*`?** In the PVE versions known to us,
+   `download-url` also checks `Sys.Audit` and `Sys.Modify` on `/`. Both are
+   excluded by the decision (`Sys.*`). If confirmed, the download step cannot
+   run with the action token as scoped; options: the operator uploads or
+   downloads the image by hand, or a separate decision.
+2. **Pool scope needs `pool=` on create.** PVE checks `VM.Allocate` for a
+   new guest on `/vms/<vmid>` unless the create call names a pool, then on
+   `/pool/<pool>`. `CreateImageVM` sends no `pool`, so a pool-only scope
+   does not cover create today; a VMID range does. Adding `pool` to the
+   create call is outside pi14s.
+3. **Pool members in the permission tree.** PVE lists the `/vms/<vmid>` of
+   pool members with the pool's privileges. A member outside the enabled
+   VMID range therefore refuses the token (fail closed). Spec 06 v23-06-04
+   says pool membership changes must not widen action scope; a pool scope
+   lets whoever adds guests to the pool in PVE widen it. Is the pool variant
+   wanted at all, or only the VMID range?
+4. **Cloud-init drive privilege.** Some PVE versions may check
+   `VM.Config.CDROM` or `VM.Config.Cloudinit` for the `ide2` cloud-init drive
+   instead of `VM.Config.Disk`. Not added; to be verified per minor version.
+5. **Provisioning (wizard, clone) needs more.** `pve.guest.provision`
+   clones the template (`POST /nodes/{node}/qemu/{vmid}/clone`,
+   `write_guest.go`) and then configures the clone. That needs at least
+   `VM.Clone` on the template, `VM.Allocate` on the new VMID,
+   `Datastore.AllocateSpace` on the target storage, further `VM.Config.*`
+   (for example `VM.Config.Network`, `VM.Config.Cloudinit`) and `SDN.Use` on
+   the bridge. These are **not** part of the image preparation extension and
+   were not added; the "Configuration extension" row covers part of it, the
+   clone itself has no row yet.

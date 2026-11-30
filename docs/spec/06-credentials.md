@@ -40,6 +40,7 @@ SSH private keys stay in standard OpenSSH format with a passphrase on disk and a
 
 <a id="v23-06-03"></a>
 <!-- Spec v2.3 (ADR 0006, ADR 0007): v23-06-03 -->
+<!-- Spec revision (maintainer decision 2026-11-29, pi14s): v23-06-03 image preparation extension row -->
 | PVE token/profile | Exact privileges and ACL scope |
 | --- | --- |
 | `NOSRead`, supported versions | `Sys.Audit` on `/` for cluster/HA and node/task metadata; `VM.Audit` on `/vms`; `Datastore.Audit` on `/storage`; `Pool.Audit` on `/pool`, propagated to children |
@@ -50,10 +51,12 @@ SSH private keys stay in standard OpenSSH format with a passphrase on disk and a
 | Configuration extension | Only needed `VM.Config.CPU`, `VM.Config.Memory`, `VM.Config.Network`, `VM.Config.Cloudinit`, `VM.Config.Options`, `VM.Config.Disk`, `VM.Config.CDROM`, `VM.Config.HWType` on enabled guests; `SDN.Use` on exact approved bridge/VNet paths and `Datastore.AllocateSpace` on exact required storage |
 | Intra-cluster migration extension | `VM.Migrate` on enabled guests; destination storage allocation/mapping rights only for a verified supported profile |
 | Node reboot extension | `Sys.PowerMgmt` on the exact `/nodes/<node>`, disabled by default |
+| Image preparation extension (`pve.image.prepare`; decided 2026-11-29; previously: none) | Disabled by default; enabled per remote with an explicit scope of storage IDs and a template pool and/or a VMID range. `Datastore.AllocateTemplate` (image download) and `Datastore.AllocateSpace` (guest disk, cloud-init drive, import volume) only on exactly the enabled `/storage/<id>`. `VM.Allocate` (create, template conversion), `VM.Config.CPU` (`cores`), `VM.Config.Memory` (`memory`), `VM.Config.Disk` (`scsi0` with `import-from`, `ide2` cloud-init drive, `boot`), `VM.Config.HWType` (`ostype`, `scsihw`, `vga`, `serial0` socket) and `VM.Config.Options` (`name`, `agent`) only on the enabled template pool `/pool/<pool>` or on `/vms/<vmid>` inside the enabled VMID range. Never `Datastore.Allocate` (deletion), `VM.Console`, guest-agent exec/file rights, `Permissions.Modify` or other permission administration, `Sys.*`, nor these privileges on `/storage`, `/pool`, `/vms`, `/` or any other path |
 
 <a id="v23-06-04"></a>
 <!-- Spec v2.3 (ADR 0006, ADR 0007): v23-06-04 -->
-**PVE profile limits.** Profiles are feature-specific unions, never one all-extension role. Phase 2 initially enables only the baseline. Verify endpoint/parameter ACL checks for every supported PVE minor version before enabling an extension; unknown additional privileges keep it disabled. Pool membership changes cannot widen action scope. Neither default token includes console, guest exec/file access, permission administration, storage deletion or HA-configuration rights. PVE privileges are coarser than NOS operations (`VM.Snapshot` can permit deletion/rollback); the executor must enforce distinct typed actions and parameters. Missing PVE 8 agent or read-only backup visibility stays unavailable, never borrows action credentials.
+<!-- Spec revision (maintainer decision 2026-11-29, pi14s): v23-06-04 reference to the image preparation extension -->
+**PVE profile limits.** Profiles are feature-specific unions, never one all-extension role. Phase 2 initially enables only the baseline. Verify endpoint/parameter ACL checks for every supported PVE minor version before enabling an extension; unknown additional privileges keep it disabled. This applies to the image preparation extension of [v23-06-03](#v23-06-03) too: without its enabled scope the action token is checked against the baseline alone, and with it only the listed privileges on exactly the enabled paths are added; anything else refuses the token (added 2026-11-29). Pool membership changes cannot widen action scope. Neither default token includes console, guest exec/file access, permission administration, storage deletion or HA-configuration rights. PVE privileges are coarser than NOS operations (`VM.Snapshot` can permit deletion/rollback); the executor must enforce distinct typed actions and parameters. Missing PVE 8 agent or read-only backup visibility stays unavailable, never borrows action credentials.
 
 <a id="v23-06-05"></a>
 <!-- Spec v2.3 (ADR 0006, ADR 0007): v23-06-05 -->
