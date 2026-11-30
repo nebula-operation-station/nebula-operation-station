@@ -17,6 +17,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"math/big"
 	"net"
 	"net/http"
@@ -308,7 +309,7 @@ func TestPveTokenValidationRequiresVerifiedProfile(t *testing.T) {
 			defer srv.Close()
 			host, portText, _ := net.SplitHostPort(srv.Listener.Addr().String())
 			port, _ := strconv.ParseUint(portText, 10, 16)
-			err := defaultPveTokenValidate(context.Background(), []pvecontract.Endpoint{{Host: host, Port: uint16(port)}}, pvetransport.Trust{CA: chain.ca}, []byte("nosread@pve!read=value"), tc.purpose, time.Now, []byte(metadataToken))
+			err := defaultPveTokenValidate(context.Background(), []pvecontract.Endpoint{{Host: host, Port: uint16(port)}}, pvetransport.Trust{CA: chain.ca}, []byte("nosread@pve!read=value"), tc.purpose, time.Now, []byte(metadataToken), PveImagePrepareScope{})
 			if (err == nil) != tc.accept {
 				t.Fatalf("accepted=%v, want %v (err=%v)", err == nil, tc.accept, err)
 			}
@@ -598,7 +599,8 @@ func TestPveImagePrepareExtensionPartialScope(t *testing.T) {
 
 // TestPveImagePrepareInvalidScopeFailsClosed checks that a malformed or
 // incomplete scope refuses the token instead of widening or silently
-// disabling the check.
+// disabling the check, with its own error (ErrPveImageScopeInvalid), not
+// the "token has too many privileges" error.
 func TestPveImagePrepareInvalidScopeFailsClosed(t *testing.T) {
 	long := strings.Repeat("a", maxPveImageScopeIDBytes+1)
 	for _, tc := range []struct {
@@ -612,7 +614,8 @@ func TestPveImagePrepareInvalidScopeFailsClosed(t *testing.T) {
 		{"storage id with slash", PveImagePrepareScope{Storages: []string{"a/b"}, Pool: "p"}},
 		{"storage id dotdot", PveImagePrepareScope{Storages: []string{".."}, Pool: "p"}},
 		{"storage id too long", PveImagePrepareScope{Storages: []string{long}, Pool: "p"}},
-		{"too many storages", PveImagePrepareScope{Storages: make([]string, maxPveImageScopeStorages+1), Pool: "p"}},
+		{"repeated storage id", PveImagePrepareScope{Storages: []string{"s", "s"}, Pool: "p"}},
+		{"too many storages", PveImagePrepareScope{Storages: pveTestStorageIDs(maxPveImageScopeStorages + 1), Pool: "p"}},
 		{"pool with slash", PveImagePrepareScope{Storages: []string{"s"}, Pool: "a/b"}},
 		{"pool dot", PveImagePrepareScope{Storages: []string{"s"}, Pool: "."}},
 		{"pool too long", PveImagePrepareScope{Storages: []string{"s"}, Pool: long}},
@@ -620,13 +623,158 @@ func TestPveImagePrepareInvalidScopeFailsClosed(t *testing.T) {
 		{"range min only", PveImagePrepareScope{Storages: []string{"s"}, MinVMID: 9000}},
 		{"range max only", PveImagePrepareScope{Storages: []string{"s"}, MaxVMID: 9000}},
 		{"range below min vmid", PveImagePrepareScope{Storages: []string{"s"}, MinVMID: 99, MaxVMID: 200}},
-		{"range above max vmid", PveImagePrepareScope{Storages: []string{"s"}, MinVMID: 100, MaxVMID: pvecontract.MaxVMID + 1}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if err := validatePvePermissions(pveActionWith(nil), PvePurposeAction, tc.scope); !errors.Is(err, ErrPveTokenRejected) {
+			err := validatePvePermissions(pveActionWith(nil), PvePurposeAction, tc.scope)
+			if !errors.Is(err, ErrPveImageScopeInvalid) || errors.Is(err, ErrPveTokenRejected) {
+				t.Fatalf("err=%v, want ErrPveImageScopeInvalid and not ErrPveTokenRejected", err)
+			}
+		})
+	}
+}
+
+// pveTestStorageIDs returns n distinct, valid storage IDs.
+func pveTestStorageIDs(n int) []string {
+	out := make([]string, 0, n)
+	for i := range n {
+		out = append(out, fmt.Sprintf("store%02d", i))
+	}
+	return out
+}
+
+// TestPveImagePrepareStorageCountLimit checks the storage count limit
+// itself: exactly maxPveImageScopeStorages valid IDs are accepted, and one
+// more valid ID is refused as an invalid scope.
+func TestPveImagePrepareStorageCountLimit(t *testing.T) {
+	at := pveTestStorageIDs(maxPveImageScopeStorages)
+	if maxPveImageScopeStorages != 16 {
+		t.Fatalf("limit = %d, spec value 16", maxPveImageScopeStorages)
+	}
+	perms := map[string]map[string]int{}
+	for _, id := range at {
+		perms["/storage/"+id] = map[string]int{"Datastore.AllocateSpace": 1}
+	}
+	if err := validatePvePermissions(pveActionWith(perms), PvePurposeAction, PveImagePrepareScope{Storages: at, Pool: "p"}); err != nil {
+		t.Fatalf("%d storages refused: %v", len(at), err)
+	}
+	over := pveTestStorageIDs(maxPveImageScopeStorages + 1)
+	err := validatePvePermissions(pveActionWith(nil), PvePurposeAction, PveImagePrepareScope{Storages: over, Pool: "p"})
+	if !errors.Is(err, ErrPveImageScopeInvalid) {
+		t.Fatalf("%d storages: err=%v, want ErrPveImageScopeInvalid", len(over), err)
+	}
+	if _, err := NewPveImagePrepareScope(at, "p", 0, 0); err != nil {
+		t.Fatalf("constructor refused %d storages: %v", len(at), err)
+	}
+	if _, err := NewPveImagePrepareScope(over, "p", 0, 0); !errors.Is(err, ErrPveImageScopeInvalid) {
+		t.Fatalf("constructor with %d storages: err=%v", len(over), err)
+	}
+}
+
+// TestPveImagePrepareVMIDRangeIs32Bit checks that the VMID range uses the
+// same 32-bit range as isPveVMIDPath: admin input above it is refused as
+// an invalid scope, and the top of the range admits exactly the paths
+// isPveVMIDPath admits.
+func TestPveImagePrepareVMIDRangeIs32Bit(t *testing.T) {
+	const top = uint64(math.MaxUint32)
+	for _, tc := range []struct {
+		name     string
+		min, max uint64
+	}{
+		{"max above 32 bit", 100, top + 1},
+		{"both above 32 bit", top + 1, top + 2},
+		{"pvecontract max", 100, pvecontract.MaxVMID},
+	} {
+		if _, err := NewPveImagePrepareScope([]string{"s"}, "", tc.min, tc.max); !errors.Is(err, ErrPveImageScopeInvalid) {
+			t.Fatalf("%s: err=%v, want ErrPveImageScopeInvalid", tc.name, err)
+		}
+	}
+	s, err := NewPveImagePrepareScope([]string{"s"}, "", top-1, top)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path   string
+		accept bool
+	}{
+		{"/vms/4294967294", true},
+		{"/vms/4294967295", true},
+		{"/vms/4294967296", false},
+		{"/vms/18446744073709551615", false},
+	} {
+		if isPveVMIDPath(tc.path) != tc.accept {
+			t.Fatalf("isPveVMIDPath(%s) = %v", tc.path, !tc.accept)
+		}
+		perms := pveActionWith(map[string]map[string]int{tc.path: {"VM.Allocate": 1}})
+		if err := validatePvePermissions(perms, PvePurposeAction, s); (err == nil) != tc.accept {
+			t.Fatalf("%s: accepted=%v, want %v (err=%v)", tc.path, err == nil, tc.accept, err)
+		}
+	}
+}
+
+// TestPveImagePreparePoolMembersNotAdmittedByMembership pins the
+// decision on pool members: PVE's effective permission listing
+// (/access/permissions) names /pool/<pool> and the ACL paths, not the
+// pool's members. A /vms/<vmid> path with extension privileges is
+// therefore admitted only inside the enabled VMID range; with a pool-only
+// scope, or outside the range, it refuses the token (fail closed), so a
+// guest added to the pool in PVE cannot widen the action token.
+func TestPveImagePreparePoolMembersNotAdmittedByMembership(t *testing.T) {
+	poolOnly := PveImagePrepareScope{Storages: []string{"local-lvm"}, Pool: "nos-templates"}
+	poolAndRange := PveImagePrepareScope{Storages: []string{"local-lvm"}, Pool: "nos-templates", MinVMID: 9000, MaxVMID: 9099}
+	member := func(vmid string) map[string]map[string]int {
+		privs := map[string]int{}
+		for _, p := range pveImageVMPrivileges {
+			privs[p] = 1
+		}
+		return pveActionWith(map[string]map[string]int{"/pool/nos-templates": privs, "/vms/" + vmid: privs})
+	}
+	for _, tc := range []struct {
+		name   string
+		scope  PveImagePrepareScope
+		vmid   string
+		accept bool
+	}{
+		{"pool only, member listed", poolOnly, "9000", false},
+		{"pool and range, member in range", poolAndRange, "9050", true},
+		{"pool and range, member outside range", poolAndRange, "8000", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := validatePvePermissions(member(tc.vmid), PvePurposeAction, tc.scope)
+			if (err == nil) != tc.accept {
+				t.Fatalf("accepted=%v, want %v (err=%v)", err == nil, tc.accept, err)
+			}
+			if err != nil && !errors.Is(err, ErrPveTokenRejected) {
 				t.Fatalf("err=%v, want ErrPveTokenRejected", err)
 			}
 		})
+	}
+}
+
+// TestPveImagePrepareScopeCovers checks which changes narrow a scope.
+func TestPveImagePrepareScopeCovers(t *testing.T) {
+	base := PveImagePrepareScope{Storages: []string{"a", "b"}, Pool: "p", MinVMID: 9000, MaxVMID: 9099}
+	for _, tc := range []struct {
+		name string
+		next PveImagePrepareScope
+		want bool
+	}{
+		{"same", base, true},
+		{"more storage", PveImagePrepareScope{Storages: []string{"a", "b", "c"}, Pool: "p", MinVMID: 9000, MaxVMID: 9099}, true},
+		{"wider range", PveImagePrepareScope{Storages: []string{"a", "b"}, Pool: "p", MinVMID: 8000, MaxVMID: 9999}, true},
+		{"off", PveImagePrepareScope{}, false},
+		{"storage dropped", PveImagePrepareScope{Storages: []string{"a"}, Pool: "p", MinVMID: 9000, MaxVMID: 9099}, false},
+		{"pool dropped", PveImagePrepareScope{Storages: []string{"a", "b"}, MinVMID: 9000, MaxVMID: 9099}, false},
+		{"pool changed", PveImagePrepareScope{Storages: []string{"a", "b"}, Pool: "q", MinVMID: 9000, MaxVMID: 9099}, false},
+		{"range dropped", PveImagePrepareScope{Storages: []string{"a", "b"}, Pool: "p"}, false},
+		{"range shorter", PveImagePrepareScope{Storages: []string{"a", "b"}, Pool: "p", MinVMID: 9000, MaxVMID: 9098}, false},
+		{"range moved", PveImagePrepareScope{Storages: []string{"a", "b"}, Pool: "p", MinVMID: 9001, MaxVMID: 9199}, false},
+	} {
+		if got := tc.next.covers(base); got != tc.want {
+			t.Fatalf("%s: covers=%v, want %v", tc.name, got, tc.want)
+		}
+	}
+	if !base.covers(PveImagePrepareScope{}) || !(PveImagePrepareScope{}).covers(PveImagePrepareScope{}) {
+		t.Fatal("every scope covers off")
 	}
 }
 
