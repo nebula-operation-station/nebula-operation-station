@@ -98,11 +98,11 @@ var tones = map[string]Tone{
 	"ok": ToneOK, "ready": ToneOK, "succeeded": ToneOK, "success": ToneOK, "done": ToneOK,
 	"completed": ToneOK, "healthy": ToneOK, "active": ToneOK, "approved": ToneOK, "verified": ToneOK,
 	"applied": ToneOK, "up": ToneOK, "online": ToneOK, "current": ToneOK, "imported": ToneOK,
-	"finished": ToneOK, "enabled": ToneOK, "green": ToneOK,
+	"finished": ToneOK, "enabled": ToneOK, "green": ToneOK, "sent": ToneOK, "known": ToneOK,
 
 	"warning": ToneWarn, "warn": ToneWarn, "degraded": ToneWarn, "stale": ToneWarn, "partial": ToneWarn,
 	"outdated": ToneWarn, "update": ToneWarn, "aborted": ToneWarn, "paused": ToneWarn, "expiring": ToneWarn,
-	"amber": ToneWarn,
+	"amber": ToneWarn, "held": ToneWarn, "observed": ToneWarn,
 
 	"critical": ToneCritical, "error": ToneCritical, "failed": ToneCritical, "failure": ToneCritical,
 	"unreachable": ToneCritical, "down": ToneCritical, "dead": ToneCritical, "unhealthy": ToneCritical,

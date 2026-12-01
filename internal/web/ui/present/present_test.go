@@ -118,7 +118,8 @@ func TestToneForEveryStatus(t *testing.T) {
 		"restarting": ToneRunning, "scheduled": ToneRunning, "awaiting approval": ToneRunning, "dispatched": ToneRunning,
 
 		"unknown": ToneUnknown, "UNKNOWN": ToneUnknown, "": ToneUnknown, "expired": ToneUnknown, "rejected": ToneUnknown,
-		"revoked": ToneUnknown, "skipped": ToneUnknown, "something new": ToneUnknown,
+		"revoked": ToneUnknown, "skipped": ToneUnknown, "something new": ToneUnknown, "ignored": ToneUnknown, "stopped": ToneUnknown,
+		"sent": ToneOK, "known": ToneOK, "held": ToneWarn, "observed": ToneWarn,
 	}
 	for in, want := range tests {
 		if got := ToneOf(in); got != want {

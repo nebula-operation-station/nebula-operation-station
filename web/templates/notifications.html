@@ -29,7 +29,7 @@
         <td>{{timeTag .At}}</td>
         <td class="mono">{{.Kind}}</td>
         <td>{{.Host}}</td>
-        <td>{{.State}}</td>
+        <td>{{pill .State}}</td>
         <td>{{if .Reason}}{{.Reason}}{{else}}-{{end}}</td>
         <td><span class="badge {{.OutcomeBadge}}">{{.OutcomeText}}</span></td>
         <td>{{if .ExecutionID}}{{if .Href}}<a href="{{.Href}}">{{.ExecutionID}}</a>{{else}}{{.ExecutionID}}{{end}}{{else if .Href}}<a href="{{.Href}}">Open</a>{{else}}-{{end}}</td>

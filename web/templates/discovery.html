@@ -58,7 +58,7 @@
     <tbody>
       {{range .Jobs}}
       <tr><td><a href="/network/discovery/{{.ID}}">{{timeTag .Created}}</a></td><td>{{.Targets}}</td><td>{{.Description}}</td>
-        <td>{{.State}}{{if .Error}}: {{.Error}}{{end}}</td><td>{{if .Done}}{{.Hosts}}{{end}}</td><td>{{.CreatedBy}}</td></tr>
+        <td>{{pill .State}}{{if .Error}} {{.Error}}{{end}}</td><td>{{if .Done}}{{.Hosts}}{{end}}</td><td>{{.CreatedBy}}</td></tr>
       {{end}}
     </tbody>
   </table>
