@@ -154,15 +154,11 @@ if [[ $with_caddy -eq 1 ]]; then
       reverse_proxy 127.0.0.1:8080
   }"
   fi
-  if [[ -n "$tls_cert" ]]; then
-    tls_want=operator
-  elif [[ $tls_internal -eq 1 ]]; then
-    tls_want=internal
-  elif [[ "$caddy_now" == operator ]]; then
-    tls_want=operator   # a run without TLS options keeps your certificate
-  else
-    tls_want=internal
-  fi
+  # A run without TLS options keeps your certificate (tls_want_mode).
+  tls_cert_given=0
+  if [[ -n "$tls_cert" ]]; then tls_cert_given=1; fi
+  tls_want=$(tls_want_mode "$caddy_now" "$tls_cert_given" "$tls_internal") \
+    || die "could not decide the TLS mode (current: $caddy_now)"
   if [[ -n "$tls_cert" ]]; then
     command -v openssl >/dev/null 2>&1 || die "openssl is needed to check --tls-cert (apt install openssl)"
     tls_check_pair "$tls_cert" "$tls_key" "$rp_id" || exit 1

@@ -89,6 +89,9 @@ sudo ./deploy/quickstart/setup-nebula.sh --rp-id nebula.lab.example.org \
 Before anything on the machine changes, the script checks:
 
 - both files are readable regular files;
+- the certificate file holds only `CERTIFICATE` blocks: a bundle that also
+  contains the private key (or any other PEM block) is refused, because
+  `fullchain.pem` is world-readable; give the key only with `--tls-key`;
 - the certificate has a DNS name (subjectAltName) that covers the
   `--rp-id`; a wildcard covers one label only (`*.lab.example.org` covers
   `nebula.lab.example.org`, not `a.b.lab.example.org`);
