@@ -12,7 +12,10 @@
     <aside class="sidebar" id="sidebar">
       <div class="sidebar__head">
         <a class="sidebar__brand" href="/dashboard"{{if .NavCollapsed}} title="Nebula"{{end}}>
-          <svg class="sidebar__icon" aria-hidden="true"><use href="/static/icons.svg#i-orbit"></use></svg>
+          <svg class="sidebar__mark" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+            <circle class="sidebar__mark-ring" cx="12" cy="12" r="8.5"/>
+            <circle class="sidebar__mark-core" cx="12" cy="12" r="3.5"/>
+          </svg>
           <span class="sidebar__text">Nebula</span>
         </a>
         <button type="button" class="topbar__menu sidebar__collapse" id="nav-collapse"
@@ -25,10 +28,15 @@
         </button>
       </div>
       <nav class="sidebar__nav" id="sidebar-nav" aria-label="Main navigation">
+        <div class="sidebar__group" role="group" aria-labelledby="nav-group-overview">
+        <div class="sidebar__group-title" id="nav-group-overview">Overview</div>
         <a class="sidebar__item{{if eq .Active "dashboard"}} sidebar__item--active{{end}}" href="/dashboard"{{if .NavCollapsed}} title="Dashboard"{{end}}{{if eq .Active "dashboard"}} aria-current="page"{{end}}>
           <svg class="sidebar__icon" aria-hidden="true"><use href="/static/icons.svg#i-layout-dashboard"></use></svg>
           <span>Dashboard</span>
         </a>
+        </div>
+        <div class="sidebar__group" role="group" aria-labelledby="nav-group-inventory">
+        <div class="sidebar__group-title" id="nav-group-inventory">Inventory</div>
         <a class="sidebar__item{{if eq .Active "inventory"}} sidebar__item--active{{end}}" href="/inventory"{{if .NavCollapsed}} title="Inventory"{{end}}{{if eq .Active "inventory"}} aria-current="page"{{end}}>
           <svg class="sidebar__icon" aria-hidden="true"><use href="/static/icons.svg#i-server"></use></svg>
           <span>Inventory</span>
@@ -55,6 +63,9 @@
           <svg class="sidebar__icon" aria-hidden="true"><use href="/static/icons.svg#i-orbit"></use></svg>
           <span>Traffic map</span>
         </a>
+        </div>
+        <div class="sidebar__group" role="group" aria-labelledby="nav-group-operate">
+        <div class="sidebar__group-title" id="nav-group-operate">Operate</div>
         <a class="sidebar__item{{if eq .Active "operations"}} sidebar__item--active{{end}}" href="/operations"{{if .NavCollapsed}} title="Operations"{{end}}{{if eq .Active "operations"}} aria-current="page"{{end}}>
           <svg class="sidebar__icon" aria-hidden="true"><use href="/static/icons.svg#i-play"></use></svg>
           <span>Operations</span>
@@ -69,6 +80,9 @@
           <svg class="sidebar__icon" aria-hidden="true"><use href="/static/icons.svg#i-book-open"></use></svg>
           <span>Runbooks / Modules</span>
         </a>
+        </div>
+        <div class="sidebar__group" role="group" aria-labelledby="nav-group-security">
+        <div class="sidebar__group-title" id="nav-group-security">Security</div>
         <a class="sidebar__item{{if eq .Active "vulnerabilities"}} sidebar__item--active{{end}}" href="/vulnerabilities"{{if .NavCollapsed}} title="Vulnerabilities"{{end}}{{if eq .Active "vulnerabilities"}} aria-current="page"{{end}}>
           <svg class="sidebar__icon" aria-hidden="true"><use href="/static/icons.svg#i-search"></use></svg>
           <span>Vulnerabilities</span>
@@ -77,6 +91,9 @@
           <svg class="sidebar__icon" aria-hidden="true"><use href="/static/icons.svg#i-history"></use></svg>
           <span>History</span>
         </a>
+        </div>
+        <div class="sidebar__group" role="group" aria-labelledby="nav-group-system">
+        <div class="sidebar__group-title" id="nav-group-system">System</div>
         <a class="sidebar__item{{if eq .Active "settings"}} sidebar__item--active{{end}}" href="/settings"{{if .NavCollapsed}} title="Settings"{{end}}{{if eq .Active "settings"}} aria-current="page"{{end}}>
           <svg class="sidebar__icon" aria-hidden="true"><use href="/static/icons.svg#i-settings"></use></svg>
           <span>Settings</span>
@@ -85,6 +102,7 @@
           <svg class="sidebar__icon" aria-hidden="true"><use href="/static/icons.svg#i-book-open"></use></svg>
           <span>Help</span>
         </a>
+        </div>
       </nav>
     </aside>
     <div class="app__body">
