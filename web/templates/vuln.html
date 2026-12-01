@@ -1,8 +1,13 @@
 {{define "content"}}
 <header class="page-head">
   <h1>Vulnerabilities</h1>
-  <p class="page-head__lede hint">Findings from Hermes, prioritised by NOS. Advisory only: nothing here proposes, approves or runs a change.</p>
+  <p class="page-head__lede hint">Findings from Hermes, prioritised by NOS; advisory only.</p>
 </header>
+<details class="howto">
+  <summary>How this works</summary>
+  <p>Hermes reports findings; NOS ranks them by tier. Nothing here proposes, approves or runs a change.</p>
+  <p>Filters narrow the list only: a subject that is stale or not assessed is never shown as clean; see "By subject".</p>
+</details>
 {{if .Vuln.NotConfigured}}
 <p class="status status--unknown vuln-not-configured">Vulnerability management is not set up on this server: nothing is assessed.</p>
 {{else}}

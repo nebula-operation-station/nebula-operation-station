@@ -4,15 +4,29 @@
   <p class="page-head__lede hint">Signed executor events and the server's audit lines, newest first.</p>
 </header>
 {{with .History}}
-<form action="/history" method="get" class="form" role="search">
-  <label>Only events of kind (for example <code>unlocked</code>, <code>run_finished</code>, <code>host_created</code>)
-    <input type="text" name="kind" value="{{.Kind}}" maxlength="64" pattern="[a-z0-9_]{1,64}" autocomplete="off"></label>
-  <div class="actions"><button type="submit" class="button button--secondary">Filter</button>{{if .Kind}} <a href="/history">all</a>{{end}}</div>
-</form>
+{{$kind := .Kind}}
+<div class="filterbar" role="search" aria-label="Filter history">
+  <div class="filterbar__group">
+    <span class="filterbar__label" id="history-kind-label">Event kind</span>
+    <div class="chips" role="group" aria-labelledby="history-kind-label">
+      <a class="chip{{if not $kind}} chip--active{{end}}" href="/history"{{if not $kind}} aria-current="true"{{end}}>All</a>
+      {{range .Kinds}}<a class="chip{{if eq . $kind}} chip--active{{end}}" href="/history?kind={{.}}"{{if eq . $kind}} aria-current="true"{{end}}>{{.}}</a>
+      {{end}}
+    </div>
+  </div>
+  <form action="/history" method="get" class="filterbar__more">
+    <label class="filterbar__field"><span class="filterbar__label">Other kind</span>
+      <input type="text" name="kind" value="{{.Kind}}" maxlength="64" pattern="[a-z0-9_]{1,64}" autocomplete="off" placeholder="e.g. run_finished"></label>
+    <button type="submit" class="button button--secondary button--small">Filter</button>
+  </form>
+</div>
 <section class="panel" aria-label="Executor events">
   <h2>Executor events</h2>
-  <p class="hint">Signed by the executor and chained: a changed, reordered or missing event fails the check. Compare the key with the
-    output of <code>nebula events key</code> on the Nebula machine; <code>nebula events verify</code> checks the whole chain there.</p>
+  <details class="howto">
+    <summary>How this works</summary>
+    <p>Signed by the executor and chained: a changed, reordered or missing event fails the check. Compare the key with the
+      output of <code>nebula events key</code> on the Nebula machine; <code>nebula events verify</code> checks the whole chain there.</p>
+  </details>
   {{if .EventsUnavailable}}
   <p class="status status--error">Executor unavailable</p>
   {{else if .Fingerprint}}

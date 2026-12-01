@@ -865,7 +865,8 @@ legend {
 }
 .form input[type="radio"],
 .form input[type="checkbox"] {
-  width: auto;
+  width: 1rem;
+  height: 1rem;
   padding: 0;
   border: 0;
   box-shadow: none;
@@ -1214,6 +1215,118 @@ time { white-space: nowrap; font-family: var(--font-numeric); font-size: 0.92em;
   background: var(--brand-bg, var(--surface-2));
 }
 .chip--env { font-family: var(--font-mono); font-size: 0.72rem; }
+
+/* --- Filter bar (inventory, vulnerabilities, history;
+   docs/design/ui-patterns.md): one wrapping row of fields, each with a
+   small label above it. Chip groups are single-choice links; toggle chips
+   wrap a checkbox, so the form parameters stay those of a plain form. --- */
+.filterbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2) var(--space-3, 1rem);
+  margin-bottom: var(--space-2);
+  padding: var(--space-2) 0;
+}
+.filterbar__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.filterbar__group { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+.filterbar__field--grow { flex: 1 1 14rem; max-width: 24rem; }
+.filterbar__field--grow .filter { max-width: none; width: 100%; }
+.filterbar__label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.filterbar select,
+.filterbar input[type="text"] {
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.35rem 0.5rem;
+  min-height: 2rem;
+}
+.filterbar input[type="text"]:focus,
+.filterbar .filter:focus {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2px var(--brand-soft);
+}
+/* The free-text field sits at the end of the row with its own button. */
+.filterbar__more {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  margin: 0;
+}
+.chip--toggle {
+  gap: 0.4rem;
+  cursor: pointer;
+  user-select: none;
+}
+.chip--toggle input { margin: 0; }
+.chip--toggle:has(input:checked) {
+  color: var(--brand);
+  border-color: var(--brand);
+  background: var(--brand-bg, var(--surface-2));
+}
+.chip--toggle:has(input:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+/* --- Form controls everywhere: one size, the brand accent and the same
+   focus ring for checkboxes, radios, selects and file inputs. --- */
+input[type="checkbox"],
+input[type="radio"] {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--brand);
+  cursor: pointer;
+}
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible,
+select:focus-visible,
+input[type="file"]:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+select { accent-color: var(--brand); cursor: pointer; }
+input[type="file"] { font: inherit; font-size: var(--fs-sm); color: var(--text-muted); }
+input[type="file"]::file-selector-button {
+  font: inherit;
+  font-weight: 600;
+  margin-right: 0.6rem;
+  padding: 0.35rem 0.8rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+input[type="file"]::file-selector-button:hover { border-color: var(--brand); }
+
+/* --- "How this works": a long explanation folded away under a short
+   summary, so at most one short sentence stays under the page head. --- */
+.howto {
+  margin: 0 0 var(--space-2);
+  padding: 0.3rem 0.75rem;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+.howto > summary {
+  font-size: var(--fs-sm);
+  padding: 0.15rem 0;
+}
+.howto > summary::before { content: "ⓘ "; color: var(--brand); }
+.howto[open] > summary { margin-bottom: var(--space-1, 0.25rem); }
+.howto p { margin: 0 0 0.4rem; max-width: 60rem; }
 
 /* --- "More" menu (details/summary, no JS). --- */
 /* The summary already carries a .button border, so the generic details

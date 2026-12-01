@@ -66,3 +66,38 @@ Template function `timeTag` (Go: `timeTag(t)`):
 ## IDs and hashes
 
 Template function `shortID`: the first 12 characters and `…`, the full value in the `title`. Values that operators compare by eye (event key fingerprint, audit head hash) stay full.
+
+## Filter bar (Claude, nl04)
+
+One wrapping row above a list (inventory, vulnerabilities, history). Each field has a small upper-case label above it. Filters only change how the request is built, never its parameters: every control sends the same names and values as a plain GET form.
+
+```html
+<form class="filterbar" method="get">            <!-- or <div class="filterbar" role="search"> for link chips -->
+  <label class="filterbar__field"><span class="filterbar__label">Tier</span>
+    <select name="tier">…</select></label>
+  <div class="filterbar__group">
+    <span class="filterbar__label" id="x-label">Only</span>
+    <div class="chips" role="group" aria-labelledby="x-label">
+      <label class="chip chip--toggle"><input type="checkbox" name="kev" value="yes"> KEV</label>
+    </div>
+  </div>
+  <button type="submit" class="button button--small">Filter</button>
+</form>
+```
+
+- Single choice (inventory state, history event kind): `.chip` links, the current one `.chip--active` (and `aria-current="true"` where there is no other cue).
+- On/off (vulnerabilities KEV, stale): `.chip--toggle` wraps a real checkbox; the chip is highlighted with `:has(input:checked)`.
+- History offers the event kinds found on the newest page as chips (`/history?kind=<kind>`, one kind at a time as before); the "Other kind" field takes any kind not listed.
+- `.filterbar__field--grow` for a search box that takes the remaining width.
+
+## Form controls
+
+Checkboxes and radios are 1 rem with `accent-color: var(--brand)`; checkboxes, radios, selects and file inputs share the 2 px brand focus ring (`:focus-visible`). The file input's button looks like a normal button (`::file-selector-button`). No inline styles anywhere (CSP).
+
+## How this works
+
+Long explanations go into a closed box under the section heading, not under the page head:
+
+```html
+<details class="howto"><summary>How this works</summary><p>…</p></details>
+```
