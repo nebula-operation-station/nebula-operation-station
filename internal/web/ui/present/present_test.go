@@ -87,7 +87,7 @@ func TestTimeTagKeepsFullUTCInTitle(t *testing.T) {
 	tag := timeFunc(funcs, "timeTag")
 	in := time.Date(2026, 11, 30, 23, 48, 29, 186856494, time.UTC)
 	got := tag(in)
-	want := `<span class="ts" title="2026-11-30 23:48:29 UTC"><time datetime="2026-11-30T23:48:29Z">30.11. 23:48</time></span>`
+	want := `<time datetime="2026-11-30T23:48:29Z"><span class="ts" title="2026-11-30 23:48:29 UTC">30.11. 23:48</span></time>`
 	if got != want {
 		t.Errorf("timeTag = %q\nwant      %q", got, want)
 	}
@@ -95,7 +95,7 @@ func TestTimeTagKeepsFullUTCInTitle(t *testing.T) {
 		t.Error("zero time must render nothing")
 	}
 	ago := timeFunc(funcs, "agoTag")
-	if got, want := ago(presentNow.Add(-2*time.Hour)), `<span class="ts" title="2026-12-01 08:00:00 UTC"><time class="ago" datetime="2026-12-01T08:00:00Z">2h ago</time></span>`; got != want {
+	if got, want := ago(presentNow.Add(-2*time.Hour)), `<time class="ago" datetime="2026-12-01T08:00:00Z"><span class="ts" title="2026-12-01 08:00:00 UTC">2h ago</span></time>`; got != want {
 		t.Errorf("agoTag = %q\nwant     %q", got, want)
 	}
 }

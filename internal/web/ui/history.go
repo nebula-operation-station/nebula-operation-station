@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"google.golang.org/grpc"
 
@@ -39,8 +40,29 @@ const historyPage = 100
 var kindRe = regexp.MustCompile(`^[a-z0-9_]{1,64}$`)
 
 type historyRow struct {
-	Seq                    int64
-	Time, Kind, User, Text string
+	Seq int64
+	// At is the time of the line; RawTime is the event's time text when it
+	// does not parse as RFC 3339 (shown as it is, never as a machine time
+	// in the short form).
+	At                        time.Time
+	RawTime, Kind, User, Text string
+}
+
+// maxEventTimeText bounds the time text of an executor event shown when it
+// does not parse.
+const maxEventTimeText = 64
+
+// eventTime parses an executor event time (RFC 3339 with nanoseconds). A
+// value that does not parse is returned as text, capped and valid UTF-8.
+func eventTime(s string) (time.Time, string) {
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		return t, ""
+	}
+	s = strings.ToValidUTF8(s, "�")
+	if len(s) > maxEventTimeText {
+		s = strings.ToValidUTF8(s[:maxEventTimeText], "") + "…"
+	}
+	return time.Time{}, s
 }
 
 type historyData struct {
@@ -126,7 +148,8 @@ func (h *Handler) handleHistory(w http.ResponseWriter, r *http.Request) {
 				if d.Kind != "" && b.Kind != d.Kind {
 					continue
 				}
-				d.Events = append(d.Events, historyRow{Seq: recs[i].Seq, Time: b.Time, Kind: b.Kind, Text: attrsText(b.Attrs, "level")})
+				at, raw := eventTime(b.Time)
+				d.Events = append(d.Events, historyRow{Seq: recs[i].Seq, At: at, RawTime: raw, Kind: b.Kind, Text: attrsText(b.Attrs, "level")})
 			}
 		}
 	}
@@ -139,7 +162,7 @@ func (h *Handler) handleHistory(w http.ResponseWriter, r *http.Request) {
 		chained := false
 		for _, e := range list {
 			chained = chained || e.Chained
-			d.Audit = append(d.Audit, historyRow{Seq: e.Seq, Time: e.At.UTC().Format("2006-01-02 15:04:05 MST"), Kind: e.Kind, User: e.User,
+			d.Audit = append(d.Audit, historyRow{Seq: e.Seq, At: e.At, Kind: e.Kind, User: e.User,
 				Text: attrsText(e.Attrs, "user")})
 		}
 		if len(list) == historyPage {

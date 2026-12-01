@@ -5,20 +5,24 @@ package ui
 import (
 	"html/template"
 	"time"
+
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/present"
 )
 
-// timeTag renders a <time> element for a timestamp shown on a page. The
-// datetime attribute carries the RFC3339 UTC value so time.js can convert the
-// visible text to the browser's local time (and a relative "5 min ago" title);
-// without JS the UTC text stays. A zero time renders nothing.
+// pageFuncs are the template functions every page shares (package present):
+// timeTag, agoTag, pill and shortID. now is the page clock; nil uses
+// time.Now.
+func pageFuncs(now func() time.Time) template.FuncMap {
+	return present.Funcs(now)
+}
+
+// timeTag renders a timestamp for Go code that builds a view field: the
+// short time ("30.11. 23:48") with the full UTC time in the title, inside a
+// <time datetime> element that time.js turns into the browser's local time.
+// A zero time renders nothing.
 //
 // The element is built only from the time value — never from host data — so it
 // is safe to emit as HTML.
 func timeTag(t time.Time) template.HTML {
-	if t.IsZero() {
-		return ""
-	}
-	utc := t.UTC()
-	const display = "2006-01-02 15:04:05 UTC"
-	return template.HTML(`<time datetime="` + utc.Format(time.RFC3339) + `">` + utc.Format(display) + `</time>`)
+	return pageFuncs(nil)["timeTag"].(func(time.Time) template.HTML)(t)
 }

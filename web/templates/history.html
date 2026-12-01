@@ -1,10 +1,13 @@
 {{define "content"}}
-<h1>History</h1>
+<header class="page-head">
+  <h1>History</h1>
+  <p class="page-head__lede">Signed executor events and the server's audit lines, newest first.</p>
+</header>
 {{with .History}}
 <form action="/history" method="get" class="form" role="search">
   <label>Only events of kind (for example <code>unlocked</code>, <code>run_finished</code>, <code>host_created</code>)
     <input type="text" name="kind" value="{{.Kind}}" maxlength="64" pattern="[a-z0-9_]{1,64}" autocomplete="off"></label>
-  <div class="actions"><button type="submit" class="button">Filter</button>{{if .Kind}} <a href="/history">all</a>{{end}}</div>
+  <div class="actions"><button type="submit" class="button button--secondary">Filter</button>{{if .Kind}} <a href="/history">all</a>{{end}}</div>
 </form>
 <section class="panel" aria-label="Executor events">
   <h2>Executor events</h2>
@@ -18,9 +21,9 @@
   {{if .Events}}
   <div class="table-wrap">
   <table class="inventory">
-    <thead><tr><th>#</th><th>Time (UTC)</th><th>Event</th><th>Details</th></tr></thead>
+    <thead><tr><th>#</th><th>Time</th><th>Event</th><th>Details</th></tr></thead>
     <tbody>
-      {{range .Events}}<tr><td>{{.Seq}}</td><td>{{.Time}}</td><td>{{.Kind}}</td><td>{{.Text}}</td></tr>{{end}}
+      {{range .Events}}<tr><td class="num">{{.Seq}}</td><td>{{if .At.IsZero}}{{.RawTime}}{{else}}{{timeTag .At}}{{end}}</td><td>{{.Kind}}</td><td>{{.Text}}</td></tr>{{end}}
     </tbody>
   </table>
   </div>
@@ -38,7 +41,7 @@
   <table class="inventory">
     <thead><tr><th>#</th><th>Time</th><th>Event</th><th>User</th><th>Details</th></tr></thead>
     <tbody>
-      {{range .Audit}}<tr><td>{{.Seq}}</td><td>{{.Time}}</td><td>{{.Kind}}</td><td>{{.User}}</td><td>{{.Text}}</td></tr>{{end}}
+      {{range .Audit}}<tr><td class="num">{{.Seq}}</td><td>{{timeTag .At}}</td><td>{{.Kind}}</td><td>{{.User}}</td><td>{{.Text}}</td></tr>{{end}}
     </tbody>
   </table>
   </div>

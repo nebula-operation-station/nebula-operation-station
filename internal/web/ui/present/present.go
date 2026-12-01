@@ -166,9 +166,10 @@ func timeElement(t time.Time, class, text string) template.HTML {
 	if class != "" {
 		cls = ` class="` + class + `"`
 	}
-	// Built from the time value only, never from host data.
-	return template.HTML(`<span class="ts" title="` + FullTime(t) + `"><time` + cls + ` datetime="` +
-		t.UTC().Format(time.RFC3339) + `">` + text + `</time></span>`)
+	// Built from the time value only, never from host data. The title sits
+	// on the inner span so time.js can rewrite the text and keep it.
+	return template.HTML(`<time` + cls + ` datetime="` + t.UTC().Format(time.RFC3339) + `"><span class="ts" title="` +
+		FullTime(t) + `">` + text + `</span></time>`)
 }
 
 // Funcs returns the shared template functions; now is the clock for the

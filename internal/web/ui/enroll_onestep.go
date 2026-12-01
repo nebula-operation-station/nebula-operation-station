@@ -124,7 +124,7 @@ func newOnestep(o Options, log *slog.Logger) (*onestep, error) {
 			return nil, fmt.Errorf("ui: enrollment client address: %w", err)
 		}
 	}
-	page, err := template.New("").Funcs(template.FuncMap{"timeTag": timeTag}).ParseFS(templates.FS, "layout.html", "enroll_onestep.html")
+	page, err := template.New("").Funcs(pageFuncs(o.Now)).ParseFS(templates.FS, "layout.html", "enroll_onestep.html")
 	if err != nil {
 		return nil, fmt.Errorf("ui: parse template enroll_onestep: %w", err)
 	}

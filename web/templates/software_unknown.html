@@ -17,7 +17,7 @@
       <td class="sw-key"><code>{{.Key}}</code>{{if .FirstHost}}<br><span class="hint">first from {{.FirstHost}}</span>{{end}}</td>
       <td class="sw-hosts">{{.Hosts}}</td>
       <td class="sw-observations">{{.Observations}}</td>
-      <td><time datetime="{{iso .LastSeen}}">{{when .LastSeen}}</time></td>
+      <td>{{if .LastSeen.IsZero}}—{{else}}{{timeTag .LastSeen}}{{end}}</td>
       <td>
         <form method="post" action="/software/rename" data-fetch class="sw-inline-form">
           <input type="hidden" name="key" value="{{.Key}}">

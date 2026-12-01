@@ -341,7 +341,7 @@ func New(o Options) (*Handler, error) {
 	}
 	pages := make(map[string]*template.Template, len(pageFiles))
 	for name, file := range pageFiles {
-		set, err := template.New("").Funcs(template.FuncMap{"timeTag": timeTag}).ParseFS(templates.FS, append([]string{"layout.html", file}, pagePartials[name]...)...)
+		set, err := template.New("").Funcs(pageFuncs(o.Now)).ParseFS(templates.FS, append([]string{"layout.html", file}, pagePartials[name]...)...)
 		if err != nil {
 			return nil, fmt.Errorf("ui: parse template %s: %w", name, err)
 		}
