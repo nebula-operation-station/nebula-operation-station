@@ -1,0 +1,634 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package executor
+
+import (
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/encoding/prototext"
+
+	"github.com/nebula-operation-station/nebula-operation-station/internal/netdevcontract"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/panapi"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/permit"
+	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/schedgrant"
+)
+
+const (
+	// panosTestDevice is the firewall the PAN-OS read tests register; its
+	// endpoint is never dialled, the test dialer maps it to loopback.
+	panosTestDevice = "lab-fw"
+	panosTestAddr   = "10.20.0.7"
+	// panosTestKey is a synthetic API key. No test output may contain it.
+	panosTestKey = "LUFRPT1-synthetic-executor-key-0123456789abcdefABCDEF="
+)
+
+// panosReadFixture is the sanitized ND-09 fixture answering each read.
+var panosReadFixture = map[pb.NetDeviceRead]string{
+	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_ZONES:           "zones.xml",
+	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_OBJECTS:         "objects.xml",
+	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_SECURITY_RULES:  "rules.xml",
+	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_NAT_RULES:       "nat.xml",
+	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_RULE_HIT_COUNTS: "hitcount.xml",
+}
+
+func panosFixture(t *testing.T, name string) []byte {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join("..", "panapi", "testdata", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// panosRequest is what the loopback firewall saw of one request.
+type panosRequest struct {
+	panKey, auth, rawQuery string
+	form                   url.Values
+}
+
+// panosServer is a loopback HTTPS firewall with a self-signed leaf for
+// panosTestAddr. reply answers each request; nil answers from the
+// fixtures by request.
+type panosServer struct {
+	*httptest.Server
+	pin   string
+	hits  atomic.Int32
+	mu    sync.Mutex
+	reqs  []panosRequest
+	reply func(w http.ResponseWriter, r panosRequest)
+}
+
+func newPANOSServer(t *testing.T) *panosServer {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(7),
+		Subject:      pkix.Name{CommonName: "lab-fw.example"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+		IPAddresses:  []net.IP{net.ParseIP(panosTestAddr)},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, priv.Public(), priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(der)
+	ps := &panosServer{pin: hex.EncodeToString(sum[:])}
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ps.hits.Add(1)
+		body, _ := io.ReadAll(io.LimitReader(r.Body, 1<<20))
+		form, _ := url.ParseQuery(string(body))
+		req := panosRequest{panKey: r.Header.Get("X-PAN-KEY"), auth: r.Header.Get("Authorization"), rawQuery: r.URL.RawQuery, form: form}
+		ps.mu.Lock()
+		ps.reqs = append(ps.reqs, req)
+		reply := ps.reply
+		ps.mu.Unlock()
+		w.Header().Set("Content-Type", "application/xml")
+		if reply != nil {
+			reply(w, req)
+			return
+		}
+		_, _ = w.Write(panosFixture(t, panosFixtureFor(req.form)))
+	}))
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: priv}}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	ps.Server = srv
+	return ps
+}
+
+// panosFixtureFor picks the fixture answering a request by its fixed form.
+func panosFixtureFor(form url.Values) string {
+	switch {
+	case form.Get("type") == "op" && strings.Contains(form.Get("cmd"), "rule-hit-count"):
+		return "hitcount.xml"
+	case strings.HasSuffix(form.Get("xpath"), "/zone"):
+		return "zones.xml"
+	case strings.HasSuffix(form.Get("xpath"), "/rulebase/security/rules"):
+		return "rules.xml"
+	case strings.HasSuffix(form.Get("xpath"), "/rulebase/nat/rules"):
+		return "nat.xml"
+	case strings.HasSuffix(form.Get("xpath"), "/vsys"):
+		return "objects.xml"
+	}
+	return "status-error.xml"
+}
+
+func (ps *panosServer) requests() []panosRequest {
+	ps.mu.Lock()
+	defer ps.mu.Unlock()
+	return append([]panosRequest(nil), ps.reqs...)
+}
+
+func (ps *panosServer) setReply(f func(w http.ResponseWriter, r panosRequest)) {
+	ps.mu.Lock()
+	ps.reply = f
+	ps.mu.Unlock()
+}
+
+// panosEnv is a grant env with a PAN-OS firewall served by a loopback
+// server, a read credential holding panosTestKey and a lease for every
+// PAN-OS read.
+type panosEnv struct {
+	*netDevGrantEnv
+	srv *panosServer
+}
+
+func newPANOSEnv(t *testing.T, pin string, kind netdevcontract.PinKind) *panosEnv {
+	t.Helper()
+	ge := newNetDevGrantEnv(t)
+	srv := newPANOSServer(t)
+	if pin == "" {
+		pin = srv.pin
+	}
+	reg := &NetDeviceRegistry{Store: ge.db, Vault: ge.svc.vault}
+	req := cbsReq(panosTestDevice, panosTestAddr)
+	req.Family, req.PinKind, req.Pin, req.Port = netdevcontract.FamilyPANOS, kind, pin, 443
+	if _, err := reg.RegisterNetDevice(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if _, v, err := ge.svc.netDevAdmin().SetCredential(context.Background(), NetDevCredential{DeviceID: panosTestDevice,
+		Username: "nos-read", Secret: []byte(panosTestKey), By: "admin"}); err != nil || v != 1 {
+		t.Fatalf("set credential: v%d %v", v, err)
+	}
+	// Every dial goes to the loopback server; the device address is
+	// checked by the client before this runs.
+	ge.svc.transport.DialContext = func(ctx context.Context, network, address string) (net.Conn, error) {
+		if address != panosTestAddr+":443" {
+			return nil, fmt.Errorf("unexpected dial to %s", address)
+		}
+		var d net.Dialer
+		return d.DialContext(ctx, network, srv.Listener.Addr().String())
+	}
+	ge.grant(schedgrant.NetDeviceMaxRunBudget, 900, permit.DefaultReadGrantLifetime,
+		ge.target(panosTestDevice, schedgrant.NetDeviceReadPANOSZones, schedgrant.NetDeviceReadPANOSObjects,
+			schedgrant.NetDeviceReadPANOSSecurityRules, schedgrant.NetDeviceReadPANOSNATRules,
+			schedgrant.NetDeviceReadPANOSRuleHitCounts))
+	return &panosEnv{netDevGrantEnv: ge, srv: srv}
+}
+
+func (e *panosEnv) readPANOS(r pb.NetDeviceRead) (*pb.ReadNetDeviceResponse, error) {
+	return e.svc.ReadNetDevice(context.Background(), &pb.ReadNetDeviceRequest{DeviceId: panosTestDevice, Read: r})
+}
+
+// assertNoSecret fails if the API key or the vault reference shows up in
+// s, the logs or (if err is set) the error.
+func (e *panosEnv) assertNoSecret(what string, outputs ...string) {
+	e.t.Helper()
+	e.logs.mu.Lock()
+	for _, r := range e.logs.records {
+		outputs = append(outputs, fmt.Sprintf("%s %v", r.msg, r.attrs))
+	}
+	e.logs.mu.Unlock()
+	for _, s := range outputs {
+		for _, leak := range []string{panosTestKey, panosTestKey[:20], "-rc"} {
+			if strings.Contains(s, leak) {
+				e.t.Fatalf("%s: output contains %q: %s", what, leak, s)
+			}
+		}
+	}
+}
+
+// TestReadNetDevicePANOSReturnsTypedReads: each PAN-OS read sends one
+// fixed request with the key in the X-PAN-KEY header only, and returns the
+// parsed, redacted fixture in the netdevcontract shape under the device's
+// trust generation. No key, vault reference or dropped content appears in
+// the reply or the logs.
+func TestReadNetDevicePANOSReturnsTypedReads(t *testing.T) {
+	e := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
+	gen := e.device(panosTestDevice).TrustGeneration
+	for _, r := range panosReads {
+		got, err := e.readPANOS(r)
+		if err != nil {
+			t.Fatalf("%v: %v", r, err)
+		}
+		// rules.xml holds a rule with negate-source, which the reply cannot
+		// express: that read is marked incomplete, the others are complete.
+		wantIncomplete := r == pb.NetDeviceRead_NET_DEVICE_READ_PANOS_SECURITY_RULES
+		if got.DeviceId != panosTestDevice || got.TrustGeneration != gen || got.ObservedAtUnix != e.clock.Now().Unix() || got.Incomplete != wantIncomplete {
+			t.Errorf("%v: header %v", r, got)
+		}
+		text := prototext.Format(got)
+		for _, dropped := range []string{"should-be-dropped", "secret-hint", "example-zpp", "example-log", "example-admin", "color1"} {
+			if strings.Contains(text, dropped) {
+				t.Errorf("%v: reply contains dropped content %q", r, dropped)
+			}
+		}
+		e.assertNoSecret(r.String(), text)
+	}
+	reqs := e.srv.requests()
+	if len(reqs) != len(panosReads) {
+		t.Fatalf("server saw %d requests, want %d", len(reqs), len(panosReads))
+	}
+	for i, q := range reqs {
+		if q.panKey != panosTestKey || q.auth != "" || q.rawQuery != "" {
+			t.Errorf("request %d: key header %v, authorization %q, query %q", i, q.panKey == panosTestKey, q.auth, q.rawQuery)
+		}
+		for k, vs := range q.form {
+			for _, v := range vs {
+				if strings.Contains(v, panosTestKey) {
+					t.Errorf("request %d: form field %s carries the key", i, k)
+				}
+			}
+			if k != "type" && k != "cmd" && k != "action" && k != "xpath" {
+				t.Errorf("request %d: unexpected form field %s", i, k)
+			}
+		}
+		if q.form.Get("type") == "config" && q.form.Get("action") != "show" {
+			t.Errorf("request %d: config action %q, want show (running config)", i, q.form.Get("action"))
+		}
+	}
+
+	// Content spot checks against the parser of the same fixture.
+	zones, _ := e.readPANOSAgain(t, pb.NetDeviceRead_NET_DEVICE_READ_PANOS_ZONES)
+	want, err := panapi.ParseZones(panosFixture(t, "zones.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(zones.GetPanosZones().GetZones()); n == 0 || n > len(want.List) {
+		t.Errorf("zones: %d, parser %d", n, len(want.List))
+	}
+	if z := zones.GetPanosZones().GetZones()[0]; z.Name != "trust" || z.Type != pb.NetDevZoneType_NET_DEV_ZONE_TYPE_LAYER3 ||
+		strings.Join(z.Interfaces, ",") != "ethernet1/2,ethernet1/3.10" {
+		t.Errorf("first zone %v", z)
+	}
+}
+
+// readPANOSAgain re-runs a read after its minimum interval.
+func (e *panosEnv) readPANOSAgain(t *testing.T, r pb.NetDeviceRead) (*pb.ReadNetDeviceResponse, error) {
+	t.Helper()
+	e.clock.Add(16 * time.Minute)
+	got, err := e.readPANOS(r)
+	if err != nil {
+		t.Fatalf("%v: %v", r, err)
+	}
+	return got, err
+}
+
+// TestReadNetDevicePANOSPayloadsMatchParsers: every payload carries what
+// the ND-09 parser reads from the fixture, in device order.
+func TestReadNetDevicePANOSPayloadsMatchParsers(t *testing.T) {
+	e := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
+
+	rules, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_SECURITY_RULES)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRules, err := panapi.ParseSecurityRules(panosFixture(t, "rules.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotRules := rules.GetPanosSecurityRules().GetRules()
+	if len(gotRules) != len(wantRules.Rules) {
+		t.Fatalf("rules %d, parser %d", len(gotRules), len(wantRules.Rules))
+	}
+	negated := false
+	for _, r := range wantRules.Rules {
+		negated = negated || r.NegateSource || r.NegateDestination
+	}
+	if !negated || !rules.Incomplete {
+		t.Errorf("a negated rule (fixture has one: %v) must mark the read incomplete, got %v", negated, rules.Incomplete)
+	}
+	for i, r := range gotRules {
+		if r.Name != wantRules.Rules[i].Name || r.Disabled != wantRules.Rules[i].Disabled ||
+			r.Action == pb.NetDevRuleAction_NET_DEV_RULE_ACTION_UNSPECIFIED {
+			t.Errorf("rule %d: %v, parser %+v", i, r, wantRules.Rules[i])
+		}
+	}
+
+	nat, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_NAT_RULES)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantNAT, err := panapi.ParseNATRules(panosFixture(t, "nat.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := nat.GetPanosNatRules().GetRules(); len(got) != len(wantNAT.Rules) || got[0].Name != wantNAT.Rules[0].Name ||
+		got[0].SourceTranslation != "dynamic-ip-and-port interface ethernet1/1 ip 203.0.113.1/24" {
+		t.Errorf("nat rules %v", got)
+	}
+	if nat.Incomplete != wantNAT.Incomplete {
+		t.Errorf("nat incomplete %v, parser %v", nat.Incomplete, wantNAT.Incomplete)
+	}
+
+	objs, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_OBJECTS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantObjs, err := panapi.ParseObjects(panosFixture(t, "objects.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	o := objs.GetPanosObjects()
+	if len(o.GetAddresses()) != len(wantObjs.Addresses) || len(o.GetServices()) != len(wantObjs.Services) ||
+		len(o.GetAddressGroups()) != len(wantObjs.AddressGroups) || len(o.GetTags()) != len(wantObjs.Tags) {
+		t.Errorf("objects %v, parser %+v", o, wantObjs.Policy())
+	}
+
+	hits, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_RULE_HIT_COUNTS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantHits, err := panapi.ParseRuleHitCounts(panosFixture(t, "hitcount.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(hits.GetPanosRuleHitCounts().GetEntries()); n != len(wantHits.Rules) {
+		t.Errorf("hit counts %d, parser %d", n, len(wantHits.Rules))
+	}
+	for _, h := range hits.GetPanosRuleHitCounts().GetEntries() {
+		w := wantHits.Rules[h.RuleName]
+		if h.Hits != w.HitCount {
+			t.Errorf("hit count %s: %d, parser %d", h.RuleName, h.Hits, w.HitCount)
+		}
+		if (h.ResetAtUnix != nil) != (!w.LastReset.IsZero()) {
+			t.Errorf("hit count %s: reset %v, parser %v", h.RuleName, h.ResetAtUnix, w.LastReset)
+		}
+	}
+}
+
+// TestReadNetDevicePANOSWrongPinBlocksWithoutRequest: a served certificate
+// that does not match the pin aborts in the handshake. No request (and so
+// no key) reaches the server, the device is blocked, and the reply is a
+// fixed error without device or certificate text.
+func TestReadNetDevicePANOSWrongPinBlocksWithoutRequest(t *testing.T) {
+	e := newPANOSEnv(t, strings.Repeat("5a", 32), netdevcontract.PinTLSLeaf)
+	got, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_ZONES)
+	if status.Code(err) != codes.FailedPrecondition || got != nil {
+		t.Fatalf("got %v, %v; want FailedPrecondition", got, err)
+	}
+	if n := e.srv.hits.Load(); n != 0 {
+		t.Fatalf("server received %d requests despite the pin mismatch", n)
+	}
+	if d := e.device(panosTestDevice); !d.Blocked {
+		t.Fatal("device not blocked after the pin mismatch")
+	}
+	msg := status.Convert(err).Message()
+	for _, leak := range []string{e.srv.pin, panosTestAddr, "lab-fw.example", "fingerprint"} {
+		if strings.Contains(msg, leak) {
+			t.Errorf("error repeats %q: %s", leak, msg)
+		}
+	}
+	e.assertNoSecret("pin mismatch", err.Error())
+	// Blocked now: the next read is refused before any I/O.
+	e.clock.Add(16 * time.Minute)
+	if _, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_ZONES); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("read of blocked device: %v", err)
+	}
+	if n := e.srv.hits.Load(); n != 0 {
+		t.Fatalf("server received %d requests", n)
+	}
+}
+
+// TestReadNetDevicePANOSCAPinRefusedWithoutIO: a CA-pinned device cannot be
+// read yet (the executor holds only the CA digest, not the certificate):
+// refused before any dial.
+func TestReadNetDevicePANOSCAPinRefusedWithoutIO(t *testing.T) {
+	e := newPANOSEnv(t, strings.Repeat("6b", 32), netdevcontract.PinTLSCA)
+	dialled := false
+	e.svc.transport.DialContext = func(context.Context, string, string) (net.Conn, error) {
+		dialled = true
+		return nil, errors.New("no dial expected")
+	}
+	if _, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_ZONES); status.Code(err) != codes.FailedPrecondition {
+		t.Fatalf("CA pin read: %v, want FailedPrecondition", err)
+	}
+	if dialled || e.srv.hits.Load() != 0 {
+		t.Fatal("CA pin read dialled the device")
+	}
+}
+
+// nestedXML is a reply nested deeper than the XML depth limit.
+func nestedXML(depth int) string {
+	return `<response status="success"><result>` + strings.Repeat("<a>", depth) + strings.Repeat("</a>", depth) + `</result></response>`
+}
+
+// TestReadNetDevicePANOSLimits: an over-size, too deep, malformed or
+// error reply is refused with a fixed message and no payload; a list over
+// its count limit is returned marked incomplete. Device text never shows
+// up in an error.
+func TestReadNetDevicePANOSLimits(t *testing.T) {
+	const devText = "DEVICE-TEXT-MARKER"
+	for _, tc := range []struct {
+		name  string
+		reply func(w http.ResponseWriter, r panosRequest)
+		code  codes.Code
+	}{
+		{"oversize", func(w http.ResponseWriter, _ panosRequest) {
+			_, _ = io.WriteString(w, `<response status="success"><result><zone><entry name="a"><description>`)
+			_, _ = io.WriteString(w, strings.Repeat(devText, netdevcontract.MaxPANOSConfigResponseBytes/len(devText)+1))
+		}, codes.FailedPrecondition},
+		{"too deep", func(w http.ResponseWriter, _ panosRequest) {
+			_, _ = io.WriteString(w, nestedXML(netdevcontract.MaxXMLDepth+1))
+		}, codes.FailedPrecondition},
+		{"malformed", func(w http.ResponseWriter, _ panosRequest) {
+			_, _ = io.WriteString(w, `<response status="success"><result>`+devText)
+		}, codes.FailedPrecondition},
+		{"invalid content", func(w http.ResponseWriter, _ panosRequest) {
+			_, _ = io.WriteString(w, `<response status="success"><result><zone><entry name="`+devText+`!"/></zone></result></response>`)
+		}, codes.FailedPrecondition},
+		{"api error", func(w http.ResponseWriter, _ panosRequest) {
+			_, _ = io.WriteString(w, `<response status="error" code="403"><msg><line>`+devText+` `+panosTestKey+`</line></msg></response>`)
+		}, codes.Unavailable},
+		{"unauthorized", func(w http.ResponseWriter, _ panosRequest) {
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, devText+panosTestKey)
+		}, codes.FailedPrecondition},
+		{"redirect", func(w http.ResponseWriter, _ panosRequest) {
+			w.Header().Set("Location", "https://192.0.2.1/api/")
+			w.WriteHeader(http.StatusFound)
+		}, codes.Unavailable},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
+			e.srv.setReply(tc.reply)
+			got, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_ZONES)
+			if status.Code(err) != tc.code || got != nil {
+				t.Fatalf("got %v, %v; want %v and no reply", got, err, tc.code)
+			}
+			if strings.Contains(err.Error(), devText) || strings.Contains(err.Error(), "192.0.2.1") {
+				t.Fatalf("error repeats device text: %v", err)
+			}
+			if e.srv.hits.Load() != 1 {
+				t.Fatalf("server saw %d requests, want 1 (no retry, no redirect follow)", e.srv.hits.Load())
+			}
+			e.assertNoSecret(tc.name, err.Error())
+			if d := e.device(panosTestDevice); d.Blocked {
+				t.Fatal("a refused reply must not block the device")
+			}
+		})
+	}
+}
+
+// TestReadNetDevicePANOSOverCountIsIncomplete: more zones than the limit
+// returns the first MaxZones zones, marked incomplete (never silently
+// truncated).
+func TestReadNetDevicePANOSOverCountIsIncomplete(t *testing.T) {
+	e := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
+	var b strings.Builder
+	b.WriteString(`<response status="success"><result><zone>`)
+	for i := 0; i <= netdevcontract.MaxZones; i++ {
+		fmt.Fprintf(&b, `<entry name="z%d"><network><layer3><member>ethernet1/%d</member></layer3></network></entry>`, i, i+1)
+	}
+	b.WriteString(`</zone></result></response>`)
+	body := b.String()
+	e.srv.setReply(func(w http.ResponseWriter, _ panosRequest) { _, _ = io.WriteString(w, body) })
+	got, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_ZONES)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.Incomplete || len(got.GetPanosZones().GetZones()) != netdevcontract.MaxZones {
+		t.Fatalf("incomplete %v, %d zones; want incomplete and %d", got.Incomplete, len(got.GetPanosZones().GetZones()), netdevcontract.MaxZones)
+	}
+}
+
+// TestReadNetDevicePANOSRedactsBeforeReturn: content outside the
+// allowlist in an otherwise valid reply (secret-looking elements,
+// attributes, a foreign subtree) never reaches the reply.
+func TestReadNetDevicePANOSRedactsBeforeReturn(t *testing.T) {
+	e := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
+	const hostile = `<response status="success"><result><rules>
+<entry name="allow-web" uuid="00000000-0000-4000-8000-000000000001" secret="ATTR-SECRET">
+<from><member>trust</member><pre-shared-key>PSK-SECRET</pre-shared-key></from>
+<to><member>untrust</member></to><source><member>any</member></source><destination><member>any</member></destination>
+<application><member>any</member></application><service><member>any</member></service><action>allow</action>
+<profile-setting><profiles><virus><member>PROFILE-SECRET</member></virus></profiles></profile-setting>
+<private-key>KEY-SECRET</private-key></entry></rules><mgt-config>MGT-SECRET</mgt-config></result></response>`
+	e.srv.setReply(func(w http.ResponseWriter, _ panosRequest) { _, _ = io.WriteString(w, hostile) })
+	got, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_SECURITY_RULES)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := prototext.Format(got)
+	for _, s := range []string{"ATTR-SECRET", "PSK-SECRET", "PROFILE-SECRET", "KEY-SECRET", "MGT-SECRET"} {
+		if strings.Contains(text, s) {
+			t.Errorf("reply contains %s", s)
+		}
+		e.assertNoSecret("redaction", text)
+		e.logs.mu.Lock()
+		for _, r := range e.logs.records {
+			if strings.Contains(fmt.Sprint(r.attrs), s) {
+				t.Errorf("log contains %s", s)
+			}
+		}
+		e.logs.mu.Unlock()
+	}
+	if rs := got.GetPanosSecurityRules().GetRules(); len(rs) != 1 || rs[0].Name != "allow-web" {
+		t.Fatalf("rules %v", rs)
+	}
+}
+
+// TestReadNetDevicePANOSOneReadPerDevice: while one read of a device is in
+// flight a second one is refused as Unavailable before its lease is spent.
+func TestReadNetDevicePANOSOneReadPerDevice(t *testing.T) {
+	e := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var calls atomic.Int32
+	e.srv.setReply(func(w http.ResponseWriter, r panosRequest) {
+		if calls.Add(1) == 1 {
+			close(entered)
+			<-release
+		}
+		_, _ = w.Write(panosFixture(t, panosFixtureFor(r.form)))
+	})
+	done := make(chan error, 1)
+	go func() {
+		_, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_ZONES)
+		done <- err
+	}()
+	<-entered
+	before := e.spentNoProbe(panosTestDevice)
+	_, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_OBJECTS)
+	if status.Code(err) != codes.Unavailable {
+		t.Errorf("second read: %v, want Unavailable", err)
+	}
+	if after := e.spentNoProbe(panosTestDevice); after != before {
+		t.Errorf("refused read spent the lease: %d -> %d", before, after)
+	}
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatalf("first read: %v", err)
+	}
+	if n := e.srv.hits.Load(); n != 1 {
+		t.Fatalf("server saw %d requests, want 1", n)
+	}
+	// The slot is free again.
+	if _, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_OBJECTS); status.Code(err) == codes.Unavailable {
+		t.Fatalf("read after release: %v", err)
+	}
+}
+
+// spentNoProbe counts the device's recorded reservations without adding
+// any (spent() reserves probes and would consume the budget).
+func (e *panosEnv) spentNoProbe(id string) int {
+	e.t.Helper()
+	n := 0
+	for _, r := range panosReads {
+		name, _ := netDeviceGrantRead(r)
+		if _, ok, err := e.db.ReadActionLastRun(netDevActionKey(name), netDevBudgetKey(id)); err != nil {
+			e.t.Fatal(err)
+		} else if ok {
+			n++
+		}
+	}
+	return n
+}
+
+// TestReadNetDevicePANOSDiscardsReadAcrossVaultLock: a vault lock during
+// the device request discards the result.
+func TestReadNetDevicePANOSDiscardsReadAcrossVaultLock(t *testing.T) {
+	e := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
+	e.srv.setReply(func(w http.ResponseWriter, r panosRequest) {
+		e.svc.vault.Lock()
+		_, _ = w.Write(panosFixture(t, panosFixtureFor(r.form)))
+	})
+	got, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_ZONES)
+	if status.Code(err) != codes.FailedPrecondition || got != nil {
+		t.Fatalf("got %v, %v; want FailedPrecondition and no reply", got, err)
+	}
+}
+
+// TestReadNetDevicePANOSLockedVaultSendsNothing: with the vault locked
+// the authorized read is refused without dialling.
+func TestReadNetDevicePANOSLockedVaultSendsNothing(t *testing.T) {
+	e := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
+	e.svc.vault.Lock()
+	if _, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_ZONES); err == nil {
+		t.Fatal("read with locked vault succeeded")
+	}
+	if e.srv.hits.Load() != 0 {
+		t.Fatal("request sent with locked vault")
+	}
+}

@@ -4,6 +4,8 @@ package executor
 
 import (
 	"context"
+	"errors"
+	"net"
 	"strings"
 	"testing"
 
@@ -92,12 +94,16 @@ func TestReadNetDeviceRefusesMalformedRequest(t *testing.T) {
 
 // TestReadNetDeviceRefusesBlockedAndRemovedDevices: a blocked device is
 // FailedPrecondition, a removed (tombstoned) or unknown device NotFound, a
-// read of the other family InvalidArgument; a live device with a matching
-// read under an approved device read lease answers Unimplemented (device
-// I/O comes with ND-14). No reply is returned in any case and no error
-// repeats a vault reference.
+// read of the other family InvalidArgument; a live CBS device with a
+// matching read under an approved device read lease answers Unimplemented
+// (CBS device I/O is nd23b), a live PAN-OS device Unavailable here because
+// the test dialer reaches no device. No reply is returned in any case and
+// no error repeats a vault reference.
 func TestReadNetDeviceRefusesBlockedAndRemovedDevices(t *testing.T) {
 	ge := newNetDevGrantEnv(t)
+	ge.svc.transport.DialContext = func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("no device in this test")
+	}
 	e := &netDevTestEnv{db: ge.db, vault: ge.svc.vault, reg: &NetDeviceRegistry{Store: ge.db, Vault: ge.svc.vault}}
 	ctx := context.Background()
 	ge.grant(schedgrant.NetDeviceDefaultRunBudget, 900, permit.DefaultReadGrantLifetime,
@@ -141,7 +147,7 @@ func TestReadNetDeviceRefusesBlockedAndRemovedDevices(t *testing.T) {
 	}
 	for _, r := range panosReads {
 		cases = append(cases,
-			tc{"edge-fw", r, codes.Unimplemented},
+			tc{"edge-fw", r, codes.Unavailable},
 			tc{"core-sw", r, codes.InvalidArgument},
 			tc{"blocked-sw", r, codes.FailedPrecondition},
 			tc{"old-sw", r, codes.NotFound},
