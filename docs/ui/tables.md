@@ -71,7 +71,8 @@ Checked strictly against the register (`tablelayout.Parse`):
 - at most 4096 bytes, valid UTF-8, a single JSON object, no trailing data,
   nesting at most three levels;
 - exactly the fields `columns` and `density`; a column has `id` and `visible`
-  and optionally `width`; any other field, and any duplicate key, is rejected;
+  and optionally `width`; field names are matched exactly (case-sensitive);
+  any other field, and any duplicate key, is rejected;
 - column IDs must be in the register and unique;
 - required columns must be `visible: true`;
 - `width` is an integer from 40 to 1200 (px) or `null`;

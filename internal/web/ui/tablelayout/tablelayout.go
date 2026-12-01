@@ -230,13 +230,21 @@ func Parse(t Table, data []byte) (Prefs, error) {
 	return p, nil
 }
 
-// checkKeys walks data as a JSON token stream and rejects duplicate keys
-// in any object and nesting deeper than maxJSONDepth; encoding/json would
-// silently keep the last of two equal keys.
+// Exact field names of the layout object and of a column object.
+var (
+	layoutKeys = map[string]bool{"columns": true, "density": true}
+	columnKeys = map[string]bool{"id": true, "visible": true, "width": true}
+)
+
+// checkKeys walks data as a JSON token stream and rejects duplicate keys,
+// keys other than the exact field names, and nesting deeper than
+// maxJSONDepth. encoding/json alone would silently keep the last of two
+// equal keys and match field names case-insensitively.
 func checkKeys(data []byte) error {
 	dec := json.NewDecoder(bytes.NewReader(data))
 	type frame struct {
 		object  bool
+		allowed map[string]bool
 		keys    map[string]bool
 		wantKey bool
 	}
@@ -259,6 +267,9 @@ func checkKeys(data []byte) error {
 				continue
 			}
 			key, _ := tok.(string)
+			if !top.allowed[key] {
+				return invalid("unknown field in layout")
+			}
 			if top.keys[key] {
 				return invalid("duplicate key in layout")
 			}
@@ -274,7 +285,17 @@ func checkKeys(data []byte) error {
 			if len(stack) >= maxJSONDepth {
 				return invalid("layout is nested too deeply")
 			}
-			stack = append(stack, &frame{object: true, keys: map[string]bool{}, wantKey: true})
+			// The layout object is at depth 0, a column object at depth 2
+			// (inside the columns array); an object anywhere else has no
+			// valid keys.
+			var allowed map[string]bool
+			switch len(stack) {
+			case 0:
+				allowed = layoutKeys
+			case 2:
+				allowed = columnKeys
+			}
+			stack = append(stack, &frame{object: true, allowed: allowed, keys: map[string]bool{}, wantKey: true})
 		case json.Delim('['):
 			if len(stack) >= maxJSONDepth {
 				return invalid("layout is nested too deeply")
