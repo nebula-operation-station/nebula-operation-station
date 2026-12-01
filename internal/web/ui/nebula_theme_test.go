@@ -30,6 +30,31 @@ var nebulaFonts = []string{
 	"fonts/jetbrains-mono-latin-500-normal.woff2",
 }
 
+// fontsourceVersion is the @fontsource package version the fonts come from
+// (web/static/VENDORED.md).
+const fontsourceVersion = "5.3.0"
+
+// fontPackage returns the @fontsource package name of a font file:
+// fonts/space-grotesk-latin-500-normal.woff2 -> space-grotesk.
+func fontPackage(name string) string {
+	base := strings.TrimPrefix(name, "fonts/")
+	if i := strings.Index(base, "-latin-"); i > 0 {
+		return base[:i]
+	}
+	return base
+}
+
+// vendoredRow returns the table row of VENDORED.md that starts with the
+// file name in backticks, or "".
+func vendoredRow(doc, name string) string {
+	for _, l := range strings.Split(doc, "\n") {
+		if strings.HasPrefix(l, "| `"+name+"` |") {
+			return l
+		}
+	}
+	return ""
+}
+
 // readAppCSS returns web/static/app.css as shipped in the binary.
 func readAppCSS(t *testing.T) string {
 	t.Helper()
@@ -382,6 +407,22 @@ func TestNebulaFontsAreRecorded(t *testing.T) {
 		sum := sha256.Sum256(b)
 		if !bytes.Contains(vendored, []byte("`"+name+"`")) || !bytes.Contains(vendored, []byte(hex.EncodeToString(sum[:]))) {
 			t.Errorf("VENDORED.md does not pin %s (sha256 %x)", name, sum)
+		}
+		// The row of the file names its upstream package, version, npm
+		// tarball and the entry inside it, next to its own SHA-256.
+		pkg := fontPackage(name)
+		row := vendoredRow(string(vendored), name)
+		base := strings.TrimPrefix(name, "fonts/")
+		for _, want := range []string{
+			"`@fontsource/" + pkg + "@" + fontsourceVersion + "`",
+			"| " + fontsourceVersion + " |",
+			"https://registry.npmjs.org/@fontsource/" + pkg + "/-/" + pkg + "-" + fontsourceVersion + ".tgz",
+			"`package/files/" + base + "`",
+			"`" + hex.EncodeToString(sum[:]) + "`",
+		} {
+			if !strings.Contains(row, want) {
+				t.Errorf("VENDORED.md row of %s lacks %q (row %q)", name, want, row)
+			}
 		}
 	}
 	for _, ofl := range []string{"fonts/OFL-space-grotesk.txt", "fonts/OFL-jetbrains-mono.txt"} {
