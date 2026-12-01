@@ -47,15 +47,8 @@ const (
 	panosTestKey = "LUFRPT1-synthetic-executor-key-0123456789abcdefABCDEF="
 )
 
-// panosReadFixture is the sanitized ND-09 fixture answering each read.
-var panosReadFixture = map[pb.NetDeviceRead]string{
-	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_ZONES:           "zones.xml",
-	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_OBJECTS:         "objects.xml",
-	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_SECURITY_RULES:  "rules.xml",
-	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_NAT_RULES:       "nat.xml",
-	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_RULE_HIT_COUNTS: "hitcount.xml",
-}
-
+// panosFixture reads a sanitized ND-09 fixture (documentation addresses
+// and example names only).
 func panosFixture(t *testing.T, name string) []byte {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join("..", "panapi", "testdata", name))
