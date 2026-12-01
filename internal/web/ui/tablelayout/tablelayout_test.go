@@ -55,7 +55,7 @@ func TestParseRejectsInvalidLayouts(t *testing.T) {
 		{"field name in other case", `{"Columns":[],"density":"normal"}`},
 		{"column field in other case", `{"columns":[{"ID":"os","visible":true}],"density":"normal"}`},
 		{"duplicate key differing in case", `{"columns":[],"density":"normal","DENSITY":"compact"}`},
-		{"duplicate column key",`{"columns":[{"id":"os","id":"host","visible":true}],"density":"normal"}`},
+		{"duplicate column key", `{"columns":[{"id":"os","id":"host","visible":true}],"density":"normal"}`},
 		{"trailing data", `{"columns":[],"density":"normal"}{}`},
 		{"trailing garbage", `{"columns":[],"density":"normal"} x`},
 		{"nested too deep", `{"columns":[{"id":"os","visible":true,"width":[[1]]}],"density":"normal"}`},
