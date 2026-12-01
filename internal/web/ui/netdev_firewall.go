@@ -100,7 +100,7 @@ func (h *Handler) NetDevFirewallPage(o NetDevFirewallOptions) (*NetDevFirewallPa
 	if o.IsAdmin == nil {
 		return nil, errors.New("ui: firewall view needs an admin check")
 	}
-	set, err := template.New("").Funcs(template.FuncMap{"timeTag": timeTag}).ParseFS(templates.FS, "layout.html", "netdev_firewall.html")
+	set, err := template.New("").Funcs(pageFuncs(h.now)).ParseFS(templates.FS, "layout.html", "netdev_firewall.html")
 	if err != nil {
 		return nil, fmt.Errorf("ui: parse template netdev_firewall: %w", err)
 	}

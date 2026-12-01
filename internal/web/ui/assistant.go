@@ -82,7 +82,7 @@ var assistantNotePageTemplate = sync.OnceValues(func() (*template.Template, erro
 
 // parseAssistantSet parses files from the embedded templates.
 func parseAssistantSet(what string, files ...string) (*template.Template, error) {
-	t, err := template.New("").Funcs(template.FuncMap{"timeTag": timeTag}).ParseFS(templates.FS, files...)
+	t, err := template.New("").Funcs(pageFuncs(nil)).ParseFS(templates.FS, files...)
 	if err != nil {
 		return nil, fmt.Errorf("ui: parse template %s: %w", what, err)
 	}

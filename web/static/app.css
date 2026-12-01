@@ -55,7 +55,9 @@
   --font-display: "Space Grotesk", var(--font);
   /* times, IDs and numbers in tables */
   --font-numeric: "JetBrains Mono", var(--font-mono);
-  --fs-sm: 0.8125rem;
+  /* 15 px body, 14 px tables and small text (docs/design/ui-patterns.md) */
+  --fs-sm: 0.875rem;
+  --fs-table: 0.875rem;
   --fs-base: 0.9375rem;
   --fs-lg: 1.0625rem;
   --fs-xl: 1.375rem;
@@ -612,6 +614,37 @@ code {
 
 .panel h2 { margin-bottom: var(--space-2); }
 
+/* Page header: <h1> on the left, actions on the right in one row, at most
+   one short sentence below (docs/design/ui-patterns.md). */
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  margin-bottom: var(--space-3);
+}
+.page-head h1 { margin: 0; }
+.page-head__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+.page-head__lede {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--text-muted);
+}
+
+/* Numbers, times, IDs and hashes in the numeric font. */
+.num, .id, td.num, time, .ts {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+}
+td.num { text-align: right; }
+.id { white-space: nowrap; }
+
 /* Toolbar: title on the left, actions on the right. */
 .toolbar {
   display: flex;
@@ -639,7 +672,12 @@ code {
 }
 .hosts li { margin: 0.25rem 0; }
 
-/* --- Buttons. --- */
+/* --- Buttons: three levels (docs/design/ui-patterns.md).
+   primary  .button (or .button--primary): accent, at most one per area;
+   normal   .button--secondary (alias .button--normal): neutral;
+   danger   .button--danger: destructive actions.
+   Inside tables a plain .button is shown as normal: a row action is never
+   the primary action of its area. --- */
 .button {
   display: inline-flex;
   align-items: center;
@@ -659,12 +697,18 @@ code {
 .button:hover { background: var(--brand-strong); border-color: var(--brand-strong); text-decoration: none; }
 .button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 
-.button--secondary {
+.button--secondary,
+.button--normal,
+.inventory .button:not(.button--primary):not(.button--danger),
+.table .button:not(.button--primary):not(.button--danger) {
   color: var(--text);
   background: var(--surface);
   border-color: var(--border-strong);
 }
-.button--secondary:hover { background: var(--surface-2); border-color: var(--border-strong); }
+.button--secondary:hover,
+.button--normal:hover,
+.inventory .button:not(.button--primary):not(.button--danger):hover,
+.table .button:not(.button--primary):not(.button--danger):hover { background: var(--surface-2); border-color: var(--border-strong); }
 
 .button--danger {
   color: var(--on-solid);
@@ -817,10 +861,10 @@ legend {
   padding: 0 var(--space-3);
 }
 
-.inventory {
+.inventory, .table {
   border-collapse: collapse;
   width: 100%;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-table);
 }
 
 .inventory th,
@@ -841,7 +885,7 @@ legend {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.03em;
-  font-size: 0.72rem;
+  font-size: 0.8125rem;
   z-index: 1;
 }
 
@@ -858,20 +902,27 @@ legend {
   min-width: 8rem;
 }
 
-/* --- Badges for states. --- */
-.badge {
+/* --- Status pills (the template function "pill", package present) and
+   badges for states. Tones: ok, warn, critical, unknown, running. --- */
+.badge, .pill {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
   padding: 0.1rem 0.55rem;
   border-radius: 999px;
   border: 1px solid transparent;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   text-transform: uppercase;
   line-height: 1.5;
 }
+.pill { white-space: nowrap; text-transform: none; letter-spacing: 0; font-weight: 600; }
+.pill--ok { color: var(--ok); background: var(--ok-bg); border-color: var(--ok-border); }
+.pill--warn { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-border); }
+.pill--critical { color: var(--crit); background: var(--crit-bg); border-color: var(--crit-border); }
+.pill--unknown { color: var(--unknown); background: var(--unknown-bg); border-color: var(--unknown-border); }
+.pill--running { color: var(--pending); background: var(--pending-bg); border-color: var(--pending-border); }
 .badge--ok, .badge--green { color: var(--ok); background: var(--ok-bg); border-color: var(--ok-border); }
 .badge--warning, .badge--amber { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-border); }
 .badge--critical, .badge--error, .badge--red { color: var(--crit); background: var(--crit-bg); border-color: var(--crit-border); }

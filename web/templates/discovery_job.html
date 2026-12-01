@@ -1,6 +1,8 @@
 {{define "content"}}
 {{with .Discovery}}{{with .Job}}
-<h1>Discovery scan</h1>
+<header class="page-head">
+  <h1>Discovery scan</h1>
+</header>
 <section class="panel" aria-label="Scan">
   <p>{{.Description}} of {{.Targets}} · queued {{timeTag .Created}} by {{.CreatedBy}} · <a href="/network/discovery">all scans</a></p>
   <p>State: {{.State}}{{if not .Finished.IsZero}} ({{timeTag .Finished}}){{end}}{{if .Error}}: <span class="status--error">{{.Error}}</span>{{end}}</p>

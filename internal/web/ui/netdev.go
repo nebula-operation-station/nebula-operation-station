@@ -166,7 +166,7 @@ func (h *Handler) NetDevPages(o NetDevOptions) (*NetDevPages, error) {
 	}
 	pages := make(map[string]*template.Template, len(netdevPageFiles))
 	for name, file := range netdevPageFiles {
-		set, err := template.New("").Funcs(template.FuncMap{"timeTag": timeTag}).ParseFS(templates.FS, "layout.html", file)
+		set, err := template.New("").Funcs(pageFuncs(h.now)).ParseFS(templates.FS, "layout.html", file)
 		if err != nil {
 			return nil, fmt.Errorf("ui: parse template %s: %w", name, err)
 		}

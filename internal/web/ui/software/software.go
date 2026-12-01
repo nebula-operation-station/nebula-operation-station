@@ -51,6 +51,7 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/softwarecat"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/auth"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/icons"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/present"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/theme"
 	"github.com/nebula-operation-station/nebula-operation-station/web/templates"
 )
@@ -218,7 +219,7 @@ func New(o Options) (*Handler, error) {
 	if h.log == nil {
 		h.log = slog.New(slog.DiscardHandler)
 	}
-	funcs := template.FuncMap{"when": formatTime, "iso": isoTime}
+	funcs := present.Funcs(nil)
 	for name, file := range pageFiles {
 		t, err := template.New("").Funcs(funcs).ParseFS(templates.FS, "layout.html", file)
 		if err != nil {
@@ -420,21 +421,6 @@ func iconSrc(sha string) string {
 		}
 	}
 	return icons.PathPrefix + sha + ".png"
-}
-
-func formatTime(t time.Time) string {
-	if t.IsZero() {
-		return "—"
-	}
-	return t.UTC().Format("2006-01-02 15:04 UTC")
-}
-
-// isoTime is the machine-readable form for a datetime attribute.
-func isoTime(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339)
 }
 
 // --- pages ---------------------------------------------------------------

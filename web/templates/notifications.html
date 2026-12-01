@@ -1,5 +1,7 @@
 {{define "content"}}
-<h1>Notifications</h1>
+<header class="page-head">
+  <h1>Notifications</h1>
+</header>
 <section class="panel" aria-label="Notifications">
   <p class="hint">Notifications NOS sent, held back or failed to send. Newest first. Admins only.</p>
   {{with .Notifications}}
@@ -27,7 +29,7 @@
         <td>{{timeTag .At}}</td>
         <td class="mono">{{.Kind}}</td>
         <td>{{.Host}}</td>
-        <td>{{.State}}</td>
+        <td>{{pill .State}}</td>
         <td>{{if .Reason}}{{.Reason}}{{else}}-{{end}}</td>
         <td><span class="badge {{.OutcomeBadge}}">{{.OutcomeText}}</span></td>
         <td>{{if .ExecutionID}}{{if .Href}}<a href="{{.Href}}">{{.ExecutionID}}</a>{{else}}{{.ExecutionID}}{{end}}{{else if .Href}}<a href="{{.Href}}">Open</a>{{else}}-{{end}}</td>

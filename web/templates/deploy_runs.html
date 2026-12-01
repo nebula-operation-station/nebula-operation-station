@@ -1,5 +1,7 @@
 {{define "content"}}
-<h1>Deployment runs</h1>
+<header class="page-head">
+  <h1>Deployment runs</h1>
+</header>
 {{template "deploy_tabs" .}}
 <section class="panel" aria-label="Deployment runs">
   <p class="hint">Your deployments of the last 24 hours, newest first. A run is kept on this server while it is open; runs are not kept across a server restart (the executor's job list and the PVE task log stay authoritative).</p>

@@ -1,7 +1,9 @@
 {{define "content"}}
 {{$v := .Catalog}}
-<h1>Software catalog</h1>
-<p class="hint">Software seen on managed hosts, guests and containers (ADR 0009 D5). Names are text from the catalog; icons come only from this server.</p>
+<header class="page-head">
+  <h1>Software catalog</h1>
+  <p class="page-head__lede hint">Software seen on managed hosts, guests and containers (ADR 0009 D5). Names are text from the catalog; icons come only from this server.</p>
+</header>
 <nav class="actions" aria-label="Filter by state">
   {{range $v.Filters}}<a class="button button--small{{if not .Active}} button--secondary{{end}}" href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
   <a class="button button--small button--secondary" href="/software/unknown">Unknown software ({{$v.Unknown}}{{if $v.Truncated}}+{{end}})</a>

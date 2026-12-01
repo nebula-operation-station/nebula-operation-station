@@ -1,6 +1,8 @@
 {{define "content"}}
 {{with .Modules.Detail}}
-<h1>Module {{.Name}} {{.Version}}</h1>
+<header class="page-head">
+  <h1>Module {{.Name}} {{.Version}}</h1>
+</header>
 <section class="panel" aria-label="Module">
   <p class="status">{{.Title}}</p>
   {{if .Description}}<p class="hint">{{.Description}}</p>{{end}}
@@ -42,7 +44,7 @@
   <div class="table-wrap">
   <table class="inventory">
     <thead><tr><th>Version</th><th>State</th><th>Imported</th></tr></thead>
-    <tbody>{{range .Versions}}<tr><td><a href="/modules/{{.Name}}?version={{.Version}}">{{.Version}}</a></td><td>{{.State}}</td><td>{{.Imported}}</td></tr>{{end}}</tbody>
+    <tbody>{{range .Versions}}<tr><td><a href="/modules/{{.Name}}?version={{.Version}}">{{.Version}}</a></td><td>{{pill .State}}</td><td>{{.Imported}}</td></tr>{{end}}</tbody>
   </table>
   </div>
 </section>

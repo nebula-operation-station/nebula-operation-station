@@ -110,7 +110,7 @@ func NewBatchPages(b BatchPlanner, log *slog.Logger) (*BatchPages, error) {
 	}
 	p := &BatchPages{batches: b, log: log, pages: map[string]*template.Template{}}
 	for name, file := range batchPageFiles {
-		t, err := template.New("").Funcs(template.FuncMap{"timeTag": timeTag}).ParseFS(templates.FS, "batch_layout.html", file)
+		t, err := template.New("").Funcs(pageFuncs(nil)).ParseFS(templates.FS, "batch_layout.html", file)
 		if err != nil {
 			return nil, fmt.Errorf("parse batch template %s: %w", file, err)
 		}
