@@ -14,6 +14,10 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/vault"
 )
 
+// errReservedSecret refuses SetSecret and DeleteSecret on an ID only the
+// executor itself manages (executordb.IsReservedSecretID).
+var errReservedSecret = status.Error(codes.PermissionDenied, "secret_reserved: this secret ID is managed by the executor and cannot be set or deleted")
+
 func (s *Service) vaultState() pb.VaultState {
 	st, err := s.vault.State()
 	if err != nil {
@@ -65,6 +69,10 @@ func (s *Service) SetSecret(ctx context.Context, req *pb.SetSecretRequest) (*pb.
 	if executordb.IsContainerDefinitionSecretID(req.GetId()) {
 		return nil, errDefinitionSecretManaged
 	}
+	// The D6 installation key is written once, by the executor itself.
+	if executordb.IsReservedSecretID(req.GetId()) {
+		return nil, errReservedSecret
+	}
 	v, err := s.vault.Put(req.GetId(), req.GetValue(), who)
 	if err != nil {
 		return nil, s.vaultError("set_secret", err)
@@ -91,6 +99,10 @@ func (s *Service) DeleteSecret(ctx context.Context, req *pb.DeleteSecretRequest)
 	// window; only RemoveContainerDefinition checks that.
 	if executordb.IsContainerDefinitionSecretID(req.GetId()) {
 		return nil, errDefinitionSecretManaged
+	}
+	// The D6 installation key is never deleted (the store refuses too).
+	if executordb.IsReservedSecretID(req.GetId()) {
+		return nil, errReservedSecret
 	}
 	if err := s.vault.Delete(req.GetId()); err != nil {
 		return nil, s.vaultError("delete_secret", err)

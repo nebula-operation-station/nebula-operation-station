@@ -19,6 +19,8 @@ import (
 	"time"
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/inventory"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/pveinventory"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/serverconfig"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/serverdb"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/softwarecat"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/auth"
@@ -331,12 +333,243 @@ func TestRunServesSoftwarePages(t *testing.T) {
 // the theme and navigation cookies.
 func TestSoftwareChromeReadsLayoutCookies(t *testing.T) {
 	r := httptest.NewRequest(http.MethodGet, "/software", nil)
-	if c := softwareChrome(r); c.Theme != "system" || c.NavCollapsed || !c.PVENav || !c.DeployEnabled {
+	if c := softwareChrome(r); c.Theme != "dark" || c.NavCollapsed || !c.PVENav || !c.DeployEnabled {
 		t.Errorf("defaults: %+v", c)
 	}
 	r.AddCookie(&http.Cookie{Name: themeCookie, Value: "dark"})
 	r.AddCookie(&http.Cookie{Name: navCookie, Value: navCollapsed})
 	if c := softwareChrome(r); c.Theme != "dark" || !c.NavCollapsed {
 		t.Errorf("cookies: %+v", c)
+	}
+}
+
+// TestChromeAdaptersDefaultToDarkTheme checks every Chrome adapter of the
+// subpackage pages (software, attack paths, connections, crown jewels,
+// traffic map): without a theme cookie, or with an invalid one, they hand
+// the page the one default of package theme (dark), and a stored choice,
+// including "system", is kept.
+func TestChromeAdaptersDefaultToDarkTheme(t *testing.T) {
+	adapters := []struct {
+		name  string
+		theme func(*http.Request) string
+	}{
+		{"software", func(r *http.Request) string { return softwareChrome(r).Theme }},
+		{"attack paths", func(r *http.Request) string { return attackPathChrome(r).Theme }},
+		{"connections", func(r *http.Request) string { return connectionsChrome(r).Theme }},
+		{"crown jewels", func(r *http.Request) string { return jewelsChrome(r).Theme }},
+		{"traffic map", func(r *http.Request) string { return trafficChrome(r).Theme }},
+	}
+	cookies := []struct {
+		value string // "" means no cookie
+		want  string
+	}{
+		{"", "dark"},
+		{"bogus", "dark"},
+		{"Light", "dark"},
+		{"system", "system"},
+		{"light", "light"},
+		{"dark", "dark"},
+	}
+	for _, a := range adapters {
+		for _, c := range cookies {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			if c.value != "" {
+				r.AddCookie(&http.Cookie{Name: themeCookie, Value: c.value})
+			}
+			if got := a.theme(r); got != c.want {
+				t.Errorf("%s with theme cookie %q: theme %q, want %q", a.name, c.value, got, c.want)
+			}
+		}
+	}
+}
+
+// themeRoutes are GET pages of the server, at least one per page package
+// (main UI, software, connections, traffic map), that a browser without a
+// theme cookie must see with the dark default; the admin-only pages (crown
+// jewels, attack paths) are in themeAdminRoutes. A new page package belongs
+// in one of these tables.
+var themeRoutes = []string{
+	"/settings",
+	"/software",
+	"/software/unknown",
+	"/hosts/web1/connections",
+	"/traffic",
+}
+
+// themeCases are the theme cookies of the page tests: none and an invalid
+// one get the dark default, a stored choice is kept.
+var themeCases = []struct {
+	cookie string // "" means no theme cookie
+	want   string
+}{
+	{"", "dark"},
+	{"bogus", "dark"},
+	{"system", "system"},
+	{"light", "light"},
+}
+
+// checkThemeAttr checks that a page answered 200 with
+// <html lang="en" data-theme="want">.
+func checkThemeAttr(t *testing.T, p, cookie string, status int, body, want string) {
+	t.Helper()
+	if status != http.StatusOK {
+		t.Errorf("GET %s (theme cookie %q): status %d, want 200", p, cookie, status)
+		return
+	}
+	attr := fmt.Sprintf("<html lang=\"en\" data-theme=%q>", want)
+	if !strings.Contains(body, attr) {
+		head := body
+		if i := strings.Index(body, "<html"); i >= 0 {
+			head = body[i:min(len(body), i+80)]
+		}
+		t.Errorf("GET %s (theme cookie %q): want %s, got %q", p, cookie, attr, head)
+	}
+}
+
+// themeAdminRoutes are the admin-only pages; run without an executor
+// cannot prove an admin, so they are checked on their server chains with
+// the production constructors and Chrome adapters (newCrownJewelsPage,
+// mountServerFeaturePages through newAPFixture).
+var themeAdminRoutes = []struct {
+	path    string
+	fixture func(t *testing.T) *swFixture
+}{
+	{"/vuln/jewels", themeJewelsChain},
+	{"/vuln/paths", func(t *testing.T) *swFixture { return newAPFixture(t).swFixture }},
+	{"/vuln/paths/map", func(t *testing.T) *swFixture { return newAPFixture(t).swFixture }},
+}
+
+// themeJewelsChain serves the crown-jewels page, built by
+// newCrownJewelsPage as in production, on the server chain with an admin
+// session.
+func themeJewelsChain(t *testing.T) *swFixture {
+	t.Helper()
+	db, err := serverdb.Open(filepath.Join(t.TempDir(), "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close() })
+	return newAPChain(t, db, func(pages *http.ServeMux, log *slog.Logger) error {
+		isAdmin := func(ctx context.Context) bool {
+			s, ok := auth.SessionFrom(ctx)
+			return ok && s.UserName == "admin"
+		}
+		deps := serverDeps{cfg: serverconfig.Config{PublicOrigin: swOrigin}, db: db, log: log,
+			inventory: inventory.New(db), pveStore: pveinventory.New(db), isAdmin: isAdmin}
+		h, err := newCrownJewelsPage(deps, jewelDirectory{hosts: deps.inventory, pve: deps.pveStore})
+		if err != nil {
+			return err
+		}
+		h.Register(pages)
+		return nil
+	}).swFixture
+}
+
+// TestAdminPagesDefaultToDarkTheme is TestEveryPageDefaultsToDarkTheme for
+// the admin-only pages of themeAdminRoutes.
+func TestAdminPagesDefaultToDarkTheme(t *testing.T) {
+	for _, rt := range themeAdminRoutes {
+		f := rt.fixture(t)
+		for _, c := range themeCases {
+			req := httptest.NewRequest(http.MethodGet, swOrigin+rt.path, nil)
+			req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: f.token})
+			if c.cookie != "" {
+				req.AddCookie(&http.Cookie{Name: themeCookie, Value: c.cookie})
+			}
+			rec := httptest.NewRecorder()
+			f.srv.Handler.ServeHTTP(rec, req)
+			checkThemeAttr(t, rt.path, c.cookie, rec.Code, rec.Body.String(), c.want)
+		}
+	}
+}
+
+// TestEveryPageDefaultsToDarkTheme starts the server as run does and checks
+// that every page of themeRoutes renders <html data-theme="dark"> for a
+// signed-in browser without a theme cookie (and with an invalid one), and
+// keeps a stored choice. Before nl01f1 the subpackage pages fell back to
+// "system", so a light-OS browser flipped between dark and light.
+func TestEveryPageDefaultsToDarkTheme(t *testing.T) {
+	dir := t.TempDir()
+	u, err := user.Current()
+	if err != nil {
+		t.Fatalf("current user: %v", err)
+	}
+	db, err := serverdb.Open(filepath.Join(dir, "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, _, err := auth.NewStore(db, nil).Create(context.Background(), "cred-1", "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := inventory.New(db).Create(context.Background(), inventory.Host{ID: "web1", Environment: inventory.EnvProd,
+		Criticality: inventory.CriticalityMedium, CredentialRef: "web1",
+		Endpoints: []inventory.Endpoint{{Address: "10.0.0.10", Port: 22}}}, inventory.CreateOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	listen := freeListenAddr(t)
+	path := writeConfig(t, dir, map[string]any{
+		"listen":          listen,
+		"public_origin":   swOrigin,
+		"data_dir":        dir,
+		"executor_socket": filepath.Join(dir, "no-executor.sock"),
+		"executor_user":   u.Username,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var stderr bytes.Buffer
+	done := make(chan error, 1)
+	go func() { done <- run(ctx, []string{"-config", path}, &stderr) }()
+
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	get := func(p, themeValue string) (int, string, error) {
+		req, err := http.NewRequest(http.MethodGet, "http://"+listen+p, nil)
+		if err != nil {
+			return 0, "", err
+		}
+		req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+		if themeValue != "" {
+			req.AddCookie(&http.Cookie{Name: themeCookie, Value: themeValue})
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return 0, "", err
+		}
+		defer func() { _ = resp.Body.Close() }()
+		b, err := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
+		return resp.StatusCode, string(b), err
+	}
+	deadline := time.Now().Add(15 * time.Second)
+	for {
+		if _, _, err := get("/software", ""); err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("server did not come up (stderr: %s)", stderr.String())
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	for _, p := range themeRoutes {
+		for _, c := range themeCases {
+			status, body, err := get(p, c.cookie)
+			if err != nil {
+				t.Errorf("GET %s (theme cookie %q): %v", p, c.cookie, err)
+				continue
+			}
+			checkThemeAttr(t, p, c.cookie, status, body, c.want)
+		}
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("run after cancel: %v (stderr: %s)", err, stderr.String())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run did not return within 5s of cancel")
 	}
 }

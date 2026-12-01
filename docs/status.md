@@ -1,6 +1,6 @@
 # Project status
 
-Last updated 2026-11-25 (evening; previously 2026-11-24 late evening)
+Last updated 2026-11-30 (evening; previously 2026-11-28 evening)
 
 This page is the short, frequently updated view of where Nebula Operation Station stands. The
 [README roadmap](../README.md#roadmap) gives the area overview; the ADRs in [docs/adr](adr/) hold
@@ -11,53 +11,38 @@ the decisions, and [docs/implementation](implementation/) the per-area plans.
 | Area | ADR | State |
 | --- | --- | --- |
 | Release 0.9 (milestones 0–10) | – | code complete; release draft v0.9.0-beta.1 prepared on 2026-11-04, not yet published; running in the reference lab since then, formal integration run on clean VMs pending |
-| Proxmox VE phase 1 / phase 2 | [0006](adr/0006-proxmox-integration.md) | phase 1 wired; PVE inventory retention now runs beside the spool import (#786); collector call timeout covers the read budget (#794); phase 2 guest power and snapshot controls wired in nebula-server; backup, migration and node reboot executor code only, no RPC (previously: "not offered in the chart"; "phase 1 and phase 2 actions merged") |
+| Proxmox VE phase 1 / phase 2 | [0006](adr/0006-proxmox-integration.md) | phase 1 wired; PVE inventory retention runs beside the spool import (#786); collector call timeout covers the read budget (#794); phase 2 guest power and snapshot controls wired in nebula-server; backup, migration and node reboot executor code only, no RPC |
 | Approval ergonomics | [0007](adr/0007-approval-ergonomics.md) | merged; reject pending proposals complete (#687, #753, #755); read grants with network device targets compare those targets (#795) and need CLI approval in every mode (#813, rule A1-0b) |
-| Guest provisioning | [0008](adr/0008-guest-provisioning.md) | merged; **amendment 2026-11-21: PV-03 wiring of `pve.image.prepare` decided** (#805, paper #772, #790); chain pi started, the release bundle now stages `image-catalog.json` and its signature (#816); **amendment 2 decisions taken 2026-11-25**: digest rule removed; a missing template gives 404, or the exact PVE "does not exist" 500 for the requested node and VMID (lab check done); threat-model update (#872, pi02) merged; amendment 2 text (#871, pi01, fix round pi01f queued) in review, protected |
+| Guest provisioning | [0008](adr/0008-guest-provisioning.md) | image preparation available: amendment 2 (PV-03j, #871) and the PV-03 chain merged (PV-03a–i: #891, #900–#902, #905, #907, #908, #910, #912, #915); the Images page under `/deploy/images` prepares a template with HIGH approval, and the wizard provisions from the prepared records; **chain pi 13/14 plus follow-ups:** the maintainer decided the PVE privileges for image preparation (2026-11-29); local image RPCs stay integrity-locked (#914, pi04g); spec 06 image preparation extension for the PVE action token, narrowly scoped and off by default (#920); per-remote opt-in in executor and CLI in review (#924, pi14t, protected); pi14 (end-to-end acceptance) waits behind it; preset host keys (amendment 1) still proposed (previously: "pi14 blocked on PVE privileges") |
 | Traffic map | [0009](adr/0009-traffic-map.md) | proposed; API and pages mounted in nebula-server; end-to-end test from real `net.facts` output to the map API (#798) |
-| Network devices | [0010](adr/0010-network-devices.md) | accepted; **amendment 2026-11-21: device read chain decided** – variant 1 (collector spools one metadata record per device), device lease only through the local CLI (#805, paper #784); collector probe fix (#796); chain nx 9/11: read grants with device targets checked against the registry (#823) and previewed in the CLI (#821), device grants CLI-only (#813), CLI lease (#835) and admin-proposed leases (#833), collector spools one metadata record per device every cycle (#822, sub-minute #836); device rows only from spool records with stored origin (#814, nx08), browser preview of device targets (#858, nx03), follow-up hardening merged: strict SpoolRef names, no replay of older reports, report-only rows not fresh (#868, nx08g); **staleness 3 × facts interval, confirmed by the maintainer 2026-11-25**; store read methods (#874, nx10a) and the metadata-only device row writer (#877, nx10b) merged; device importer and pages (nx10) in review, then nx11 |
-| Vulnerability management | [0011](adr/0011-vulnerability-management.md) | accepted; **amendment 2026-11-23: decided list for image leases** (#852, wording #854); reference lab upgraded for the vuln agent and timer on, still 0 subjects until a read lease with `package.list_installed` is approved; **package inventory now stored on the server** (#766, #777, #779, #793) and the `vuln-inventory-v1` export is served from it (#792); open-findings listing fix (#808); maintainer decisions recorded: inventory E1–E4 (#776), assertion binding variant A incl. `discard_hold` (#805, papers #771, #775); chain iv 12/12 complete: classifier closes runs by the inventory (#815, kernel fix #831), decided maximum read age applied (#837), host Vulnerabilities tab shows inventory status (#834), image package inventories kept for the last 3 per image (#832, one read per execution #844), end-to-end test from real script output to a stored finding over real HTTP (#838); follow-ups iv03g (#850) and iv05g (#830) merged, iv05gf and iv13g queued; chain img complete (img01–img09 merged, incl. end-to-end test #865 and admin guide #866; exactly one image digest per lease action); the reference lab still runs the previous build, so image package reads there need an upgrade first |
+| Network devices | [0010](adr/0010-network-devices.md) | accepted; read chain nx complete (11/11): device importer and device pages mounted in nebula-server (#878), end-to-end test (#886); the executor `ReadNetworkDevice` RPC itself still answers `Unimplemented` (ND-14) |
+| Vulnerability management | [0011](adr/0011-vulnerability-management.md) | accepted; package inventory stored on the server and exported (`vuln-inventory-v1`); chains iv (12/12) and img (9/9) complete; host criticality used in the vulnerability tier (#889) and in the ops finding score (#899, uf17g); **security key chain va complete (6/6)**: maintainer decisions accepted with a login assertion bound to the decision digest (#903), human states re-checked in every sweep and mark resets notified (#909), basis errors count as unknown unless they are a named transient error (#916), admin guide updated (#913), end-to-end test over real HTTP with a real executor and a virtual security key (#917); reference lab still needs an approved `package.list_installed` read lease (0 subjects) and an upgrade for image package reads |
 | Network security advisor | [0012](adr/0012-network-security-advisor.md) | accepted; pure libraries merged, none imported by nebula-server (not wired) |
-| One-step enrollment | [0013](adr/0013-one-step-enrollment.md) | accepted; **dialog now switched on in nebula-server**: the executor installs the loaded enrollment configuration (#782) and the server relays the one-step RPCs (#785); **public `GET /enroll/<offer-id>` route outside the session gate** (#841, ADR 0013 D7) |
+| One-step enrollment | [0013](adr/0013-one-step-enrollment.md) | accepted; dialog switched on in nebula-server (#782, #785); public `GET /enroll/<offer-id>` route outside the session gate (#841, ADR 0013 D7); NetBird option still open |
 | Help assistant | [0014](adr/0014-help-assistant.md) | accepted; AS-09 libraries merged, service and wiring open |
-| Integrity monitoring | [0015](adr/0015-integrity-monitoring.md) | accepted; libraries merged; **amendment 2026-11-21: I1 status and I2 scan chain wiring decided**, `fim.scan` as a durable job (#805, paper #783); chain fi started: fi01 merged (#870: action-specific `fim.scan` limits and the read-lease rule, ADR 0015 D5/D6); **decided 2026-11-25: `fim.scan` in the built-in catalog with reconcile-first retry, and a result limit** |
-| Ops agent | [0016](adr/0016-ops-agent.md) | accepted; implementation chain complete (27/27); finding and listener sources merged (#780) but `cmd/nebula-server/ops.go:246` still passes `opsNoFindings` – connecting them is ticket uh02: **maintainer decided a real per-host listener source (option a)**, source from stored socket facts in review; ops notes accept citations of handbook chunks (ADR 0016 D6, #787); a run without work reports its status, exit codes pinned for systemd (#807); note size limit aligned, pinned CA tested over real TLS (#809); install hint fixed (#811); Ops tab still not set in nebula-server |
+| Integrity monitoring | [0015](adr/0015-integrity-monitoring.md) | accepted; I1/I2 wiring decided 2026-11-21; **chain fi 7/15 plus follow-ups**: `fim.scan` limits, catalog and result limit (#870, #881, #879); `fim.scan` from a read lease as a durable job (#884); proposed and run through read leases (#896, #904); `/integrity/status` with two labelled sources (#893); notification gate wired to the notifier (#906); the read-lease page offers `fim.scan` with a required mode (#919, fi05h); D6 installation key in the vault and per-host `k_host` via HKDF (#921); fi06 (`fim.scan` result intake, #923, protected) in a fix round; fi09–fi15 wait behind it (previously: "fi06 on hold for a maintainer decision") |
+| Ops agent | [0016](adr/0016-ops-agent.md) | accepted; implementation chain (27/27) and live chain uh (11/11) complete and wired (#880, #883, #887, #894, #895) |
+| Segment watch and management address directory | 0017 (proposed, #922) | ADR proposed (new devices per segment, management address directory); waits for maintainer review; follow-up sw01g queued |
 
-### Landed since the last update (7 PRs, 2026-11-24 19:00 to 2026-11-25 19:00)
+### Landed since the last update (4 PRs, 2026-11-29 20:02 to 2026-11-30 11:16 UTC)
 
-- **Network devices (chain nx, 9/11):** store read methods for the device pages (#874, nx10a);
-  metadata-only device row writer and hit-count limit (#877, nx10b).
-- **Vulnerability management (chain va, 2/6):** threat-model decision for the assertion (#875,
-  va11); vulnerability store decision auditor (#876, va12).
-- **Integrity monitoring (chain fi, 1/15):** action-specific limits for `fim.scan` and the
-  read-lease rule for a durable, parameterised `fim.scan` (#870, fi01; ADR 0015 D5/D6).
-- **Guest provisioning (chain pi, 2/14):** threat-model update for image preparation (#872, pi02).
-- **Docs:** status page update for 2026-11-24 late evening (#873).
-
-### Landed in the evening update (10 PRs, 2026-11-23 19:00 to 2026-11-24 17:13)
-
-- **Vulnerability management, image chain (img, now 9/9 numbered, complete):** the image observer
-  stores successful `image.packages` results as image inventories (#864, img05); stored image
-  inventories exported as image subjects of `vuln-inventory-v1` (#861, img07); fair per-host image
-  share in snapshots, bounded load, exact omitted count (#860, img06g); end-to-end test from an
-  `image.packages` lease run to the stored inventory, the export and a finding (#865, img08); admin
-  guide for image package leases and image inventories, sections 9.4 and 10.4 (#866, img09).
-- **Vulnerability inventory (chain iv, 12/12):** a release change NOS did not run must not yield a
-  complete read (#862, iv03gg); guide describes when an inventory read is complete (#863, gd01g).
-- **Network devices (chain nx, 9/11):** device rows come only from imported metadata records and
-  are marked as reported by the collector (#814, nx08); device targets and their reads shown in the
-  browser preview of a read grant (#858, nx03).
-- **Docs:** status page update for 2026-11-23 (#859).
+- **Image preparation (chain pi):** `AddPVELocalImage`/`RemovePVELocalImage` stay
+  integrity-locked (#914, pi04g, ADR 0008 amendment 2 I1); spec 06 and executor: image
+  preparation extension for the PVE action token, narrowly scoped and off by default (#920,
+  pi14s). This settles the privilege question that blocked pi14.
+- **Integrity check (chain fi):** D6 installation key in the vault and per-host `k_host` via HKDF
+  (#921, ADR 0015 D6), which unblocks fi06; the read-lease page offers `fim.scan` with a required
+  mode choice, incremental or full (#919, fi05h).
 
 ### Landed in the last 7 days
 
-Merged per day: 31 (11-13), 25 (11-16), 46 (11-17), about 45 (11-18), about 30 (11-19), 31
-(11-20), 42 (11-21), 29 (11-22), 15 (11-23), 13 (11-24), 3 (11-25). Main themes: vulnerability agent and package
-inventory (ADR 0011); ops agent (ADR 0016) complete and partly wired; wiring of one-step
-enrollment; maintainer decisions for the remaining wiring gaps (ADR 0008, 0010, 0011, 0015);
-end-to-end and hostrun classifier tests.
+Merged per day (UTC): 13 (11-24), 13 (11-25), 16 (11-26), 12 (11-27), 7 (11-28), 1 (11-29), 3
+(11-30 so far). Main themes: image preparation (ADR 0008 PV-03) available in the UI and its PVE
+privileges decided; integrity check wiring (ADR 0015) with the D6 installation key; maintainer
+decisions with a security key assertion complete (ADR 0011 Q4); ops agent (ADR 0016) and network
+device read chain (ADR 0010) complete and wired.
 
-## Wired in nebula-server (re-checked 2026-11-21 evening)
+## Wired in nebula-server (re-checked 2026-11-21 evening; network devices and ops agent re-checked 2026-11-26; integrity status and image RPCs 2026-11-27; vulnerability decisions 2026-11-28)
 
 "Merged" in the table above means code is on `main`, not that the server uses it. Per area:
 
@@ -69,59 +54,63 @@ end-to-end and hostrun classifier tests.
 | Traffic map API, page and connections tab | yes, mounted; end-to-end test (#798) | `cmd/nebula-server/main.go` |
 | Attack paths (vulnerability management) | yes: pages mounted; paths computed from stored data every 15 minutes (#849, ADR 0011 D10); rendering not checked in a browser | `cmd/nebula-server/attackpaths.go`, `cmd/nebula-server/attackpaths_source.go` |
 | Vulnerability inventory export | yes: served from the stored package inventory (#792) | PR #792 |
-| Network devices (read path and device pages) | no: device read returns `Unimplemented` (ND-14); chain nx (decided 2026-11-21) closes this | `internal/executor/netdev_read.go`, `internal/web/ui/netdev.go` |
+| Vulnerability maintainer decisions | yes: accepted with a login assertion bound to the decision digest (#903); human states re-checked in every sweep (#909, #916); end-to-end test over real HTTP (#917) | `cmd/nebula-server/vuln.go`, PR #917 |
+| Network devices (import and device pages) | yes: spool importer started as a server background run and device and PAN-OS firewall pages mounted (#878); end-to-end test (#886). The executor device read RPC still answers `Unimplemented` (ND-14); the decided read path is the collector spool (variant 1) | `cmd/nebula-server/netdev.go` (`startNetDevImport`, `mountNetDevPages`), `internal/executor/netdev_read.go:112` |
 | Network security advisor (netreach, netadvisor, edl, reputation) | no: libraries exist, nothing outside their own packages imports them | `internal/netadvisor/`, `internal/edl/`, `internal/reputation/` |
-| One-step enrollment | yes, the dialog: `Enroll: exec`, and `lazyExecutor` implements `ui.EnrollOffers` (#785); the executor installs the loaded configuration (#782); the public `GET /enroll/<offer-id>` route sits outside the session gate (#841). Offers are RPCs: the server role creates and relays them, `ListEnrollOffers` is admin only (`internal/executor/roles.go:77-86`). The NetBird option still waits for EN-16g | `cmd/nebula-server/main.go:584`, `cmd/nebula-server/executor_onestep.go` |
+| One-step enrollment | yes, the dialog: `Enroll: exec`, and `lazyExecutor` implements `ui.EnrollOffers` (#785); the executor installs the loaded configuration (#782); the public `GET /enroll/<offer-id>` route sits outside the session gate (#841). The NetBird option still waits for EN-16g | `cmd/nebula-server/main.go`, `cmd/nebula-server/executor_onestep.go` |
 | Help assistant | panel routes mounted; the `internal/helpassist` libraries are not imported | `internal/web/ui/assistant.go`, `internal/web/ui/ui.go` |
-| Ops agent | API wired; projection still gets empty findings and listeners (`opsNoFindings`); Ops tab not set (no `AssistantOps` in `cmd/nebula-server`) | `cmd/nebula-server/ops.go:246` |
+| Ops agent | yes: API wired; projection gets stored findings (#883) and listeners from stored socket facts (#880); Ops tab set (`o.AssistantOps`, #887); end-to-end test (#895) | `cmd/nebula-server/ops_assistant.go` (`wireOpsAssistant`), `cmd/nebula-server/main.go:672` |
+| Integrity monitoring | partly: the server self-check (I1) runs at start and on an interval and serves `/integrity/status` with the executor status labelled by source (#893); `fim.scan` is proposed and run through read leases (#896); the notification gate is wired to the notifier (#906). the D6 installation key is merged (#921); `fim.scan` result parsing is in review (#923) | `cmd/nebula-server/integrity.go` |
+| Image preparation (PV-03) | yes: the Images page (`/deploy/images`) proposes, approves and runs preparations, and the wizard offers the prepared records; server forwarding (#910, PV-03g) and the Images page (#912, PV-03h) merged; the image preparation token extension is merged, off by default (#920); the per-remote opt-in is in review (#924, pi14t) | `cmd/nebula-server/executor.go` (`ProposePVEImagePrepare`, `CommitPVEImagePrepare`, `ListPVEImages`), `internal/web/ui/deploy_images.go` |
 
-Not re-checked in this pass: release 0.9, approval ergonomics, integrity monitoring.
+Not re-checked in this pass: release 0.9, approval ergonomics. The
+[wiring audit](implementation/wiring-audit.md) (2026-11-21) still lists the network device pages
+and the Ops tab as gaps; both are closed since #878 and #887.
 
 ## In progress
 
 | Chain | Topic | Progress | Running now |
 | --- | --- | --- | --- |
-| iv | Package inventory for vulnerability management | 12/12 | complete (iv10f #838, iv12g #844); iv03g (#850), iv03gg (#862) and iv05g (#830) merged; follow-ups iv05gf, iv13g queued |
-| img | Image package read lease (ADR 0011 amendment 2026-11-23) | 9 of 9 numbered | complete: img01 (#852), img01g (#854), img02 (#855), img03 (#857), img04 (#856), img05 (#864), img06 (#853, img06g #860), img07 (#861), img08 (#865), img09 (#866) |
-| va | Security key for vulnerability decisions (ADR 0011 Q4) | 2/6 | va11 (#875) and va12 (#876) merged; va13–va16 queued; decision paper merged (#771) |
-| ug | End-to-end tests through runServer | 12/12 | complete: ug10g (#846), ug12f notifications end to end (#803) |
-| uh | Ops agent live (sources, docs, deploy sandbox) | 7/11 | uh03 merged (#787); uh02 (connect stored findings) in review: maintainer decided a real per-host listener source (option a), source from stored socket facts; uh05, uh07, uh10 queued |
-| uf | Wiring follow-ups and decision papers | 15/16 | uf08 (#848), uf09 (#840), uf10 (#849) merged, plus follow-up uf15g (#845); uf17 queued |
-| ue | Read and control actions through the real hostrun classifier | merged: ue06h (#820), ue07 (#825), ue08 (#826), ue09f (#828) | – |
-| nx | Network device read chain (ADR 0010, decided 2026-11-21) | 9/11 | merged nx01 (#823), nx03 (#858), nx04 (#821), nx05 (#833), nx06 (#835), nx07 (#812), nx08 (#814), nx09 (#822), hardening nx08g (#868), nx10a store read methods (#874), nx10b metadata-only row writer (#877); nx10 (device importer and pages) in review, then nx11 |
-| pi | Image preparation wiring (ADR 0008 PV-03) | 2/14 | pi03 merged (#816), pi02 merged (#872); pi01 in review (#871, fix round pi01f queued); pi04–pi14 queued |
-| fi | Integrity check wiring (ADR 0015 I1/I2) | 1/15 | fi01 merged (#870); fi02, fi03 queued, fi04–fi15 behind them (fi07 also waits for uf17 and uh05) |
-| vf | Feed fixes from the live run | 4/4 | complete: vf04 merged (#842), optional feeds show "not configured", stale filter kept |
+| pi | Image preparation wiring (ADR 0008 PV-03) | 13/14 | pi01–pi13 merged (#871, #872, #816, #891, #900, #901, #905, #907, #902, #908, #910, #912, #915); follow-ups pi04g (#914) and pi14s (#920) merged; pi14t (#924, protected) waits for the maintainer; pi14 queued behind it |
+| fi | Integrity check wiring (ADR 0015 I1/I2) | 7/15 | fi01–fi05, fi07, fi08 merged plus follow-ups fi05g (#904), fi05h (#919) and the D6 key (#921); fi06 (#923) had review findings, fix round fi06f1 queued behind pi14t (path conflict: both add executor migration 0030); fi09–fi15 queued |
+| sw | Segment watch (ADR 0017, proposed) | ADR in review | sw01 (#922, protected `docs/adr/`) waits for the maintainer; sw01g queued |
+| va | Security key for vulnerability decisions (ADR 0011 Q4) | complete | va11–va16 merged (#875, #876, #903, #909, #913, #917) plus follow-up va14g (#916) |
+| uf / nx / uh | Wiring follow-ups, network device read chain, ops agent live | complete | uf17g (#899), nx 11/11, uh 11/11 |
+| iv / img / ug / vf | Inventory, image lease, end-to-end tests, feed fixes | complete | iv 12/12, img 9/9, ug 12/12, vf 4/4 |
+
+No ticket for this repository is running right now: pi14t sits in PR #924, fi06f1 waits for it,
+and sw01g waits for #922.
 
 ## Next
 
-- **iv chain (complete, 12/12):** follow-ups iv05gf and iv13g remain.
-- **Image chain (img, complete 9/9):** nothing left in the chain; the reference lab still runs the
-  previous build, so image package reads there need an upgrade first (see Blocked).
-- **Network devices (nx, 9/11):** nx10 (device importer and pages, closes the device page wiring
-  gap) is in review; then nx11.
-- **Security key (va, 2/6):** va13–va16 queued.
-- **Decision texts:** pi01 (#871) gets fix round pi01f, then needs a maintainer merge (ADR/spec
-  paths). fi01 (#870) is merged.
-- **Ops agent live:** connect the stored findings and the stored socket facts as listener source
-  (uh02, in review), then uh05 and uh10 (admin guide section 10.6).
-- **Integrity check (fi, 1/15):** fi02 and fi03 queued; fi04–fi15 follow (fi07 also waits for uf17
-  and uh05).
-- **Release 0.9 Beta:** beta.2 was planned after the iv chain and vf04; both are merged.
+- **Image preparation (pi):** merge #924 (per-remote opt-in), then pi14 (end-to-end acceptance:
+  `runServer`, Images page, wizard provisioning, D5 negatives).
+- **Integrity check (fi, 7/15):** after #924, fi06f1 fixes the #923 findings on top of the new
+  migration numbering; fi09–fi15 follow fi06.
+- **Segment watch (ADR 0017):** sw01g starts once #922 is accepted.
+- **Release 0.9 Beta:** beta.2 was planned after the iv chain and vf04; both are merged, and the va
+  chain is complete too.
 
 ## Blocked / needs maintainer
 
-- **Vulnerability inventory, open questions Q1–Q3 and Q6:** precedence of E1 over D5 and snapshot
-  pinning (Q1), E1/E2 reading (Q2), classifier rule for image subjects without `image.packages`
-  (Q3), and when an image leaves the export whose container no longer exists (Q6). Q4 and Q5 were
-  answered by the maintainer on 2026-11-23. See
+- **#924 (pi14t, protected: `internal/executor/`, `proto/`, `cmd/nebula/`):** per-remote opt-in
+  for the image preparation extension (storage IDs, template pool or VMID range); CI green apart
+  from the protected-change label. Merge it first: #923 adds a migration with the same number
+  (0030).
+- **#922 (sw01, protected `docs/adr/`):** ADR 0017 segment watch and management address directory
+  (proposed); needs review and a decision before sw01g.
+- **#923 (fi06, protected `internal/executor/`):** not ready yet; review findings go into fi06f1,
+  which runs after #924.
+- **fi05 follow-up:** the mode selection is done (#919); whether `fim.scan` belongs in
+  `ReadGrantActionIDs` was not re-checked in this pass.
+- **Open PRs:** dependabot #647, #648, #867 wait for review.
+- **Vulnerability inventory, open questions Q1–Q3 and Q6:** see
   [vuln-inventory-decisions.md](implementation/vuln-inventory-decisions.md).
-- **Protected decision PR (maintainer merge):** #871 (pi01, ADR 0008 amendment 2) after its fix
-  round pi01f.
 - **ADR 0009 (traffic map):** still "proposed".
-- **Dependabot:** #647, #648, #867 wait for review.
-- **Wiring gaps:** network device pages and read path (nx10 in review), Ops tab and projection
-  sources (uh02 in review), help assistant service. See [wiring audit](implementation/wiring-audit.md).
+- **ADR 0008 amendment 1 (preset host keys):** still "proposed"; see
+  [preset-host-key.md](implementation/preset-host-key.md).
+- **Wiring gaps:** help assistant service; network security advisor libraries; PVE backup,
+  migration and node reboot RPCs.
 - **Read lease for `package.list_installed` on the reference lab:** needs approval; until then the
   vuln agent reports 0 subjects.
 - **Reference lab upgrade for image package reads:** the reference lab still runs the previous
@@ -129,6 +118,23 @@ Not re-checked in this pass: release 0.9, approval ergonomics, integrity monitor
 
 ## Changelog
 
+- **2026-11-30 (evening):** 4 PRs since 2026-11-28 evening; PVE privileges for image preparation
+  decided and the spec 06 token extension merged (#920); #914 (pi04g) merged; D6 installation key
+  (#921) unblocks fi06; `fim.scan` mode on the read-lease page (#919). Open: #924 (pi14t), #923
+  (fi06, fix round), #922 (ADR 0017, proposed).
+- **2026-11-28 (evening):** 6 PRs; va chain complete (#909, #913, #916, #917); pi chain 13/14
+  (Images page #912, docs #915); pi14 blocked on PVE privileges; #914 (pi04g) waits for the
+  maintainer; fi06 still on hold.
+- **2026-11-27 (evening):** 15 PRs; pi chain 10/14 (executor image RPCs #891, image entries and
+  handlers #900, #901, #905, catalog load at start #907, CLI #902, client #908); fi chain 7/15
+  (lease runner #896, #904, `/integrity/status` #893, notification gate #906); va13 merged (#903,
+  decisions with login assertion); uf17g (#899), fc06b (#898), status page (#897). va14 and pi11
+  in fix rounds; fi06 still on hold.
+- **2026-11-26 (evening):** 13 PRs; ops agent wired (uh chain complete: #883, #887, #894, #895);
+  network device chain complete (nx10 #878, nx10g #885, nx11 #886, nx12g #888); fi04 merged
+  (#884); ADR 0008 amendment 2 merged by the maintainer (#871); host criticality in the tier
+  (#889); server test timeout split (#892); stale notes removed (#890); status page (#882). fi06
+  on hold for the D6 key decision.
 - **2026-11-25 (evening):** 7 PRs; fi01 merged (#870: `fim.scan` limits and read-lease rule);
   pi02 merged (#872); va11 and va12 merged (#875, #876); nx10a and nx10b merged (#874, #877);
   status page for 2026-11-24 late (#873). Maintainer decisions recorded

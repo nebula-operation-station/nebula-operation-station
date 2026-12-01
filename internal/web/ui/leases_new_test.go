@@ -195,14 +195,80 @@ func TestLeaseNewFormOffersReadOnlyActions(t *testing.T) {
 			t.Errorf("form misses %q", want)
 		}
 	}
-	for _, id := range executions.ReadGrantActionIDs() {
-		if !strings.Contains(page, `name="action" value="`+id+`"`) {
-			t.Errorf("form misses action %s", id)
+	for _, a := range executions.ReadGrantActions() {
+		if !strings.Contains(page, `name="action" value="`+a.ID+`"`) {
+			t.Errorf("form misses action %s", a.ID)
 		}
 	}
 	for _, never := range []string{`value="package.refresh"`, `value="docker.logs"`, `value="system.reboot"`} {
 		if strings.Contains(page, never) {
 			t.Errorf("form offers %s", never)
+		}
+	}
+}
+
+// TestLeaseFormOffersFimScanOnlyWithAModeChoice checks that fim.scan is on
+// the form together with exactly the two mode radio buttons, none of them
+// chosen in advance, not even by a pre-fill.
+func TestLeaseFormOffersFimScanOnlyWithAModeChoice(t *testing.T) {
+	h := leaseNewHandler(t, &fakeLeases{}, nil)
+	for _, path := range []string{"/leases/new", "/leases/new?action=fim.scan&fim_scan_mode=full"} {
+		page := getBody(t, h, path)
+		if !strings.Contains(page, `name="action" value="fim.scan"`) {
+			t.Fatalf("%s: form misses fim.scan", path)
+		}
+		radios := regexp.MustCompile(`<input type="radio" name="fim_scan_mode" value="([^"]*)"([^>]*)>`).FindAllStringSubmatch(page, -1)
+		if len(radios) != 2 || radios[0][1] != "incremental" || radios[1][1] != "full" {
+			t.Fatalf("%s: mode choice %v, want incremental and full", path, radios)
+		}
+		for _, r := range radios {
+			if strings.Contains(r[2], "checked") {
+				t.Errorf("%s: mode %s is pre-selected", path, r[1])
+			}
+		}
+		if !strings.Contains(page, "Scan mode for fim.scan (required when fim.scan is chosen") {
+			t.Errorf("%s: mode choice is not labelled as required", path)
+		}
+		// The mode choice follows fim.scan; no other action has one.
+		if strings.Index(page, `name="fim_scan_mode"`) < strings.Index(page, `name="action" value="fim.scan"`) {
+			t.Errorf("%s: mode choice is not next to fim.scan", path)
+		}
+	}
+}
+
+// TestLeasePreviewFimScanNeedsAValidMode posts fim.scan without a mode, with
+// an unknown one or with two, and checks that nothing is proposed.
+func TestLeasePreviewFimScanNeedsAValidMode(t *testing.T) {
+	base := "scope=all&action=core.facts&action=fim.scan&days=7"
+	for _, extra := range []string{"", "&fim_scan_mode=", "&fim_scan_mode=weekly", "&fim_scan_mode=Full",
+		"&fim_scan_mode=full&fim_scan_mode=incremental", "&fim_scan_mode=full%20"} {
+		f := &fakeLeases{preview: leasePreview(1)}
+		code, body := postLeaseForm(t, leaseNewHandler(t, f, nil), "/leases/preview", base+extra)
+		if code != http.StatusBadRequest || !strings.Contains(body, "fim.scan needs a mode") {
+			t.Errorf("%q: %d %q, want 400 naming the mode", extra, code, body)
+		}
+		if len(f.proposed) != 0 {
+			t.Errorf("%q: proposed %+v without a valid mode", extra, f.proposed)
+		}
+	}
+}
+
+// TestLeasePreviewPassesTheFimScanMode checks that the chosen mode reaches
+// the proposal, and that a mode without fim.scan is dropped.
+func TestLeasePreviewPassesTheFimScanMode(t *testing.T) {
+	for _, tc := range []struct{ form, want string }{
+		{"scope=all&action=fim.scan&fim_scan_mode=incremental&days=7", "incremental"},
+		{"scope=all&action=core.facts&action=fim.scan&fim_scan_mode=full&days=30", "full"},
+		{"scope=all&action=core.facts&fim_scan_mode=full&days=7", ""},
+		{"scope=all&action=core.facts&days=7", ""},
+	} {
+		f := &fakeLeases{preview: leasePreview(1)}
+		code, body := postLeaseForm(t, leaseNewHandler(t, f, nil), "/leases/preview", tc.form)
+		if code != http.StatusSeeOther {
+			t.Fatalf("%s: %d %q", tc.form, code, body)
+		}
+		if len(f.proposed) != 1 || f.proposed[0].FimScanMode != tc.want {
+			t.Errorf("%s: proposed %+v, want mode %q", tc.form, f.proposed, tc.want)
 		}
 	}
 }

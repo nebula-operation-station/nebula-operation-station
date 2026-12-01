@@ -31,7 +31,6 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/vulnfinding"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/vulninventory"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/vulnnotify"
-	"github.com/nebula-operation-station/nebula-operation-station/internal/vulnprio"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/vulnstore"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/api"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/auth"
@@ -100,32 +99,22 @@ func vulnSourceIDs() []string {
 	return ids
 }
 
-// vulnTier computes the D7 tier (vu-prio-v1) from the finding's scores.
-// Exposure and host criticality are not wired yet, so the formula's
-// defaults apply: exposure unknown (0.7, never "internal") and
-// criticality unset (HIGH). Invalid scores give TierUnknown.
+// vulnTier is the D7 tier without host criticality: the unset criticality
+// (ADR 0011 D7 default, 0.85) and exposure unknown. The server's store and
+// pages use the vulnTierer of the service (vuln_tier.go), which reads the
+// criticality from the inventory; this stays for the tests that open a store
+// without an inventory.
 func vulnTier(_ vulnstore.Subject, r vulnfinding.Record) vulnstore.Tier {
-	res, err := vulnprio.Compute(vulnprio.Input{Scores: r.Scores})
-	if err != nil {
-		return vulnstore.TierUnknown
-	}
-	switch res.Tier {
-	case vulnprio.TierLow:
-		return vulnstore.TierLow
-	case vulnprio.TierMedium:
-		return vulnstore.TierMedium
-	case vulnprio.TierHigh:
-		return vulnstore.TierHigh
-	case vulnprio.TierCritical:
-		return vulnstore.TierCritical
-	}
-	return vulnstore.TierUnknown
+	return vulnTierWith(r, "")
 }
 
 // vulnService holds the findings store and the notifier and runs the
 // background work: run events, sweeps and notification ticks.
 type vulnService struct {
 	store *vulnstore.Store
+	// tier computes the D7 tier of the findings with the host criticality
+	// (vuln_tier.go); the store and the pages both use it.
+	tier *vulnTierer
 	// classifier judges run closures against the stored inventory (D5).
 	classifier vulnClassifier
 	// inventory holds the snapshots the export serves; its snapshots are
@@ -151,8 +140,16 @@ type vulnService struct {
 }
 
 // newVulnService opens the findings store on db (server.db) and the
-// notifier on sink (the internal/notify providers).
+// notifier on sink (the internal/notify providers), without an inventory:
+// every subject has the unset criticality. The server uses
+// newVulnServiceWithTier with the inventory.
 func newVulnService(db *sql.DB, sink vulnnotify.Sink, log *slog.Logger, now func() time.Time) (*vulnService, error) {
+	return newVulnServiceWithTier(db, sink, log, now, newVulnTierer(nil, now, log))
+}
+
+// newVulnServiceWithTier is newVulnService with the tierer that computes the
+// D7 tiers of the store and the pages (see newVulnTierer).
+func newVulnServiceWithTier(db *sql.DB, sink vulnnotify.Sink, log *slog.Logger, now func() time.Time, tier *vulnTierer) (*vulnService, error) {
 	if now == nil {
 		now = time.Now
 	}
@@ -163,7 +160,7 @@ func newVulnService(db *sql.DB, sink vulnnotify.Sink, log *slog.Logger, now func
 		return nil, fmt.Errorf("vulnerability inventory: %w", err)
 	}
 	cl := vulnClassifier{inv: inv}
-	st, err := vulnstore.New(db, vulnstore.Config{Sources: vulnSources, Tier: vulnTier, Classifier: cl, Now: now})
+	st, err := vulnstore.New(db, vulnstore.Config{Sources: vulnSources, Tier: tier.Tier, Classifier: cl, Now: now})
 	if err != nil {
 		return nil, fmt.Errorf("vulnerability store: %w", err)
 	}
@@ -171,7 +168,7 @@ func newVulnService(db *sql.DB, sink vulnnotify.Sink, log *slog.Logger, now func
 	if err != nil {
 		return nil, fmt.Errorf("vulnerability notifications: %w", err)
 	}
-	return &vulnService{store: st, classifier: cl, inventory: inv, notifier: n, log: log, events: make(chan func(context.Context), vulnEventQueue),
+	return &vulnService{store: st, tier: tier, classifier: cl, inventory: inv, notifier: n, log: log, events: make(chan func(context.Context), vulnEventQueue),
 		alertQueued: map[string]bool{}}, nil
 }
 
@@ -438,9 +435,8 @@ func (v *vulnService) runNotify(ctx context.Context, interval time.Duration) {
 }
 
 // runSweeps calls vulnstore.ResumeCompleting once at startup and then
-// vulnstore.Prune every interval (which runs ResumeCompleting and
-// AbortExpiredRuns before the retention), each bounded by
-// vulnSweepTimeout. Errors are logged and retried at the next interval.
+// sweepOnce every interval, each bounded by vulnSweepTimeout. Errors are
+// logged and retried at the next interval.
 func (v *vulnService) runSweeps(ctx context.Context, interval time.Duration) {
 	sctx, cancel := context.WithTimeout(ctx, vulnSweepTimeout)
 	n, err := v.store.ResumeCompleting(sctx)
@@ -458,24 +454,82 @@ func (v *vulnService) runSweeps(ctx context.Context, interval time.Duration) {
 			return
 		case <-t.C:
 		}
-		sctx, cancel := context.WithTimeout(ctx, vulnSweepTimeout)
-		res, err := v.store.Prune(sctx)
-		// Snapshots are pruned after the findings. This sweep deletes no
-		// inventory read, so no snapshot is left pointing at a deleted read.
-		if serr := v.sweepSnapshots(sctx); serr != nil {
-			v.log.Error("vulnerability inventory: prune snapshots", "error", serr)
-		}
-		cancel()
-		attrs := []any{"resumed", res.ResumedRuns, "aborted", res.AbortedRuns, "deleted_findings", res.DeletedFindings,
-			"cleared_assessment", res.ClearedAssessment, "deleted_runs", res.DeletedRuns, "deleted_history", res.DeletedHistory}
-		if err != nil {
-			v.log.Error("vulnerability store: sweep", append(attrs, "error", err)...)
-		} else if res != (vulnstore.PruneResult{}) {
-			v.log.Info("vulnerability store: sweep", attrs...)
-		}
+		res, err := v.sweepOnce(ctx)
 		if v.swept != nil {
 			v.swept(res, err)
 		}
+	}
+}
+
+// sweepOnce is one sweep, bounded by vulnSweepTimeout: vulnstore.Prune
+// (which resumes and aborts runs before the retention), the snapshot prune,
+// and the re-check of the human states (ADR 0011 D6) against NOS's own
+// version basis (humanBasis). The re-opened states are logged. It returns
+// the prune result and the first error.
+func (v *vulnService) sweepOnce(ctx context.Context) (vulnstore.PruneResult, error) {
+	sctx, cancel := context.WithTimeout(ctx, vulnSweepTimeout)
+	res, err := v.store.Prune(sctx)
+	// Snapshots are pruned after the findings. This sweep deletes no
+	// inventory read, so no snapshot is left pointing at a deleted read.
+	if serr := v.sweepSnapshots(sctx); serr != nil {
+		v.log.Error("vulnerability inventory: prune snapshots", "error", serr)
+	}
+	// basisErrs counts the findings whose basis could not be judged because
+	// the classifier failed. Such a finding keeps its human state in this
+	// sweep (D6); the log says so, which tells a failed read apart from a
+	// component NOS really does not know (basis_unknown).
+	basisErrs := 0
+	basis := func(ctx context.Context, f vulnstore.Finding) (string, bool, error) {
+		ver, known, berr := v.humanBasis(ctx, f)
+		if berr != nil {
+			basisErrs++
+		}
+		return ver, known, berr
+	}
+	reopened, rerr := v.store.ReviewHumanStates(sctx, basis)
+	cancel()
+	for _, r := range reopened {
+		v.log.Info("vulnerability human state re-opened", "finding_key", r.Key.String(), "reason", string(r.Reason))
+	}
+	if rerr != nil {
+		v.log.Error("vulnerability store: review human states", "error", rerr, "reopened", len(reopened),
+			"basis_error", basisErrs)
+	}
+	attrs := []any{"resumed", res.ResumedRuns, "aborted", res.AbortedRuns, "deleted_findings", res.DeletedFindings,
+		"cleared_assessment", res.ClearedAssessment, "deleted_runs", res.DeletedRuns, "deleted_history", res.DeletedHistory}
+	if err != nil {
+		v.log.Error("vulnerability store: sweep", append(attrs, "error", err)...)
+	} else if res != (vulnstore.PruneResult{}) {
+		v.log.Info("vulnerability store: sweep", attrs...)
+	}
+	return res, err
+}
+
+// humanBasis is the vulnstore.BasisFunc of the human-state review: NOS's
+// current version basis of the finding's component, from the same
+// classification the decisions use.
+//
+// known is false, and the human state re-opens as basis_unknown (ADR 0011 D4,
+// D6), unless the classifier error is transient (isTransientBasisErr). Every
+// other error fails closed: the four sentinels (errVulnNoInventory,
+// errVulnNoKernel, errVulnEcosystem, errVulnNoEcosystem) mean NOS cannot judge
+// the component, and any permanent error (a malformed or non-canonical stored
+// read, a store error that is not busy or locked, a malformed episode fixed
+// version, an unknown ecosystem scheme, a version that does not compare) cannot
+// be judged either. Keeping the state for those would suppress the
+// finding for good (fail open), because the next sweep would fail the same way.
+//
+// A transient error is returned as err. The human state stays for this sweep,
+// the log counts it as basis_error, and the next sweep judges the finding again.
+func (v *vulnService) humanBasis(ctx context.Context, f vulnstore.Finding) (string, bool, error) {
+	a, err := v.classifier.assess(ctx, f)
+	switch {
+	case err == nil:
+		return a.nosVersion, a.nosVersion != "", nil
+	case isTransientBasisErr(err):
+		return "", false, fmt.Errorf("judge basis of %s: %w", f.Subject.String(), err)
+	default:
+		return "", false, nil
 	}
 }
 
@@ -564,14 +618,16 @@ func vulnAdmin(status ui.StatusProvider) func(ctx context.Context) bool {
 	}
 }
 
-// errVulnDecisionsUnavailable: the executor has no RPC yet that binds a
-// WebAuthn assertion to a vulnerability decision digest (Q4).
-var errVulnDecisionsUnavailable = errors.New("vulnerability decisions need an executor-verified security key assertion, which this executor does not offer")
+// errVulnDecisionsUnavailable: no decision backend is wired (fail closed);
+// the server's wiring always sets one (vuln_decide.go).
+var errVulnDecisionsUnavailable = errors.New("vulnerability decisions are not wired on this server")
 
-// vulnPages is the backend of the findings pages over the real store.
+// vulnPages is the backend of the findings pages over the real store, and
+// of the maintainer decisions (dec, vuln_decide.go).
 type vulnPages struct {
 	v     *vulnService
 	admin func(ctx context.Context) bool
+	dec   *vulnDecider
 }
 
 func (p vulnPages) feeds(ctx context.Context) ([]ui.VulnFeedStatus, error) {
@@ -728,7 +784,7 @@ func (p vulnPages) VulnFindings(ctx context.Context, q ui.VulnQuery) (ui.VulnPag
 		seen[*q.Subject] = false
 	}
 	for i, f := range fs {
-		page.Rows[i] = ui.VulnRow{Finding: f, Tier: vulnTier(f.Subject, f.Record)}
+		page.Rows[i] = ui.VulnRow{Finding: f, Tier: p.v.tier.Tier(f.Subject, f.Record)}
 		if _, ok := seen[f.Subject]; !ok {
 			seen[f.Subject] = false
 		}
@@ -763,7 +819,7 @@ func (p vulnPages) VulnFinding(ctx context.Context, key vulnfinding.Key) (ui.Vul
 	if err != nil {
 		return ui.VulnFindingDetail{}, err
 	}
-	d := ui.VulnFindingDetail{Row: ui.VulnRow{Finding: f, Tier: vulnTier(f.Subject, f.Record)}}
+	d := ui.VulnFindingDetail{Row: ui.VulnRow{Finding: f, Tier: p.v.tier.Tier(f.Subject, f.Record)}}
 	holds, err := p.v.store.Holds(ctx, key)
 	if err != nil {
 		return ui.VulnFindingDetail{}, err
@@ -799,14 +855,22 @@ func (p vulnPages) VulnMaintainer(ctx context.Context, _ string) (bool, error) {
 	return p.admin(ctx), nil
 }
 
-// BeginVulnDecision refuses: see errVulnDecisionsUnavailable.
-func (p vulnPages) BeginVulnDecision(context.Context, string, ui.VulnDecision) (ui.VulnChallenge, error) {
-	return ui.VulnChallenge{}, errVulnDecisionsUnavailable
+// BeginVulnDecision starts the security key challenge of a decision (Q4,
+// variant A; vuln_decide.go).
+func (p vulnPages) BeginVulnDecision(ctx context.Context, user string, d ui.VulnDecision) (ui.VulnChallenge, error) {
+	if p.dec == nil {
+		return ui.VulnChallenge{}, errVulnDecisionsUnavailable
+	}
+	return p.dec.BeginVulnDecision(ctx, user, d)
 }
 
-// CommitVulnDecision refuses: see errVulnDecisionsUnavailable.
-func (p vulnPages) CommitVulnDecision(context.Context, string, string, ui.VulnDecision, []byte) error {
-	return errVulnDecisionsUnavailable
+// CommitVulnDecision verifies the assertion and applies the decision
+// (vuln_decide.go).
+func (p vulnPages) CommitVulnDecision(ctx context.Context, user, challengeID string, d ui.VulnDecision, assertion []byte) error {
+	if p.dec == nil {
+		return errVulnDecisionsUnavailable
+	}
+	return p.dec.CommitVulnDecision(ctx, user, challengeID, d, assertion)
 }
 
 // vulnExportPath serves the admin export (ADR 0011 D9).

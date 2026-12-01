@@ -40,6 +40,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -283,7 +284,9 @@ func defaultPveTokenValidate(ctx context.Context, endpoints []pvecontract.Endpoi
 	if err := pveProfileGET(ctx, client, "/api2/json/access/permissions", &permissions); err != nil {
 		return err
 	}
-	if err := validatePvePermissions(permissions, purpose); err != nil {
+	// The image preparation extension stays off until per-remote enabling
+	// with storage exists (pi14t); the zero scope keeps the baseline.
+	if err := validatePvePermissions(permissions, purpose, PveImagePrepareScope{}); err != nil {
 		return err
 	}
 	if err := validatePveTokenFormat(metadataToken); err != nil {
@@ -399,10 +402,120 @@ func isPveVMIDPath(path string) bool {
 	return err == nil && id != 0 && strconv.FormatUint(id, 10) == vmid
 }
 
-func validatePvePermissions(perms map[string]map[string]int, purpose string) error {
+// Limits of a PveImagePrepareScope.
+const (
+	// maxPveImageScopeStorages bounds the enabled storage IDs.
+	maxPveImageScopeStorages = 16
+	// maxPveImageScopeIDBytes bounds one storage ID or pool ID.
+	maxPveImageScopeIDBytes = 64
+)
+
+// pveImageScopeIDPattern allowlists a storage or pool ID: one ACL path
+// segment, starting with a letter or digit (so never "." or "..").
+var pveImageScopeIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+
+// pveImageStoragePrivileges are the image preparation extension's
+// privileges on an enabled /storage/<id> (spec 06 v23-06-03): the image
+// download (AllocateTemplate) and the disk, cloud-init drive and import
+// volume of the new guest (AllocateSpace). Datastore.Allocate (deletion)
+// is never part of it. Sorted.
+var pveImageStoragePrivileges = []string{"Datastore.AllocateSpace", "Datastore.AllocateTemplate"}
+
+// pveImageVMPrivileges are the image preparation extension's privileges on
+// the enabled template pool /pool/<pool> or an enabled /vms/<vmid> (spec 06
+// v23-06-03), derived from the write calls of pve.image.prepare
+// (pveapi.Writer.CreateImageVM and ConvertToTemplate): VM.Allocate (create,
+// template conversion), VM.Config.CPU (cores), VM.Config.Memory (memory),
+// VM.Config.Disk (scsi0, ide2 cloud-init drive, boot), VM.Config.HWType
+// (ostype, scsihw, vga, serial0 socket) and VM.Config.Options (name,
+// agent). Sorted.
+var pveImageVMPrivileges = []string{"VM.Allocate", "VM.Config.CPU", "VM.Config.Disk", "VM.Config.HWType", "VM.Config.Memory", "VM.Config.Options"}
+
+// PveImagePrepareScope is the enabled scope of the PVE action token's
+// image preparation extension (spec 06 v23-06-03). The zero value means
+// disabled: the action token check is then exactly the baseline. When
+// enabled, Storages must be non-empty and at least one of Pool or the VMID
+// range [MinVMID, MaxVMID] must be set; any other shape refuses the token.
+type PveImagePrepareScope struct {
+	// Storages are the storage IDs whose /storage/<id> may carry the
+	// extension's datastore privileges.
+	Storages []string
+	// Pool is the template pool whose /pool/<pool> may carry the
+	// extension's VM privileges; empty means none.
+	Pool string
+	// MinVMID and MaxVMID bound the /vms/<vmid> paths that may carry the
+	// extension's VM privileges (inclusive); both zero means none.
+	MinVMID, MaxVMID uint64
+}
+
+// enabled reports whether any field of s is set.
+func (s PveImagePrepareScope) enabled() bool {
+	return len(s.Storages) != 0 || s.Pool != "" || s.MinVMID != 0 || s.MaxVMID != 0
+}
+
+// validate checks an enabled scope's shape.
+func (s PveImagePrepareScope) validate() error {
+	if len(s.Storages) == 0 || len(s.Storages) > maxPveImageScopeStorages {
+		return ErrPveTokenRejected
+	}
+	validID := func(id string) bool {
+		return len(id) <= maxPveImageScopeIDBytes && pveImageScopeIDPattern.MatchString(id)
+	}
+	for _, id := range s.Storages {
+		if !validID(id) {
+			return ErrPveTokenRejected
+		}
+	}
+	if s.Pool != "" && !validID(s.Pool) {
+		return ErrPveTokenRejected
+	}
+	hasRange := s.MinVMID != 0 || s.MaxVMID != 0
+	if hasRange && (s.MinVMID < pvecontract.MinVMID || s.MaxVMID > pvecontract.MaxVMID || s.MinVMID > s.MaxVMID) {
+		return ErrPveTokenRejected
+	}
+	if s.Pool == "" && !hasRange {
+		return ErrPveTokenRejected
+	}
+	return nil
+}
+
+// allows reports whether the enabled scope s admits privilege on path.
+func (s PveImagePrepareScope) allows(path, privilege string) bool {
+	if slices.Contains(pveImageStoragePrivileges, privilege) {
+		id, ok := strings.CutPrefix(path, "/storage/")
+		return ok && slices.Contains(s.Storages, id)
+	}
+	if !slices.Contains(pveImageVMPrivileges, privilege) {
+		return false
+	}
+	if s.Pool != "" && path == "/pool/"+s.Pool {
+		return true
+	}
+	if s.MinVMID == 0 && s.MaxVMID == 0 {
+		return false
+	}
+	vmid, ok := strings.CutPrefix(path, "/vms/")
+	if !ok {
+		return false
+	}
+	id, err := strconv.ParseUint(vmid, 10, 64)
+	return err == nil && strconv.FormatUint(id, 10) == vmid && id >= s.MinVMID && id <= s.MaxVMID
+}
+
+// validatePvePermissions checks a token's effective permission tree
+// against its purpose's profile (spec 06 v23-06-03). image is the enabled
+// image preparation scope of an action token; the zero value keeps the
+// action check to the baseline. image is ignored for a read token.
+func validatePvePermissions(perms map[string]map[string]int, purpose string, image PveImagePrepareScope) error {
 	read := map[string]string{"Sys.Audit": "/", "VM.Audit": "/vms", "Datastore.Audit": "/storage", "Pool.Audit": "/pool"}
 	if len(perms) == 0 {
 		return ErrPveTokenRejected
+	}
+	imageOn := purpose == PvePurposeAction && image.enabled()
+	if imageOn {
+		if err := image.validate(); err != nil {
+			return err
+		}
 	}
 	action := false
 	for path, rights := range perms {
@@ -431,10 +544,15 @@ func validatePvePermissions(perms map[string]map[string]int, purpose string) err
 					return ErrPveTokenRejected
 				}
 			} else {
-				if privilege != "VM.PowerMgmt" || !isPveVMIDPath(path) {
+				if privilege == "VM.PowerMgmt" && isPveVMIDPath(path) {
+					action = true
+					continue
+				}
+				// Image preparation extension: only when enabled and
+				// only its privileges on exactly its paths.
+				if !imageOn || !image.allows(path, privilege) {
 					return ErrPveTokenRejected
 				}
-				action = true
 			}
 		}
 	}

@@ -23,6 +23,7 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/icons"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/icons/iconjob"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/software"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/theme"
 )
 
 // Icon service wiring (ADR 0009 D6).
@@ -42,9 +43,10 @@ const (
 
 // Cookie names and values of the shared layout, as set by internal/web/ui
 // (settings.go, nav.go). Only these exact values change the layout; the
-// software package validates the theme again.
+// theme cookie is read through package theme (the one dark default of every
+// page), and the page packages normalize it again before rendering.
 const (
-	themeCookie  = "nebula_theme"
+	themeCookie  = theme.CookieName
 	navCookie    = "nebula_nav"
 	navCollapsed = "collapsed"
 )
@@ -145,10 +147,7 @@ func softwarePagesWith(db *sql.DB, log *slog.Logger, w *iconWiring) (*software.H
 // and navigation cookies, and the navigation items this server always
 // serves (PVE remotes and deployments are always configured in run).
 func softwareChrome(r *http.Request) software.Chrome {
-	c := software.Chrome{Theme: "system", PVENav: true, DeployEnabled: true, NotificationsNav: ui.NotificationsNavVisible(r)}
-	if k, err := r.Cookie(themeCookie); err == nil {
-		c.Theme = k.Value
-	}
+	c := software.Chrome{Theme: theme.FromRequest(r), PVENav: true, DeployEnabled: true, NotificationsNav: ui.NotificationsNavVisible(r)}
 	if k, err := r.Cookie(navCookie); err == nil {
 		c.NavCollapsed = k.Value == navCollapsed
 	}

@@ -32,14 +32,28 @@ func (s *Service) runSecrets(parametersJSON []byte) ([]hostrun.Secret, error) {
 		if executordb.IsContainerDefinitionSecretID(id) {
 			return nil, status.Error(codes.InvalidArgument, "parameters: container definition secrets cannot be named in nebula_secrets")
 		}
+		// The D6 installation key never leaves the executor (ADR 0015 D6).
+		if executordb.IsReservedSecretID(id) {
+			return nil, errReservedSecretInRun
+		}
 	}
 	return s.openSecrets(refs)
 }
 
-// openSecrets opens the vault secrets of a slot -> secret ID mapping.
+// errReservedSecretInRun refuses a run that names an executor-reserved
+// vault ID. It is checked before the vault is opened.
+var errReservedSecretInRun = status.Error(codes.InvalidArgument, "parameters: executor-reserved secrets cannot be named in nebula_secrets")
+
+// openSecrets opens the vault secrets of a slot -> secret ID mapping. It
+// never opens an executor-reserved ID, whatever path built refs.
 func (s *Service) openSecrets(refs map[string]string) ([]hostrun.Secret, error) {
 	if len(refs) == 0 {
 		return nil, nil
+	}
+	for _, id := range refs {
+		if executordb.IsReservedSecretID(id) {
+			return nil, errReservedSecretInRun
+		}
 	}
 	slots := make([]string, 0, len(refs))
 	for slot := range refs {

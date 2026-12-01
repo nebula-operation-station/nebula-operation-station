@@ -306,8 +306,8 @@ func TestImageProposalAuditOmitsImageName(t *testing.T) {
 
 func TestImageActionsStayOutOfGenericLeases(t *testing.T) {
 	for _, id := range []string{"docker.inspect", "image.packages"} {
-		for _, got := range ReadGrantActionIDs() {
-			if got == id {
+		for _, got := range ReadGrantActions() {
+			if got.ID == id {
 				t.Errorf("%s is offered by the generic lease form", id)
 			}
 		}
