@@ -715,7 +715,7 @@ mkdir -p "$tlsbox"
 # script_dir points into the sandbox since section 2; the library is read
 # from the checkout.
 # shellcheck source=deploy/quickstart/tls_lib.sh disable=SC1091
-. "$repo/deploy/quickstart/tls_lib.sh"
+. "$real_repo/deploy/quickstart/tls_lib.sh"
 TLS_OWNER=$(id -un)
 TLS_GROUP=$(id -gn)
 TLS_DIR="$tlsbox/caddy"
