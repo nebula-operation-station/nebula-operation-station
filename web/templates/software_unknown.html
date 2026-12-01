@@ -1,8 +1,10 @@
 {{define "content"}}
 {{$v := .Unknown}}
-<h1>Unknown software</h1>
-<p class="hint">Identifiers without a reviewed catalog entry. Name an entry to make it known, merge it into an existing key, or ignore it. Observations never create placements.</p>
-<p><a href="/software">Back to the catalog</a></p>
+<header class="page-head">
+  <h1>Unknown software</h1>
+  <div class="page-head__actions"><a class="button button--secondary" href="/software">Back to the catalog</a></div>
+  <p class="page-head__lede hint">Identifiers without a reviewed catalog entry. Name an entry to make it known, merge it into an existing key, or ignore it. Observations never create placements.</p>
+</header>
 {{with .Notice}}<p class="message" role="status">{{.}}</p>{{end}}
 {{if $v.Full}}<p class="message message--error" role="status">Only the most recently seen entries are shown; review these first.</p>{{end}}
 {{if $v.Rows}}

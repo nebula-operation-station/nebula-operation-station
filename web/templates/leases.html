@@ -1,7 +1,9 @@
 {{define "content"}}
 {{if .Lease}}
 {{$l := .Lease}}
-<h1>Read lease {{$l.Short}}</h1>
+<header class="page-head">
+  <h1>Read lease {{$l.Short}}</h1>
+</header>
 <section class="panel" aria-label="Read lease">
   <header>
     <span class="mono">{{$l.Short}}</span>
@@ -93,7 +95,9 @@
 </section>
 {{else}}
 {{$d := .Leases}}
-<h1>Read leases</h1>
+<header class="page-head">
+  <h1>Read leases</h1>
+</header>
 <section class="panel" aria-label="Read leases">
   <p class="hint">A read lease is approved once and lets the executor read from its hosts until it expires or is revoked. It carries no write authority.</p>
   <div class="actions"><a class="button button--small" href="/leases/new">New read lease</a></div>

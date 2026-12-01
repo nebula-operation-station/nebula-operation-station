@@ -1,7 +1,9 @@
 {{define "content"}}
 {{with .Vuln}}
-<h1 class="mono">{{.CVE}}</h1>
-<p><a href="/vulnerabilities">All vulnerabilities</a></p>
+<header class="page-head">
+  <h1 class="mono">{{.CVE}}</h1>
+  <div class="page-head__actions"><a class="button button--secondary" href="/vulnerabilities">All vulnerabilities</a></div>
+</header>
 {{end}}
 {{template "vuln_banners" .}}
 {{with .Vuln}}
