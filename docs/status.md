@@ -1,6 +1,6 @@
 # Project status
 
-Last updated 2026-11-30 (evening; previously 2026-11-28 evening)
+Last updated 2026-12-01 (evening; previously 2026-11-30 evening)
 
 This page is the short, frequently updated view of where Nebula Operation Station stands. The
 [README roadmap](../README.md#roadmap) gives the area overview; the ADRs in [docs/adr](adr/) hold
@@ -22,25 +22,28 @@ the decisions, and [docs/implementation](implementation/) the per-area plans.
 | Help assistant | [0014](adr/0014-help-assistant.md) | accepted; AS-09 libraries merged, service and wiring open |
 | Integrity monitoring | [0015](adr/0015-integrity-monitoring.md) | accepted; I1/I2 wiring decided 2026-11-21; **chain fi 7/15 plus follow-ups**: `fim.scan` limits, catalog and result limit (#870, #881, #879); `fim.scan` from a read lease as a durable job (#884); proposed and run through read leases (#896, #904); `/integrity/status` with two labelled sources (#893); notification gate wired to the notifier (#906); the read-lease page offers `fim.scan` with a required mode (#919, fi05h); D6 installation key in the vault and per-host `k_host` via HKDF (#921); fi06 (`fim.scan` result intake, #923, protected) in a fix round; fi09–fi15 wait behind it (previously: "fi06 on hold for a maintainer decision") |
 | Ops agent | [0016](adr/0016-ops-agent.md) | accepted; implementation chain (27/27) and live chain uh (11/11) complete and wired (#880, #883, #887, #894, #895) |
+| Web UI look and tables (chain nl) | – | Nebula theme, page headers and button levels, grouped sidebar navigation and one filter bar merged (#926, #928, #929, #931); per-user table layout (nl05a) running, column menu and resize (nl05b) queued |
+| Quickstart TLS | – | `setup-nebula.sh` can use an operator-provided certificate instead of Caddy's internal CA (#927) |
 | Segment watch and management address directory | 0017 (proposed, #922) | ADR proposed (new devices per segment, management address directory); waits for maintainer review; follow-up sw01g queued |
 
-### Landed since the last update (4 PRs, 2026-11-29 20:02 to 2026-11-30 11:16 UTC)
+### Landed since the last update (5 PRs, 2026-11-30 19:23 to 2026-12-01 17:14 UTC)
 
-- **Image preparation (chain pi):** `AddPVELocalImage`/`RemovePVELocalImage` stay
-  integrity-locked (#914, pi04g, ADR 0008 amendment 2 I1); spec 06 and executor: image
-  preparation extension for the PVE action token, narrowly scoped and off by default (#920,
-  pi14s). This settles the privilege question that blocked pi14.
-- **Integrity check (chain fi):** D6 installation key in the vault and per-host `k_host` via HKDF
-  (#921, ADR 0015 D6), which unblocks fi06; the read-lease page offers `fim.scan` with a required
-  mode choice, incremental or full (#919, fi05h).
+- **Web UI (chain nl, 4/6):** Nebula theme with palette, self-hosted fonts and star-field
+  background, dark by default (#926, nl01); page headers, readable type, three button levels,
+  status pills and short times everywhere (#928, nl02); sidebar navigation in groups with the
+  Nebula mark (#929, nl03); one filter bar and styled form controls on the history,
+  vulnerabilities and inventory pages (#931, nl04).
+- **Quickstart:** `setup-nebula.sh` can use an operator-provided certificate instead of Caddy's
+  internal CA (#927).
+- No change in the pi, fi and sw chains: #924, #923 and #922 still wait (see below).
 
 ### Landed in the last 7 days
 
-Merged per day (UTC): 13 (11-24), 13 (11-25), 16 (11-26), 12 (11-27), 7 (11-28), 1 (11-29), 3
-(11-30 so far). Main themes: image preparation (ADR 0008 PV-03) available in the UI and its PVE
+Merged per day (UTC): 9 (11-25), 16 (11-26), 12 (11-27), 7 (11-28), 1 (11-29), 4 (11-30), 5
+(12-01). Main themes: image preparation (ADR 0008 PV-03) available in the UI and its PVE
 privileges decided; integrity check wiring (ADR 0015) with the D6 installation key; maintainer
-decisions with a security key assertion complete (ADR 0011 Q4); ops agent (ADR 0016) and network
-device read chain (ADR 0010) complete and wired.
+decisions with a security key assertion complete (ADR 0011 Q4); web UI redesign (Nebula theme,
+navigation, filter bar); quickstart with an operator-provided certificate.
 
 ## Wired in nebula-server (re-checked 2026-11-21 evening; network devices and ops agent re-checked 2026-11-26; integrity status and image RPCs 2026-11-27; vulnerability decisions 2026-11-28)
 
@@ -74,12 +77,13 @@ and the Ops tab as gaps; both are closed since #878 and #887.
 | pi | Image preparation wiring (ADR 0008 PV-03) | 13/14 | pi01–pi13 merged (#871, #872, #816, #891, #900, #901, #905, #907, #902, #908, #910, #912, #915); follow-ups pi04g (#914) and pi14s (#920) merged; pi14t (#924, protected) waits for the maintainer; pi14 queued behind it |
 | fi | Integrity check wiring (ADR 0015 I1/I2) | 7/15 | fi01–fi05, fi07, fi08 merged plus follow-ups fi05g (#904), fi05h (#919) and the D6 key (#921); fi06 (#923) had review findings, fix round fi06f1 queued behind pi14t (path conflict: both add executor migration 0030); fi09–fi15 queued |
 | sw | Segment watch (ADR 0017, proposed) | ADR in review | sw01 (#922, protected `docs/adr/`) waits for the maintainer; sw01g queued |
+| nl | Web UI look and tables | 4/6 | nl01–nl04 merged (#926, #928, #929, #931); nl05a (per-user table layout stored on the server) running; nl05b (column menu, resize, reorder, density) queued behind it |
 | va | Security key for vulnerability decisions (ADR 0011 Q4) | complete | va11–va16 merged (#875, #876, #903, #909, #913, #917) plus follow-up va14g (#916) |
 | uf / nx / uh | Wiring follow-ups, network device read chain, ops agent live | complete | uf17g (#899), nx 11/11, uh 11/11 |
 | iv / img / ug / vf | Inventory, image lease, end-to-end tests, feed fixes | complete | iv 12/12, img 9/9, ug 12/12, vf 4/4 |
 
-No ticket for this repository is running right now: pi14t sits in PR #924, fi06f1 waits for it,
-and sw01g waits for #922.
+Running now: nl05a. pi14t sits in PR #924, fi06f1 waits for it (path conflict), and sw01g
+waits for #922.
 
 ## Next
 
@@ -88,6 +92,8 @@ and sw01g waits for #922.
 - **Integrity check (fi, 7/15):** after #924, fi06f1 fixes the #923 findings on top of the new
   migration numbering; fi09–fi15 follow fi06.
 - **Segment watch (ADR 0017):** sw01g starts once #922 is accepted.
+- **Web UI (nl, 4/6):** nl05a (per-user table layout) is running; nl05b (column menu, resize,
+  reorder, density, auto-hide for all tables) follows.
 - **Release 0.9 Beta:** beta.2 was planned after the iv chain and vf04; both are merged, and the va
   chain is complete too.
 
@@ -103,7 +109,7 @@ and sw01g waits for #922.
   which runs after #924.
 - **fi05 follow-up:** the mode selection is done (#919); whether `fim.scan` belongs in
   `ReadGrantActionIDs` was not re-checked in this pass.
-- **Open PRs:** dependabot #647, #648, #867 wait for review.
+- **Open PRs:** dependabot #647, #648, #867 and #930 (modernc.org/sqlite 1.63.0) wait for review.
 - **Vulnerability inventory, open questions Q1–Q3 and Q6:** see
   [vuln-inventory-decisions.md](implementation/vuln-inventory-decisions.md).
 - **ADR 0009 (traffic map):** still "proposed".
@@ -118,6 +124,9 @@ and sw01g waits for #922.
 
 ## Changelog
 
+- **2026-12-01 (evening):** 5 PRs; web UI chain nl 4/6 (theme #926, page headers and buttons #928,
+  sidebar navigation #929, filter bar #931); quickstart with an operator-provided certificate (#927).
+  Still open: #924 (pi14t), #923 (fi06), #922 (ADR 0017).
 - **2026-11-30 (evening):** 4 PRs since 2026-11-28 evening; PVE privileges for image preparation
   decided and the spec 06 token extension merged (#920); #914 (pi04g) merged; D6 installation key
   (#921) unblocks fi06; `fim.scan` mode on the read-lease page (#919). Open: #924 (pi14t), #923
@@ -175,8 +184,3 @@ and sw01g waits for #922.
 - **2026-11-18 (evening):** 41 PRs; ag chain 18/26 (API, agent oneshot, Assistant panel, admin
   questions, units); reject-pending amendment and RPC merged (op 3/4); ep and ty chains done;
   ua wave 6/7; registry redirect decision opened.
-- **2026-11-17 (evening):** ADR 0016 accepted (#640); ag chain 11/26 merged; tw wave done; lg01
-  merged (#655); ty wave (7 tickets) imported; op01 re-cut as op01b.
-- **2026-11-17:** status page created (window: last 7 days). Fuzzing wave, integrity libraries,
-  vulnerability findings end to end, ADR 0012 libraries; ADR 0016 ops agent proposed (#637) and
-  its 26-ticket chain imported.
