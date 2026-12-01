@@ -38,39 +38,32 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/version"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/vulnstore"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/auth"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/theme"
 )
 
 // themeCookieName is the cookie that stores the UI theme preference.
-const themeCookieName = "nebula_theme"
+const themeCookieName = theme.CookieName
 
 // themeCookieMaxAge is one year, so the preference persists across sessions.
 const themeCookieMaxAge = 365 * 24 * 3600
 
-// themeSystem follows the OS colour scheme.
-const themeSystem = "system"
-
-// themeDefault is the theme of a browser without a stored choice (no or an
-// invalid nebula_theme cookie): dark, the Nebula look of
-// docs/design/nebula-look.md (before nl01 the default was "system"). A
-// stored choice, including "system", is always kept.
-const themeDefault = "dark"
+// themeDefault is the theme of a browser without a stored choice:
+// theme.Default (dark, the Nebula look of docs/design/nebula-look.md; before
+// nl01 the default was "system"). A stored choice, including "system", is
+// always kept. The rule lives in package theme so that the subpackage pages
+// (software, attack paths, connections, crown jewels, traffic map) use the
+// same default.
+const themeDefault = theme.Default
 
 // validTheme reports whether t is an accepted theme value.
 func validTheme(t string) bool {
-	return t == themeSystem || t == "light" || t == "dark"
+	return theme.Valid(t)
 }
 
 // themeFromRequest reads the theme from the nebula_theme cookie, defaulting
 // to themeDefault when the cookie is absent or holds an invalid value.
 func themeFromRequest(r *http.Request) string {
-	c, err := r.Cookie(themeCookieName)
-	if err != nil {
-		return themeDefault
-	}
-	if validTheme(c.Value) {
-		return c.Value
-	}
-	return themeDefault
+	return theme.FromRequest(r)
 }
 
 // themeSecure reports whether the theme cookie must carry the Secure flag:
