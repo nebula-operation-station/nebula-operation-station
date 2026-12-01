@@ -751,7 +751,7 @@ func (h *Handler) Handler() http.Handler {
 		path := p.path
 		mux.HandleFunc(path, h.handleEmpty(path))
 	}
-	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.FS(h.staticFS))))
+	mux.Handle("/static/", staticHandler(h.staticFS))
 	return mux
 }
 
@@ -775,7 +775,7 @@ type pageData struct {
 	Title string
 	// Active marks the current navigation item.
 	Active string
-	// Theme is "system" (default), "light" or "dark"; it is set on the
+	// Theme is "system", "light" or "dark" (default); it is set on the
 	// <html> data-theme attribute. render fills it from the nebula_theme
 	// cookie when a handler leaves it empty.
 	Theme string

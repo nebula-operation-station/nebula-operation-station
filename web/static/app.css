@@ -5,7 +5,40 @@
  * data-theme attribute on <html>: "light", "dark", or "system" (follow the
  * OS preference via a media query). Colours, spacing and type are defined as
  * custom properties so components stay consistent across pages and themes.
+ * The look (palette, type, surfaces) is docs/design/nebula-look.md.
  */
+
+/* Self-hosted fonts (SIL OFL 1.1, texts in web/static/fonts/), served from
+   /static/ so the CSP (default-src 'self') needs no exception. swap shows
+   the fallback stack at once and changes the face when the file arrives. */
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/static/fonts/space-grotesk-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/static/fonts/space-grotesk-latin-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/static/fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/static/fonts/jetbrains-mono-latin-500-normal.woff2") format("woff2");
+}
 
 /* The hidden attribute always wins over component display rules (for
    example .form label { display: flex }), so script-toggled parts stay
@@ -18,6 +51,10 @@
   /* type */
   --font: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  /* headings and large numbers */
+  --font-display: "Space Grotesk", var(--font);
+  /* times, IDs and numbers in tables */
+  --font-numeric: "JetBrains Mono", var(--font-mono);
   --fs-sm: 0.8125rem;
   --fs-base: 0.9375rem;
   --fs-lg: 1.0625rem;
@@ -28,8 +65,8 @@
   --space-2: 1rem;
   --space-3: 1.5rem;
   --space-4: 2rem;
-  --radius: 10px;
-  --radius-sm: 6px;
+  --radius: 16px;
+  --radius-sm: 8px;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.1);
   --shadow-lg: 0 6px 24px rgba(16, 24, 40, 0.14);
 
@@ -39,68 +76,92 @@
   --topbar-h: 3.5rem;
   --content-max: 90rem;
 
-  /* light palette (default) */
-  --bg: #f4f5f9;
+  /* Nebula light palette (docs/design/nebula-look.md). Used by
+     data-theme="light" and by "system" under a light OS preference; the
+     server renders data-theme="dark" when no choice is stored. Every
+     text/surface pair is contrast-checked by
+     internal/web/ui/nebula_theme_test.go. */
+  color-scheme: light;
+  --bg: #f5f7fb;
   --surface: #ffffff;
-  --surface-2: #eef0f6;
-  --surface-3: #e4e7f0;
-  --border: #d8dce8;
-  --border-strong: #c2c8d8;
-  --text: #1a1d29;
-  --text-muted: #565d72;
-  --text-faint: #7a8199;
-  --brand: #2f5fe0;
-  --brand-strong: #2449b8;
-  --brand-soft: #e8effd;
+  --surface-2: #eef1fa;
+  --surface-3: #e3e7f3;
+  --surface-glass: rgba(255, 255, 255, 0.86);
+  --surface-bar: rgba(255, 255, 255, 0.94);
+  --border: #d5dbe7;
+  --border-strong: #848da2;
+  --text: #1b2230;
+  --text-muted: #4f596c;
+  --text-faint: #5b6479;
+  --brand: #2456b8;
+  --brand-strong: #1d4a9c;
+  --brand-soft: #e6edfa;
   --brand-contrast: #ffffff;
+  --on-solid: #ffffff;
 
-  --ok: #1a7f37;
+  --ok: #1d7a43;
   --ok-bg: #e6f4ea;
   --ok-border: #b7e0c2;
-  --warn: #9a6700;
+  --warn: #8a5a00;
   --warn-bg: #fff4e0;
   --warn-border: #f2d9a8;
-  --crit: #b3261e;
+  --crit: #b42323;
   --crit-bg: #fdecea;
   --crit-border: #f5c6c0;
-  --unknown: #5f6470;
-  --unknown-bg: #eceef3;
-  --unknown-border: #d5d9e3;
-  --pending: #2f5fe0;
-  --pending-bg: #e8effd;
-  --pending-border: #c3d4f7;
+  --crit-solid: #b42323;
+  --unknown: #5b6475;
+  --unknown-bg: #eceff5;
+  --unknown-border: #d5dbe7;
+  --pending: #0e5f6e;
+  --pending-bg: #e3f3f6;
+  --pending-border: #b5dde5;
+
+  --glow: rgba(36, 86, 184, 0.14);
+  --glow-2: rgba(15, 111, 131, 0.1);
+  --star: rgba(27, 34, 48, 0.28);
 }
 
+/* Nebula dark palette, the default theme. Keep it identical to the
+   "system" block below (the contrast test compares them). */
 [data-theme="dark"] {
-  --bg: #0f1117;
-  --surface: #171a23;
-  --surface-2: #1f2430;
-  --surface-3: #2a3040;
-  --border: #2c3342;
-  --border-strong: #3a4356;
-  --text: #e6e9f0;
-  --text-muted: #9aa3b8;
-  --text-faint: #6b7488;
-  --brand: #6b93ff;
-  --brand-strong: #85a8ff;
-  --brand-soft: #16203a;
-  --brand-contrast: #0f1117;
+  color-scheme: dark;
+  --bg: #070a18;
+  --surface: #131836;
+  --surface-2: #10153a;
+  --surface-3: #1b2150;
+  --surface-glass: rgba(19, 24, 54, 0.82);
+  --surface-bar: rgba(19, 24, 54, 0.94);
+  --border: #262d5c;
+  --border-strong: #5d669e;
+  --text: #eceefb;
+  --text-muted: #a6acd0;
+  --text-faint: #8a91bd;
+  --brand: #8f7dff;
+  --brand-strong: #a597ff;
+  --brand-soft: #201d52;
+  --brand-contrast: #070a18;
+  --on-solid: #ffffff;
 
-  --ok: #4cc38a;
-  --ok-bg: #12261c;
-  --ok-border: #1f4a34;
-  --warn: #e0a94a;
-  --warn-bg: #2a2213;
-  --warn-border: #5a471f;
-  --crit: #f28b82;
-  --crit-bg: #2a1414;
-  --crit-border: #5a2622;
-  --unknown: #8b93a7;
-  --unknown-bg: #1c212c;
-  --unknown-border: #2c3342;
-  --pending: #6b93ff;
-  --pending-bg: #16203a;
-  --pending-border: #2c3f6b;
+  --ok: #5fd38f;
+  --ok-bg: #0f2a1e;
+  --ok-border: #1f7f47;
+  --warn: #d9822b;
+  --warn-bg: #2a1e10;
+  --warn-border: #6b4318;
+  --crit: #ff8a8a;
+  --crit-bg: #2e1420;
+  --crit-border: #b83a3a;
+  --crit-solid: #b83a3a;
+  --unknown: #9aa0c4;
+  --unknown-bg: #191e42;
+  --unknown-border: #262d5c;
+  --pending: #63d6e8;
+  --pending-bg: #0b2733;
+  --pending-border: #127487;
+
+  --glow: rgba(143, 125, 255, 0.22);
+  --glow-2: rgba(99, 214, 232, 0.12);
+  --star: rgba(236, 238, 251, 0.7);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.5);
   --shadow-lg: 0 8px 28px rgba(0, 0, 0, 0.55);
 }
@@ -108,35 +169,44 @@
 /* "system" follows the OS colour scheme. */
 @media (prefers-color-scheme: dark) {
   [data-theme="system"] {
-    --bg: #0f1117;
-    --surface: #171a23;
-    --surface-2: #1f2430;
-    --surface-3: #2a3040;
-    --border: #2c3342;
-    --border-strong: #3a4356;
-    --text: #e6e9f0;
-    --text-muted: #9aa3b8;
-    --text-faint: #6b7488;
-    --brand: #6b93ff;
-    --brand-strong: #85a8ff;
-    --brand-soft: #16203a;
-    --brand-contrast: #0f1117;
+    color-scheme: dark;
+    --bg: #070a18;
+    --surface: #131836;
+    --surface-2: #10153a;
+    --surface-3: #1b2150;
+    --surface-glass: rgba(19, 24, 54, 0.82);
+    --surface-bar: rgba(19, 24, 54, 0.94);
+    --border: #262d5c;
+    --border-strong: #5d669e;
+    --text: #eceefb;
+    --text-muted: #a6acd0;
+    --text-faint: #8a91bd;
+    --brand: #8f7dff;
+    --brand-strong: #a597ff;
+    --brand-soft: #201d52;
+    --brand-contrast: #070a18;
+    --on-solid: #ffffff;
 
-    --ok: #4cc38a;
-    --ok-bg: #12261c;
-    --ok-border: #1f4a34;
-    --warn: #e0a94a;
-    --warn-bg: #2a2213;
-    --warn-border: #5a471f;
-    --crit: #f28b82;
-    --crit-bg: #2a1414;
-    --crit-border: #5a2622;
-    --unknown: #8b93a7;
-    --unknown-bg: #1c212c;
-    --unknown-border: #2c3342;
-    --pending: #6b93ff;
-    --pending-bg: #16203a;
-    --pending-border: #2c3f6b;
+    --ok: #5fd38f;
+    --ok-bg: #0f2a1e;
+    --ok-border: #1f7f47;
+    --warn: #d9822b;
+    --warn-bg: #2a1e10;
+    --warn-border: #6b4318;
+    --crit: #ff8a8a;
+    --crit-bg: #2e1420;
+    --crit-border: #b83a3a;
+    --crit-solid: #b83a3a;
+    --unknown: #9aa0c4;
+    --unknown-bg: #191e42;
+    --unknown-border: #262d5c;
+    --pending: #63d6e8;
+    --pending-bg: #0b2733;
+    --pending-border: #127487;
+
+    --glow: rgba(143, 125, 255, 0.22);
+    --glow-2: rgba(99, 214, 232, 0.12);
+    --star: rgba(236, 238, 251, 0.7);
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.5);
     --shadow-lg: 0 8px 28px rgba(0, 0, 0, 0.55);
   }
@@ -152,11 +222,48 @@ body {
   font-size: var(--fs-base);
   line-height: 1.5;
   color: var(--text);
-  background: var(--bg);
+  /* Nebula background: a faint star field (three tiles of different,
+     co-prime sizes so the pattern does not visibly repeat) and two soft
+     glows. CSS gradients only: no image, no script. Off below for
+     prefers-contrast: more and prefers-reduced-transparency. */
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(circle at 37px 53px, var(--star) 0.7px, transparent 1.3px),
+    radial-gradient(circle at 151px 19px, var(--star) 0.5px, transparent 1.1px),
+    radial-gradient(circle at 89px 211px, var(--star) 0.9px, transparent 1.5px),
+    radial-gradient(60rem 42rem at 8% -12%, var(--glow), transparent 70%),
+    radial-gradient(52rem 38rem at 96% 4%, var(--glow-2), transparent 70%);
+  background-size: 223px 223px, 307px 307px, 401px 401px, 100% 100%, 100% 100%;
+  background-repeat: repeat, repeat, repeat, no-repeat, no-repeat;
+  background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
 }
 
+/* Plain background and opaque surfaces when the user asks for more
+   contrast or less transparency. */
+@media (prefers-contrast: more) {
+  :root {
+    --surface-glass: var(--surface);
+    --surface-bar: var(--surface);
+  }
+  body {
+    background: var(--bg);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --surface-glass: var(--surface);
+    --surface-bar: var(--surface);
+  }
+  body {
+    background: var(--bg);
+  }
+}
+
 h1, h2, h3 {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: -0.01em;
   line-height: 1.25;
   margin: 0 0 var(--space-2);
   color: var(--text);
@@ -200,7 +307,7 @@ code {
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-2);
-  background: var(--surface);
+  background: var(--surface-glass);
   border-right: 1px solid var(--border);
 }
 
@@ -215,6 +322,7 @@ code {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
+  font-family: var(--font-display);
   font-weight: 700;
   font-size: var(--fs-lg);
   color: var(--text);
@@ -290,7 +398,11 @@ code {
   gap: var(--space-2);
   min-height: var(--topbar-h);
   padding: 0.5rem var(--space-3);
-  background: var(--surface);
+  /* Sticky over scrolling content: translucent with a blur so the text
+     stays on a calm surface; opaque when transparency is reduced. */
+  background: var(--surface-bar);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
   position: sticky;
   top: 0;
@@ -362,6 +474,7 @@ code {
   white-space: nowrap;
 }
 .session-display__time {
+  font-family: var(--font-numeric);
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
@@ -474,7 +587,10 @@ code {
 .panel {
   margin-bottom: var(--space-3);
   padding: var(--space-3);
-  background: var(--surface);
+  /* Nebula card: 16px radius (--radius), 1px border, slightly translucent
+     over the star field (opaque with prefers-contrast/-reduced-
+     transparency, see --surface-glass). */
+  background: var(--surface-glass);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
@@ -546,9 +662,9 @@ code {
 .button--secondary:hover { background: var(--surface-2); border-color: var(--border-strong); }
 
 .button--danger {
-  color: #ffffff;
-  background: var(--crit);
-  border-color: var(--crit);
+  color: var(--on-solid);
+  background: var(--crit-solid);
+  border-color: var(--crit-solid);
 }
 .button--danger:hover { filter: brightness(0.92); }
 
@@ -811,7 +927,7 @@ legend {
 
 /* --- Monospace + truncation helpers. --- */
 .mono {
-  font-family: var(--font-mono);
+  font-family: var(--font-numeric);
   font-size: 0.85em;
 }
 
@@ -875,7 +991,7 @@ dialog::backdrop { background: rgba(10, 12, 18, 0.5); }
 dialog .panel { border: 0; box-shadow: none; margin: 0; }
 
 /* --- Timestamps: <time> shows UTC text; time.js rewrites it locally. --- */
-time { white-space: nowrap; }
+time { white-space: nowrap; font-family: var(--font-numeric); font-size: 0.92em; }
 
 /* --- Responsive: phones (≤ 600px) get an off-canvas drawer. --- */
 @media (max-width: 600px) {
@@ -908,6 +1024,9 @@ time { white-space: nowrap; }
     position: fixed;
     inset: 0 auto 0 0;
     z-index: 30;
+    /* The drawer lies over page content: opaque, so its text keeps the
+       checked contrast. */
+    background: var(--surface);
     width: min(85vw, 18rem);
     overflow-y: auto;
     border-right: 1px solid var(--border);
@@ -1538,7 +1657,7 @@ html {
 .chart__bar { display: grid; grid-template-columns: 2.5rem 1fr 1.5rem; align-items: center; gap: 0.375rem; font-size: 0.75rem; color: var(--text-muted); }
 .chart__bar__track { height: 6px; background: var(--surface-3); border-radius: 3px; overflow: hidden; }
 .chart__bar__fill { display: block; height: 100%; width: 0; background: var(--brand); }
-.chart__bar__val { font-variant-numeric: tabular-nums; }
+.chart__bar__val { font-family: var(--font-numeric); font-variant-numeric: tabular-nums; }
 /* The container column: it grows with its content, the page scrolls.
    Its left border is the org-chart spine. */
 .chart__children {
@@ -1633,7 +1752,7 @@ html {
   border-top: 2px solid var(--border);
 }
 .chart__gname { font-weight: 600; color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chart__vmid { font-size: 0.75rem; color: var(--text-faint); font-variant-numeric: tabular-nums; margin-left: auto; flex: none; }
+.chart__vmid { font-family: var(--font-numeric); font-size: 0.75rem; color: var(--text-faint); font-variant-numeric: tabular-nums; margin-left: auto; flex: none; }
 /* Storage (datastore) box under a PVE node: icon by type, id,
    type label, fill level with bar. */
 .chart__box--storage {
@@ -1676,7 +1795,7 @@ html {
   border: 1px solid var(--border); border-radius: 3px;
   padding: 0 0.25rem; flex: none;
 }
-.chart__storage-fill { font-size: 0.75rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.chart__storage-fill { font-family: var(--font-numeric); font-size: 0.75rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .chart__storage-fill--unknown { color: var(--text-faint); }
 /* The storage fill is a native <meter> element: a strict CSP blocks inline
    width styles, so the fill level is carried by the value attribute and the

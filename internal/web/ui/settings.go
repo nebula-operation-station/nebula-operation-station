@@ -4,7 +4,7 @@
 //
 // The theme is a per-browser preference stored in the nebula_theme cookie.
 // The value is validated strictly: anything other than "system", "light" or
-// "dark" is treated as "system". The cookie is set only by a POST to
+// "dark" is treated as the default, "dark" (themeDefault). The cookie is set only by a POST to
 // /settings/appearance (a state-changing request, so the security middleware
 // checks its Origin like every other POST).
 //
@@ -46,8 +46,14 @@ const themeCookieName = "nebula_theme"
 // themeCookieMaxAge is one year, so the preference persists across sessions.
 const themeCookieMaxAge = 365 * 24 * 3600
 
-// themeSystem is the default theme: follow the OS colour scheme.
+// themeSystem follows the OS colour scheme.
 const themeSystem = "system"
+
+// themeDefault is the theme of a browser without a stored choice (no or an
+// invalid nebula_theme cookie): dark, the Nebula look of
+// docs/design/nebula-look.md (before nl01 the default was "system"). A
+// stored choice, including "system", is always kept.
+const themeDefault = "dark"
 
 // validTheme reports whether t is an accepted theme value.
 func validTheme(t string) bool {
@@ -55,16 +61,16 @@ func validTheme(t string) bool {
 }
 
 // themeFromRequest reads the theme from the nebula_theme cookie, defaulting
-// to "system" when the cookie is absent or holds an invalid value.
+// to themeDefault when the cookie is absent or holds an invalid value.
 func themeFromRequest(r *http.Request) string {
 	c, err := r.Cookie(themeCookieName)
 	if err != nil {
-		return themeSystem
+		return themeDefault
 	}
 	if validTheme(c.Value) {
 		return c.Value
 	}
-	return themeSystem
+	return themeDefault
 }
 
 // themeSecure reports whether the theme cookie must carry the Secure flag:
