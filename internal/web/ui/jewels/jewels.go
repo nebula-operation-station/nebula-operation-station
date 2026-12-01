@@ -43,6 +43,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/attackpath/jewels"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/theme"
 	"github.com/nebula-operation-station/nebula-operation-station/web/templates"
 	jeweltpl "github.com/nebula-operation-station/nebula-operation-station/web/templates/jewels"
 )
@@ -136,7 +137,7 @@ func New(o Options) (*Handler, error) {
 		o.Entries = func(context.Context) jewels.EntryInputs { return jewels.EntryInputs{} }
 	}
 	if o.Chrome == nil {
-		o.Chrome = func(*http.Request) Chrome { return Chrome{Theme: "system"} }
+		o.Chrome = func(*http.Request) Chrome { return Chrome{Theme: theme.Default} }
 	}
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
@@ -565,7 +566,7 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 func (h *Handler) render(w http.ResponseWriter, r *http.Request, v *view) {
 	c := h.o.Chrome(r)
 	p := &page{
-		Title: "Crown jewels", Active: "jewels", Theme: c.Theme, NavCollapsed: c.NavCollapsed,
+		Title: "Crown jewels", Active: "jewels", Theme: theme.Normalize(c.Theme), NavCollapsed: c.NavCollapsed,
 		PVENav: c.PVENav, NotificationsNav: c.NotificationsNav, DeployEnabled: c.DeployEnabled, Jewels: v,
 	}
 	var b strings.Builder

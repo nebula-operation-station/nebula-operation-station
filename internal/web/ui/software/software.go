@@ -51,6 +51,7 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/softwarecat"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/auth"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/icons"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/theme"
 	"github.com/nebula-operation-station/nebula-operation-station/web/templates"
 )
 
@@ -140,7 +141,8 @@ type ListFunc func(ctx context.Context, limit int) ([]Row, bool, error)
 
 // Chrome is the per-request data of the shared page layout.
 type Chrome struct {
-	// Theme is "system", "light" or "dark".
+	// Theme is "system", "light" or "dark"; anything else (including
+	// empty) renders as theme.Default (dark).
 	Theme string
 	// NavCollapsed, PVENav and DeployEnabled drive the navigation.
 	NavCollapsed bool
@@ -211,7 +213,7 @@ func New(o Options) (*Handler, error) {
 		h.actor = sessionActor
 	}
 	if h.chrome == nil {
-		h.chrome = func(*http.Request) Chrome { return Chrome{Theme: "system"} }
+		h.chrome = func(*http.Request) Chrome { return Chrome{Theme: theme.Default} }
 	}
 	if h.log == nil {
 		h.log = slog.New(slog.DiscardHandler)
@@ -388,11 +390,7 @@ var notices = map[string]string{
 
 func (h *Handler) newPage(r *http.Request, title string, scripts ...string) *page {
 	c := h.chrome(r)
-	theme := c.Theme
-	if theme != "light" && theme != "dark" {
-		theme = "system"
-	}
-	return &page{Title: title, Active: "software", Theme: theme, NavCollapsed: c.NavCollapsed,
+	return &page{Title: title, Active: "software", Theme: theme.Normalize(c.Theme), NavCollapsed: c.NavCollapsed,
 		PVENav: c.PVENav, NotificationsNav: c.NotificationsNav, DeployEnabled: c.DeployEnabled, Scripts: scripts,
 		Notice: notices[r.URL.Query().Get("done")]}
 }
