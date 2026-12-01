@@ -336,12 +336,44 @@ code {
   text-decoration: none;
 }
 .sidebar__brand:hover { text-decoration: none; }
-.sidebar__brand .sidebar__icon { color: var(--brand); }
+
+/* The Nebula mark (shared with the studio): a ring in the accent colour
+ * around a cyan core, drawn inline so it needs no extra request. */
+.sidebar__mark {
+  width: 1.35rem;
+  height: 1.35rem;
+  flex: none;
+}
+.sidebar__mark-ring {
+  fill: none;
+  stroke: var(--brand);
+  stroke-width: 2.2;
+}
+.sidebar__mark-core {
+  fill: var(--pending);
+}
 
 .sidebar__nav {
   display: flex;
   flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* Groups: a small muted title over the entries. The title is not a
+ * link and not focusable; the group is labelled by it (aria-labelledby),
+ * so the name stays available when the collapsed style hides it. */
+.sidebar__group {
+  display: flex;
+  flex-direction: column;
   gap: 0.15rem;
+}
+.sidebar__group-title {
+  padding: 0.25rem 0.65rem 0.1rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
 }
 
 .sidebar__item {
@@ -365,6 +397,8 @@ code {
   font-weight: 600;
 }
 .sidebar__item--active:hover { color: var(--brand); }
+.sidebar__item--active .sidebar__icon { color: var(--brand); }
+.sidebar__item:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 
 .sidebar__icon {
   width: 1.15rem;
@@ -388,6 +422,13 @@ code {
   .app--nav-collapsed .sidebar__nav span { display: none; }
   .app--nav-collapsed .sidebar__head {
     flex-direction: column;
+  }
+  /* Icons only: the group titles give way to a thin separator line. */
+  .app--nav-collapsed .sidebar__nav { gap: 0.4rem; }
+  .app--nav-collapsed .sidebar__group-title { display: none; }
+  .app--nav-collapsed .sidebar__group + .sidebar__group {
+    border-top: 1px solid var(--border);
+    padding-top: 0.4rem;
   }
   .app--nav-collapsed .sidebar__brand,
   .app--nav-collapsed .sidebar__item {
@@ -1073,6 +1114,10 @@ time { white-space: nowrap; font-family: var(--font-numeric); font-size: 0.92em;
     padding-top: 0.5rem;
   }
   .sidebar__item { padding: 0.4rem 0.6rem; }
+  /* The static top bar wraps all entries in one row; group titles would
+     break it up, so the groups flatten there (the drawer restores them). */
+  .sidebar__group { display: contents; }
+  .sidebar__group-title { display: none; }
   .sidebar__collapse { display: none; }
 
   /* With JS: the sidebar becomes an off-canvas drawer. */
@@ -1097,10 +1142,12 @@ time { white-space: nowrap; font-family: var(--font-numeric); font-size: 0.92em;
   html.js .sidebar__nav {
     flex-direction: column;
     flex-wrap: nowrap;
-    gap: 0.15rem;
+    gap: var(--space-1);
     padding-top: 0;
   }
   html.js .sidebar__item { padding: 0.5rem 0.65rem; }
+  html.js .sidebar__group { display: flex; }
+  html.js .sidebar__group-title { display: block; }
   html.js .topbar__menu--mobile { display: inline-flex; }
   html.js .sidebar__close { display: inline-flex; }
   html.js .app--drawer-open .sidebar {
