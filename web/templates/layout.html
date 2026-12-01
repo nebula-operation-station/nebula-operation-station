@@ -5,9 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Title}} — Nebula Operation Station</title>
   <link rel="stylesheet" href="/static/app.css">
-  {{- if .TablesCSS}}
-  <link rel="stylesheet" href="{{.TablesCSS}}">
-  {{- end}}
+  {{- /* head-extra is empty here; a page template may redefine it (the
+       inventory links the per-user table width stylesheet). The layout
+       itself reads no page-specific field, because other packages render
+       it with their own data types. */}}{{block "head-extra" .}}{{end}}
 </head>
 <body>
   {{if not .Bare}}
