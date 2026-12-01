@@ -15,8 +15,11 @@
   </div>
 </div>
 {{if .InventoryEditable}}
-<div class="filters">
-  <input type="search" id="inventory-filter" class="filter" placeholder="Filter by ID, name, endpoint or OS" aria-label="Filter hosts" autocomplete="off">
+<div class="filterbar" role="search" aria-label="Filter hosts">
+  <label class="filterbar__field filterbar__field--grow"><span class="filterbar__label">Search</span>
+    <input type="search" id="inventory-filter" class="filter" placeholder="Filter by ID, name, endpoint or OS" autocomplete="off"></label>
+  <div class="filterbar__group">
+  <span class="filterbar__label" aria-hidden="true">State</span>
   <div class="chips" role="group" aria-label="Filter by state">
     <a class="chip{{if eq .InventoryState ""}} chip--active{{end}}" href="/inventory{{if .InventoryEnv}}?env={{.InventoryEnv}}{{if .InventoryStale}}&amp;stale=1{{end}}{{else if .InventoryStale}}?stale=1{{end}}">All</a>
     <a class="chip{{if eq .InventoryState "ok"}} chip--active{{end}}" href="/inventory?state=ok{{if .InventoryEnv}}&amp;env={{.InventoryEnv}}{{end}}{{if .InventoryStale}}&amp;stale=1{{end}}">OK</a>
@@ -25,16 +28,23 @@
     <a class="chip{{if eq .InventoryState "unknown"}} chip--active{{end}}" href="/inventory?state=unknown{{if .InventoryEnv}}&amp;env={{.InventoryEnv}}{{end}}{{if .InventoryStale}}&amp;stale=1{{end}}">Unknown</a>
     <a class="chip{{if eq .InventoryState "not_enrolled"}} chip--active{{end}}" href="/inventory?state=not_enrolled{{if .InventoryEnv}}&amp;env={{.InventoryEnv}}{{end}}{{if .InventoryStale}}&amp;stale=1{{end}}">Not enrolled</a>
   </div>
+  </div>
   {{if .InventoryEnvs}}
+  <div class="filterbar__group">
+  <span class="filterbar__label" aria-hidden="true">Environment</span>
   <div class="chips" role="group" aria-label="Filter by environment">
     {{range .InventoryEnvs}}
     <a class="chip chip--env{{if eq $.InventoryEnv .}} chip--active{{end}}" href="/inventory?env={{.}}{{if $.InventoryState}}&amp;state={{$.InventoryState}}{{end}}{{if $.InventoryStale}}&amp;stale=1{{end}}">{{.}}</a>
     {{end}}
   </div>
+  </div>
   {{end}}
+  <div class="filterbar__group">
+  <span class="filterbar__label" aria-hidden="true">Freshness</span>
   <div class="chips" role="group" aria-label="Filter by freshness">
     <a class="chip{{if not .InventoryStale}} chip--active{{end}}" href="/inventory{{if .InventoryState}}?state={{.InventoryState}}{{if .InventoryEnv}}&amp;env={{.InventoryEnv}}{{end}}{{else if .InventoryEnv}}?env={{.InventoryEnv}}{{end}}">Any age</a>
     <a class="chip{{if .InventoryStale}} chip--active{{end}}" href="/inventory?stale=1{{if .InventoryEnv}}&amp;env={{.InventoryEnv}}{{end}}{{if .InventoryState}}&amp;state={{.InventoryState}}{{end}}">Stale (no read in 24 h)</a>
+  </div>
   </div>
 </div>
 {{end}}
