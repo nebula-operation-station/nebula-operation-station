@@ -712,8 +712,10 @@ fi
 # TLS_GROUP are overridden). Certificates are made per case with openssl.
 tlsbox="$sandbox/tls"
 mkdir -p "$tlsbox"
-# shellcheck source=tls_lib.sh
-. "$script_dir/tls_lib.sh"
+# script_dir points into the sandbox since section 2; the library is read
+# from the checkout.
+# shellcheck source=deploy/quickstart/tls_lib.sh disable=SC1091
+. "$repo/deploy/quickstart/tls_lib.sh"
 TLS_OWNER=$(id -un)
 TLS_GROUP=$(id -gn)
 TLS_DIR="$tlsbox/caddy"
@@ -805,11 +807,17 @@ fi
 # Caddyfile modes. The marker decides whether the site is ours.
 cf="$tlsbox/Caddyfile"
 printf 'example.org {\n\tfile_server\n}\n' > "$cf"
-[[ "$(tls_mode "$cf")" == none ]] && ok "TLS: a Caddyfile without a Nebula site reads as none" \
-  || bad "TLS: a Caddyfile without a Nebula site reads as none"
+if [[ "$(tls_mode "$cf")" == none ]]; then
+  ok "TLS: a Caddyfile without a Nebula site reads as none"
+else
+  bad "TLS: a Caddyfile without a Nebula site reads as none"
+fi
 tls_caddy_site "$RP" internal > "$cf"
-[[ "$(tls_mode "$cf")" == internal ]] && ok "TLS: a new internal site reads as internal" \
-  || bad "TLS: a new internal site reads as internal"
+if [[ "$(tls_mode "$cf")" == internal ]]; then
+  ok "TLS: a new internal site reads as internal"
+else
+  bad "TLS: a new internal site reads as internal"
+fi
 tls_caddy_switch "$cf" operator
 if [[ "$(tls_mode "$cf")" == operator ]] && grep -qF "reverse_proxy 127.0.0.1:8080" "$cf" \
    && grep -qF "	tls $TLS_DIR/fullchain.pem $TLS_DIR/privkey.pem" "$cf"; then
@@ -825,11 +833,17 @@ else
 fi
 # A site with two tls lines, or a line the script did not write, is not guessed at.
 printf '%s\n%s {\n\ttls internal\n\ttls internal\n}\n' "$NEBULA_CADDY_MARKER" "$RP" > "$cf"
-[[ "$(tls_mode "$cf")" == unknown ]] && ok "TLS: a Nebula site with two tls lines reads as unknown" \
-  || bad "TLS: a Nebula site with two tls lines reads as unknown"
+if [[ "$(tls_mode "$cf")" == unknown ]]; then
+  ok "TLS: a Nebula site with two tls lines reads as unknown"
+else
+  bad "TLS: a Nebula site with two tls lines reads as unknown"
+fi
 printf '%s\n%s {\n\ttls me@example.org\n}\n' "$NEBULA_CADDY_MARKER" "$RP" > "$cf"
-[[ "$(tls_mode "$cf")" == unknown ]] && ok "TLS: an unrecognised tls line reads as unknown" \
-  || bad "TLS: an unrecognised tls line reads as unknown"
+if [[ "$(tls_mode "$cf")" == unknown ]]; then
+  ok "TLS: an unrecognised tls line reads as unknown"
+else
+  bad "TLS: an unrecognised tls line reads as unknown"
+fi
 
 echo
 echo "quickstart_test: ${pass} passed, ${fail} failed"

@@ -131,7 +131,7 @@ if [[ "$rp_id" != *.* ]]; then
 fi
 
 # --- TLS mode: checked here, before anything on the machine changes ---------
-# shellcheck source=deploy/quickstart/tls_lib.sh
+# shellcheck source=deploy/quickstart/tls_lib.sh disable=SC1091
 . "$repo/deploy/quickstart/tls_lib.sh"
 caddyfile=/etc/caddy/Caddyfile
 caddy_now=none   # the mode the existing Nebula site has: none, internal, operator
