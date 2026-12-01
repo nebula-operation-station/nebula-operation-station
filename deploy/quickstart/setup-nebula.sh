@@ -315,7 +315,8 @@ if [[ $with_caddy -eq 1 ]]; then
   if [[ "$caddy_now" == none ]]; then
     # The Debian package ships a demo site on :80; Nebula's site replaces it.
     [[ -f "$caddyfile" ]] && cp -p "$caddyfile" "$caddyfile.before-nebula"
-    tls_caddy_site "$rp_id" "$tls_want" > "$caddyfile"
+    tls_caddy_write "$caddyfile" tls_caddy_site "$rp_id" "$tls_want" \
+      || die "could not write $caddyfile"
   elif [[ "$caddy_now" != "$tls_want" ]]; then
     tls_caddy_switch "$caddyfile" "$tls_want" || die "could not change the tls line in $caddyfile"
     echo "  $caddyfile: tls line set to $tls_want"

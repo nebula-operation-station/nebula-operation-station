@@ -934,6 +934,91 @@ else
   bad "TLS: a symlinked Caddyfile is switched at its target"
 fi
 
+# First run (new site): written through tls_caddy_write, for both modes.
+# no_temp <dir>: no .Caddyfile.* temporary file is left in <dir>.
+no_temp() { [[ -z "$(find "$1" -maxdepth 1 -name '.Caddyfile.*')" ]]; }
+for mode in internal operator; do
+  fr="$tlsbox/first-$mode"
+  mkdir -p "$fr"
+  # No Caddyfile yet: created with TLS_OWNER:TLS_GROUP and CADDYFILE_MODE.
+  if tls_caddy_write "$fr/Caddyfile" tls_caddy_site "$RP" "$mode" \
+     && [[ "$(tls_mode "$fr/Caddyfile")" == "$mode" ]] \
+     && cmp -s "$fr/Caddyfile" <(tls_caddy_site "$RP" "$mode") \
+     && [[ "$(perm "$fr/Caddyfile")" == "644 $TLS_OWNER $TLS_GROUP" ]] \
+     && no_temp "$fr"; then
+    ok "TLS: first run ($mode) creates the Caddyfile 0644 via a temporary file"
+  else
+    bad "TLS: first run ($mode) creates the Caddyfile 0644 via a temporary file"
+  fi
+  # The package's demo Caddyfile is replaced by rename (new inode), keeping
+  # its owner, group and mode.
+  printf ':80 {\n\troot * /usr/share/caddy\n\tfile_server\n}\n' > "$fr/Caddyfile"
+  chmod 0640 "$fr/Caddyfile"
+  before_perm=$(perm "$fr/Caddyfile")
+  before_ino=$(stat -c %i "$fr/Caddyfile")
+  if tls_caddy_write "$fr/Caddyfile" tls_caddy_site "$RP" "$mode" \
+     && [[ "$(tls_mode "$fr/Caddyfile")" == "$mode" ]] \
+     && [[ "$(perm "$fr/Caddyfile")" == "$before_perm" ]] \
+     && [[ "$(stat -c %i "$fr/Caddyfile")" != "$before_ino" ]] \
+     && no_temp "$fr"; then
+    ok "TLS: first run ($mode) renames the new site over the demo Caddyfile and keeps owner, group and mode"
+  else
+    bad "TLS: first run ($mode) renames the new site over the demo Caddyfile and keeps owner, group and mode"
+  fi
+  # Abort before the rename (mv fails): the old file stays as it was, no temp file.
+  printf ':80 {\n\tfile_server\n}\n' > "$fr/Caddyfile"
+  cp -p "$fr/Caddyfile" "$fr/Caddyfile.saved"
+  # mv is overridden in a subshell and called from tls_caddy_write.
+  # shellcheck disable=SC2317,SC2329
+  if ! ( mv() { return 1; }; tls_caddy_write "$fr/Caddyfile" tls_caddy_site "$RP" "$mode" ) \
+     && cmp -s "$fr/Caddyfile" "$fr/Caddyfile.saved" \
+     && no_temp "$fr"; then
+    ok "TLS: first run ($mode) aborted before the rename leaves the Caddyfile unchanged"
+  else
+    bad "TLS: first run ($mode) aborted before the rename leaves the Caddyfile unchanged"
+  fi
+  # A writer that dies halfway: no half file reaches the Caddyfile.
+  # half_site is called by name from tls_caddy_write.
+  # shellcheck disable=SC2317,SC2329
+  half_site() { tls_caddy_site "$RP" "$mode" | head -n 2; return 1; }
+  if ! tls_caddy_write "$fr/Caddyfile" half_site \
+     && cmp -s "$fr/Caddyfile" "$fr/Caddyfile.saved" \
+     && no_temp "$fr"; then
+    ok "TLS: first run ($mode) with a writer that fails halfway leaves the Caddyfile unchanged"
+  else
+    bad "TLS: first run ($mode) with a writer that fails halfway leaves the Caddyfile unchanged"
+  fi
+  # Abort before the rename with no Caddyfile yet: nothing is created.
+  rm -f "$fr/Caddyfile"
+  # shellcheck disable=SC2317,SC2329
+  if ! ( mv() { return 1; }; tls_caddy_write "$fr/Caddyfile" tls_caddy_site "$RP" "$mode" ) \
+     && [[ ! -e "$fr/Caddyfile" ]] && no_temp "$fr"; then
+    ok "TLS: first run ($mode) aborted before the rename creates no Caddyfile"
+  else
+    bad "TLS: first run ($mode) aborted before the rename creates no Caddyfile"
+  fi
+done
+# An unknown mode writes nothing.
+fr="$tlsbox/first-bogus"
+mkdir -p "$fr"
+printf ':80 {\n\tfile_server\n}\n' > "$fr/Caddyfile"
+cp -p "$fr/Caddyfile" "$fr/Caddyfile.saved"
+if ! tls_caddy_write "$fr/Caddyfile" tls_caddy_site "$RP" bogus \
+   && cmp -s "$fr/Caddyfile" "$fr/Caddyfile.saved" && no_temp "$fr"; then
+  ok "TLS: first run with an unknown mode leaves the Caddyfile unchanged"
+else
+  bad "TLS: first run with an unknown mode leaves the Caddyfile unchanged"
+fi
+# setup-nebula.sh writes the Caddyfile only through tls_caddy_write (no
+# plain redirection, which truncates the file before writing).
+setup_sh_tls="$real_repo/deploy/quickstart/setup-nebula.sh"
+if grep -qE '^[[:space:]]*tls_caddy_write "\$caddyfile" tls_caddy_site ' "$setup_sh_tls" \
+   && ! grep -qE '>>?[[:space:]]*"?\$caddyfile"?([[:space:]]|$)' "$setup_sh_tls"; then
+  ok "TLS: setup-nebula.sh writes the first-run Caddyfile through tls_caddy_write"
+else
+  bad "TLS: setup-nebula.sh writes the first-run Caddyfile through tls_caddy_write"
+fi
+
 # Mode decision (tls_want_mode): {no site, internal site, operator site} x
 # {no option, --tls-internal, --tls-cert/--tls-key}.
 #   now       cert internal  want

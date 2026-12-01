@@ -173,10 +173,43 @@ tls_mode() {
 }
 
 # tls_caddy_site <rp_id> <internal|operator>: the complete Nebula site for a
-# new Caddyfile (printed; the caller writes it).
+# new Caddyfile (printed; the caller writes it with tls_caddy_write).
+# Returns 1 (prints nothing) for an unknown mode.
 tls_caddy_site() {
+  local d
+  d=$(tls_directive "$2") || return 1
   printf '%s\n%s {\n\t%s\n\treverse_proxy 127.0.0.1:8080\n}\n' \
-    "$NEBULA_CADDY_MARKER" "$1" "$(tls_directive "$2")"
+    "$NEBULA_CADDY_MARKER" "$1" "$d"
+}
+
+# Mode of a Caddyfile this script creates where none existed (owner and
+# group are TLS_OWNER:TLS_GROUP, so Caddy can read it).
+CADDYFILE_MODE=0644
+
+# tls_caddy_write <Caddyfile> <command...>: the only way this script writes
+# the Caddyfile. The output of <command...> goes to a temporary file in the
+# Caddyfile's directory, which gets the old file's owner, group and mode (or
+# TLS_OWNER:TLS_GROUP and CADDYFILE_MODE for a new file) and is then renamed
+# over the Caddyfile, so Caddy never sees a half-written file. A symlinked
+# Caddyfile is replaced at its target. If the command or any step fails, the
+# old file stays untouched and the temporary file is removed.
+tls_caddy_write() {
+  local f tmp
+  f=$(readlink -f -- "$1") || return 1
+  shift
+  [[ -d "$f" ]] && return 1
+  tmp=$(mktemp "$(dirname -- "$f")/.Caddyfile.XXXXXX") || return 1
+  if "$@" > "$tmp"; then
+    if [[ -e "$f" ]]; then
+      chown --reference="$f" -- "$tmp" && chmod --reference="$f" -- "$tmp" \
+        && mv -f -- "$tmp" "$f" && return 0
+    else
+      chown -- "$TLS_OWNER:$TLS_GROUP" "$tmp" && chmod -- "$CADDYFILE_MODE" "$tmp" \
+        && mv -f -- "$tmp" "$f" && return 0
+    fi
+  fi
+  rm -f -- "$tmp"
+  return 1
 }
 
 # tls_want_mode <caddy_now> <cert_given 0|1> <tls_internal 0|1>
@@ -200,23 +233,14 @@ tls_want_mode() {
 }
 
 # tls_caddy_switch <Caddyfile> <internal|operator>: replaces the one tls line
-# of the Nebula site; every other line stays as it is. The new content is
-# written to a temporary file in the same directory, given the old file's
-# owner, group and mode, and renamed over it, so Caddy never sees a half-
-# written Caddyfile. A symlinked Caddyfile is replaced at its target. On any
+# of the Nebula site; every other line stays as it is. Written through
+# tls_caddy_write (temporary file, old owner/group/mode, rename), so on any
 # failure the old file stays untouched.
 tls_caddy_switch() {
-  local f new tmp
+  local f new
   f=$(readlink -f -- "$1") || return 1
   [[ -f "$f" ]] || return 1
   new="	$(tls_directive "$2")" || return 1
-  tmp=$(mktemp "$(dirname -- "$f")/.Caddyfile.XXXXXX") || return 1
-  if awk -v new="$new" '/^[[:space:]]*tls([[:space:]]|$)/ { print new; next } { print }' "$f" > "$tmp" \
-     && chown --reference="$f" -- "$tmp" \
-     && chmod --reference="$f" -- "$tmp" \
-     && mv -f -- "$tmp" "$f"; then
-    return 0
-  fi
-  rm -f -- "$tmp"
-  return 1
+  tls_caddy_write "$f" awk -v new="$new" \
+    '/^[[:space:]]*tls([[:space:]]|$)/ { print new; next } { print }' "$f"
 }
