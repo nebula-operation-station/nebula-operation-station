@@ -83,35 +83,53 @@
 {{end}}
 <section class="panel" aria-label="Managed hosts">
   <div class="table-wrap">
-  <table class="inventory">
+  {{- /* Column order and visibility come from the user's layout
+       (internal/web/ui/tablelayout; markup contract: docs/ui/tables.md).
+       Without a stored layout it is the register order below. */}}
+  <table class="inventory" data-table="inventory"{{if .InventoryLayout.Compact}} data-density="compact"{{end}}>
     <thead>
       <tr>
         {{if $.InventoryEditable}}<th class="select"><input type="checkbox" id="select-all" aria-label="Select all shown hosts"></th>{{end}}
-        <th aria-sort="none"><button type="button" class="button button--secondary button--small" data-sort="host">Host</button></th>
-        <th aria-sort="none"><button type="button" class="button button--secondary button--small" data-sort="os">OS</button></th>
-        <th aria-sort="none"><button type="button" class="button button--secondary button--small" data-sort="status">Status</button></th>
-        <th aria-sort="none"><button type="button" class="button button--secondary button--small" data-sort="updates">Updates</button></th>
-        <th>Containers</th>
-        <th>Key</th>
-        <th aria-sort="none"><button type="button" class="button button--secondary button--small" data-sort="lastseen">Last seen</button></th>
+        {{- range $.InventoryLayout.Cols}}
+        {{- if eq .ID "host"}}
+        <th aria-sort="none" {{template "table-col" .}}><button type="button" class="button button--secondary button--small" data-sort="host">Host</button></th>
+        {{- else if eq .ID "os"}}
+        <th aria-sort="none" {{template "table-col" .}}><button type="button" class="button button--secondary button--small" data-sort="os">OS</button></th>
+        {{- else if eq .ID "status"}}
+        <th aria-sort="none" {{template "table-col" .}}><button type="button" class="button button--secondary button--small" data-sort="status">Status</button></th>
+        {{- else if eq .ID "updates"}}
+        <th aria-sort="none" {{template "table-col" .}}><button type="button" class="button button--secondary button--small" data-sort="updates">Updates</button></th>
+        {{- else if eq .ID "containers"}}
+        <th {{template "table-col" .}}>Containers</th>
+        {{- else if eq .ID "key"}}
+        <th {{template "table-col" .}}>Key</th>
+        {{- else if eq .ID "lastseen"}}
+        <th aria-sort="none" {{template "table-col" .}}><button type="button" class="button button--secondary button--small" data-sort="lastseen">Last seen</button></th>
+        {{- end}}
+        {{- end}}
       </tr>
     </thead>
     <tbody>
-      {{range .Inventory}}
+      {{range .Inventory}}{{$row := .}}
       <tr data-id="{{.ID}}" data-search="{{.Search}}" data-state="{{.StateFilter}}" data-environment="{{.Environment}}" data-os="{{.OS}}" data-status="{{.StateLabel}}" data-updates="{{.UpdatesTotal}}" data-ts="{{if .LastSeenSet}}{{.LastSeen.UnixMilli}}{{end}}">
         {{if $.InventoryEditable}}<td class="select"><input type="checkbox" class="host-select" value="{{.ID}}" aria-label="Select {{.ID}}"></td>{{end}}
-        <td class="host-cell">
+        {{- range $c := $.InventoryLayout.Cols}}{{with $row}}
+        {{- if eq $c.ID "host"}}
+        <td class="host-cell" data-col="host">
           <a class="host-link" href="/hosts/{{.ID}}">
             <span class="host-name">{{if .DisplayName}}{{.DisplayName}}{{else}}{{.ID}}{{end}}</span>
             <span class="host-id mono">{{.ID}}</span>
           </a>
         </td>
-        <td class="host-os">{{if .OS}}{{.OS}}{{else}}—{{end}}</td>
-        <td class="host-status">
+        {{- else if eq $c.ID "os"}}
+        <td class="host-os" data-col="os">{{if .OS}}{{.OS}}{{else}}—{{end}}</td>
+        {{- else if eq $c.ID "status"}}
+        <td class="host-status" data-col="status">
           <span class="badge {{.StateClass}}">{{.StateLabel}}</span>
           {{if .StateReason}}<span class="hint">{{.StateReason}}</span>{{end}}
         </td>
-        <td class="host-updates">
+        {{- else if eq $c.ID "updates"}}
+        <td class="host-updates" data-col="updates">
           {{if .UpdatesSecurity}}<span class="badge badge--critical">{{.UpdatesSecurity}} security</span>{{end}}
           {{if .UpdatesTotal}}<span class="badge badge--warning">{{.UpdatesTotal}} total</span>{{end}}
           {{if .Reboot}}<span class="badge badge--warning">reboot</span>{{end}}
@@ -119,8 +137,10 @@
           {{if and (not .UpdatesTotal) (not .Reboot)}}<span class="badge badge--ok">up to date</span>{{end}}
           <span class="hint">checked {{timeTag .UpdatesChecked}}</span>{{end}}
         </td>
-        <td>{{if .ContainersKnown}}{{.ContainersRunning}}/{{.ContainersTotal}}{{else}}—{{end}}</td>
-        <td>
+        {{- else if eq $c.ID "containers"}}
+        <td data-col="containers">{{if .ContainersKnown}}{{.ContainersRunning}}/{{.ContainersTotal}}{{else}}—{{end}}</td>
+        {{- else if eq $c.ID "key"}}
+        <td data-col="key">
           {{if eq .KeyStatus "pinned"}}
           <span class="key-pinned" title="{{.KeyType}} {{.KeyFingerprint}}">
             <svg class="key-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M8 12 l3 3 l5 -6"></path></svg>
@@ -136,7 +156,10 @@
           <span class="hint">not enrolled</span>
           {{end}}
         </td>
-        <td>{{if .LastSeenSet}}<time datetime="{{.LastSeen.Format "2006-01-02T15:04:05Z07:00"}}"{{if .Stale}} class="stale" title="stale"{{end}}>{{.LastSeen.Format "2 Jan 2006 15:04 UTC"}}</time>{{else}}<span{{if .Stale}} class="stale" title="stale"{{end}}>—</span>{{end}}</td>
+        {{- else if eq $c.ID "lastseen"}}
+        <td data-col="lastseen">{{if .LastSeenSet}}<time datetime="{{.LastSeen.Format "2006-01-02T15:04:05Z07:00"}}"{{if .Stale}} class="stale" title="stale"{{end}}>{{.LastSeen.Format "2 Jan 2006 15:04 UTC"}}</time>{{else}}<span{{if .Stale}} class="stale" title="stale"{{end}}>—</span>{{end}}</td>
+        {{- end}}
+        {{- end}}{{end}}
       </tr>
       {{end}}
     </tbody>
