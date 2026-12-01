@@ -240,22 +240,27 @@ body {
 }
 
 /* Plain background and opaque surfaces when the user asks for more
-   contrast or less transparency. */
+   contrast or less transparency. The selectors are more specific than the
+   theme blocks ([data-theme="..."], :root) and the body rule above, so the
+   overrides win wherever they sit in this file; the cascade test in
+   internal/web/ui/nebula_theme_test.go checks the effect. */
 @media (prefers-contrast: more) {
-  :root {
+  :root,
+  :root[data-theme] {
     --surface-glass: var(--surface);
     --surface-bar: var(--surface);
   }
-  body {
+  :root body {
     background: var(--bg);
   }
 }
 @media (prefers-reduced-transparency: reduce) {
-  :root {
+  :root,
+  :root[data-theme] {
     --surface-glass: var(--surface);
     --surface-bar: var(--surface);
   }
-  body {
+  :root body {
     background: var(--bg);
   }
 }

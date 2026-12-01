@@ -245,6 +245,25 @@ func TestNebulaThemeContrast(t *testing.T) {
 		{"--unknown", "--surface", minTextContrast},
 		{"--pending", "--pending-bg", minTextContrast},
 		{"--pending", "--surface", minTextContrast},
+		// Status colours also sit directly on the translucent panels
+		// (glass over the background and over its brightest glow) and on
+		// the second surface (table heads, toolbars). --surface-3 carries
+		// no status text (meter tracks, the EXCLUDED chip, one button).
+		{"--ok", "glass@bg", minTextContrast},
+		{"--ok", "glass@bg+glow", minTextContrast},
+		{"--ok", "--surface-2", minTextContrast},
+		{"--warn", "glass@bg", minTextContrast},
+		{"--warn", "glass@bg+glow", minTextContrast},
+		{"--warn", "--surface-2", minTextContrast},
+		{"--crit", "glass@bg", minTextContrast},
+		{"--crit", "glass@bg+glow", minTextContrast},
+		{"--crit", "--surface-2", minTextContrast},
+		{"--unknown", "glass@bg", minTextContrast},
+		{"--unknown", "glass@bg+glow", minTextContrast},
+		{"--unknown", "--surface-2", minTextContrast},
+		{"--pending", "glass@bg", minTextContrast},
+		{"--pending", "glass@bg+glow", minTextContrast},
+		{"--pending", "--surface-2", minTextContrast},
 		{"--border-strong", "--surface", minUIContrast},
 		{"--border-strong", "--bg", minUIContrast},
 		{"--brand", "--surface-2", minUIContrast},
@@ -496,15 +515,283 @@ func TestNebulaBackgroundIsCSSOnly(t *testing.T) {
 		}
 	}
 	for _, q := range []string{"@media (prefers-contrast: more)", "@media (prefers-reduced-transparency: reduce)"} {
-		off := cssBlock(t, css, q, "body")
+		off := cssBlock(t, css, q, ":root body")
 		if !strings.Contains(off, "background: var(--bg);") {
 			t.Errorf("%s: body background is not plain var(--bg): %q", q, off)
 		}
-		v := cssVars(cssBlock(t, css, q, ":root"))
+		v := cssVars(cssBlock(t, css, q, ":root[data-theme]"))
 		for _, tok := range []string{"--surface-glass", "--surface-bar"} {
 			if v[tok] != "var(--surface)" {
 				t.Errorf("%s: %s = %q, want var(--surface)", q, tok, v[tok])
 			}
+		}
+	}
+}
+
+// cssRule is one style rule of a stylesheet with the @media prelude it is
+// nested in ("" at top level) and its position in the file.
+type cssRule struct {
+	media     string
+	selectors []string
+	decls     map[string]string
+	pos       int
+}
+
+// cssRules parses the style rules of css (comments stripped). It knows
+// what app.css uses: plain rules and one level of @media; other at-rules
+// (@font-face, @keyframes) contribute no rules.
+func cssRules(css string) []cssRule {
+	css = regexp.MustCompile(`(?s)/\*.*?\*/`).ReplaceAllString(css, "")
+	var out []cssRule
+	var walk func(s, media string, base int)
+	walk = func(s, media string, base int) {
+		i := 0
+		for i < len(s) {
+			open := strings.IndexByte(s[i:], '{')
+			if open < 0 {
+				return
+			}
+			open += i
+			prelude := strings.TrimSpace(s[i:open])
+			if j := strings.LastIndexAny(prelude, ";}"); j >= 0 {
+				prelude = strings.TrimSpace(prelude[j+1:])
+			}
+			// Find the matching close brace.
+			depth, end := 0, -1
+			for k := open; k < len(s); k++ {
+				if s[k] == '{' {
+					depth++
+				} else if s[k] == '}' {
+					depth--
+					if depth == 0 {
+						end = k
+						break
+					}
+				}
+			}
+			if end < 0 {
+				return
+			}
+			inner := s[open+1 : end]
+			switch {
+			case strings.HasPrefix(prelude, "@media"):
+				walk(inner, prelude, base+open+1)
+			case strings.HasPrefix(prelude, "@"):
+				// @font-face, @keyframes: not style rules of elements.
+			default:
+				var sels []string
+				for _, sel := range strings.Split(prelude, ",") {
+					sels = append(sels, strings.Join(strings.Fields(sel), " "))
+				}
+				decls := map[string]string{}
+				for _, d := range strings.Split(inner, ";") {
+					if k, v, ok := strings.Cut(d, ":"); ok {
+						decls[strings.TrimSpace(k)] = strings.Join(strings.Fields(v), " ")
+					}
+				}
+				out = append(out, cssRule{media: media, selectors: sels, decls: decls, pos: base + open})
+			}
+			i = end + 1
+		}
+	}
+	walk(css, "", 0)
+	return out
+}
+
+// specificity is the (ids, classes/attributes/pseudo-classes, types)
+// specificity of a simple selector as app.css writes them.
+func specificity(sel string) [3]int {
+	attrs := regexp.MustCompile(`\[[^\]]*\]`)
+	var s [3]int
+	s[1] += len(attrs.FindAllString(sel, -1))
+	rest := attrs.ReplaceAllString(sel, " ")
+	rest = regexp.MustCompile(`::[a-zA-Z-]+`).ReplaceAllStringFunc(rest, func(string) string { s[2]++; return " " })
+	s[0] = len(regexp.MustCompile(`#[\w-]+`).FindAllString(rest, -1))
+	s[1] += len(regexp.MustCompile(`[.:][\w-]+`).FindAllString(rest, -1))
+	s[2] += len(regexp.MustCompile(`(?:^|[\s>+~])[a-zA-Z][\w-]*`).FindAllString(rest, -1))
+	return s
+}
+
+func specLess(a, b [3]int) bool {
+	for i := range 3 {
+		if a[i] != b[i] {
+			return a[i] < b[i]
+		}
+	}
+	return false
+}
+
+// rootMatches reports whether sel matches the <html> element with
+// data-theme=theme: html, :root and [data-theme] / [data-theme="x"] in any
+// compound, nothing else.
+func rootMatches(sel, theme string) bool {
+	rest := regexp.MustCompile(`^(html|:root)`).ReplaceAllString(sel, "")
+	for rest != "" {
+		m := regexp.MustCompile(`^\[data-theme(?:="([a-z]+)")?\]`).FindStringSubmatch(rest)
+		if m == nil {
+			return false
+		}
+		if m[1] != "" && m[1] != theme {
+			return false
+		}
+		rest = rest[len(m[0]):]
+	}
+	return sel != ""
+}
+
+// bodyMatches reports whether sel matches <body> (body, html body,
+// :root body).
+func bodyMatches(sel string) bool {
+	return sel == "body" || sel == "html body" || sel == ":root body"
+}
+
+// mediaActive reports whether an @media prelude applies under the given
+// user preferences ("prefers-color-scheme: dark", ...). Every
+// parenthesised feature must be active; a prelude with a feature the
+// caller did not set never applies.
+func mediaActive(media string, prefs map[string]bool) bool {
+	if media == "" {
+		return true
+	}
+	for _, m := range regexp.MustCompile(`\(([^)]*)\)`).FindAllStringSubmatch(media, -1) {
+		if !prefs[strings.Join(strings.Fields(m[1]), " ")] {
+			return false
+		}
+	}
+	return true
+}
+
+// cascadeWinner returns the value of the winning declaration of one of
+// props among the rules whose selector matches(sel), under prefs: highest
+// specificity, then the later position. It also returns the property
+// that won.
+func cascadeWinner(rules []cssRule, prefs map[string]bool, matches func(string) bool, props ...string) (prop, value string) {
+	best, bestPos, found := [3]int{}, -1, false
+	for _, r := range rules {
+		if !mediaActive(r.media, prefs) {
+			continue
+		}
+		var spec [3]int
+		ok := false
+		for _, s := range r.selectors {
+			if matches(s) {
+				if sp := specificity(s); !ok || specLess(spec, sp) {
+					spec = sp
+				}
+				ok = true
+			}
+		}
+		if !ok {
+			continue
+		}
+		for _, p := range props {
+			v, has := r.decls[p]
+			if !has {
+				continue
+			}
+			if !found || specLess(best, spec) || (best == spec && r.pos > bestPos) {
+				best, bestPos, found, prop, value = spec, r.pos, true, p, v
+			}
+		}
+	}
+	return prop, value
+}
+
+// TestNebulaOpaqueOverridesWinTheCascade computes, from the shipped
+// app.css with a small model of the CSS cascade (media, specificity,
+// order), the effective translucent-surface tokens and body background for
+// every theme, OS colour scheme and override preference. Under
+// prefers-contrast: more or prefers-reduced-transparency: reduce the
+// surfaces must be opaque var(--surface) and the background plain
+// var(--bg), whatever the theme blocks set and wherever they sit;
+// without the overrides the themes keep their translucent glass and the
+// star field.
+func TestNebulaOpaqueOverridesWinTheCascade(t *testing.T) {
+	rules := cssRules(readAppCSS(t))
+	if len(rules) < 20 {
+		t.Fatalf("parsed only %d rules from app.css", len(rules))
+	}
+	overrides := []string{"", "prefers-contrast: more", "prefers-reduced-transparency: reduce"}
+	for _, th := range []string{"light", "dark", "system"} {
+		for _, scheme := range []string{"light", "dark"} {
+			for _, ov := range overrides {
+				prefs := map[string]bool{"prefers-color-scheme: " + scheme: true}
+				if ov != "" {
+					prefs[ov] = true
+				}
+				what := fmt.Sprintf("theme %s, OS %s, override %q", th, scheme, ov)
+				root := func(sel string) bool { return rootMatches(sel, th) }
+				for _, tok := range []string{"--surface-glass", "--surface-bar"} {
+					_, v := cascadeWinner(rules, prefs, root, tok)
+					opaque := v == "var(--surface)"
+					if ov != "" && !opaque {
+						t.Errorf("%s: %s = %q, want var(--surface)", what, tok, v)
+					}
+					if ov == "" && (opaque || !strings.HasPrefix(v, "rgba(")) {
+						t.Errorf("%s: %s = %q, want the theme's translucent rgba", what, tok, v)
+					}
+				}
+				prop, v := cascadeWinner(rules, prefs, bodyMatches, "background", "background-image")
+				if ov != "" && (prop != "background" || v != "var(--bg)") {
+					t.Errorf("%s: body %s = %q, want background: var(--bg)", what, prop, v)
+				}
+				if ov == "" && (prop != "background-image" || !strings.Contains(v, "var(--star)")) {
+					t.Errorf("%s: body %s = %q, want the star-field background-image", what, prop, v)
+				}
+			}
+		}
+	}
+	// The effective dark glass is the dark theme's, under a dark OS also
+	// for "system": a sanity check of the cascade model itself.
+	for _, th := range []string{"dark", "system"} {
+		_, v := cascadeWinner(rules, map[string]bool{"prefers-color-scheme: dark": true},
+			func(sel string) bool { return rootMatches(sel, th) }, "--surface-glass")
+		if v != "rgba(19, 24, 54, 0.82)" {
+			t.Errorf("theme %s under dark OS: --surface-glass = %q, want the dark glass", th, v)
+		}
+	}
+}
+
+// TestCascadeModelPrefersSpecificityOverOrder checks the cascade model the
+// override test relies on: a more specific rule wins over a later one, and
+// on equal specificity the later rule wins.
+func TestCascadeModelPrefersSpecificityOverOrder(t *testing.T) {
+	css := `@media (prefers-contrast: more) { :root, :root[data-theme] { --x: early-specific; } }
+[data-theme="dark"] { --x: later-plain; }
+:root { --y: first; }
+[data-theme] { --y: second; }`
+	rules := cssRules(css)
+	prefs := map[string]bool{"prefers-contrast: more": true}
+	root := func(sel string) bool { return rootMatches(sel, "dark") }
+	if _, v := cascadeWinner(rules, prefs, root, "--x"); v != "early-specific" {
+		t.Errorf("--x = %q, want early-specific", v)
+	}
+	if _, v := cascadeWinner(rules, map[string]bool{}, root, "--x"); v != "later-plain" {
+		t.Errorf("--x without the media = %q, want later-plain", v)
+	}
+	if _, v := cascadeWinner(rules, prefs, root, "--y"); v != "second" {
+		t.Errorf("--y = %q, want second", v)
+	}
+	// Moving the override block in front of the theme blocks with the old
+	// plain :root selector loses, which is what the specific selector in
+	// app.css prevents.
+	weak := cssRules(`@media (prefers-contrast: more) { :root { --x: override; } }
+[data-theme="dark"] { --x: theme; }`)
+	if _, v := cascadeWinner(weak, prefs, root, "--x"); v != "theme" {
+		t.Errorf("weak override: --x = %q, want theme (model must honour order)", v)
+	}
+	for sel, want := range map[string][3]int{
+		":root":               {0, 1, 0},
+		`[data-theme="dark"]`: {0, 1, 0},
+		":root[data-theme]":   {0, 2, 0},
+		"body":                {0, 0, 1},
+		":root body":          {0, 1, 1},
+		".topbar .brand a":    {0, 2, 1},
+		"a:hover::before":     {0, 1, 2},
+		"#main > li.item":     {1, 1, 1},
+	} {
+		if got := specificity(sel); got != want {
+			t.Errorf("specificity(%q) = %v, want %v", sel, got, want)
 		}
 	}
 }
