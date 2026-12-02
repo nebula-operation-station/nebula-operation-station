@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
+	"net"
 	"slices"
 	"strings"
 	"sync"
@@ -56,25 +57,30 @@ const netDevPANOSPinMismatchReason = "tls certificate did not match the pin on a
 // netDevReadInFlight holds the devices with a device read in flight: one
 // request per device at a time (ADR 0010 D3, D4). A second read is refused,
 // not queued, before its lease is spent; the caller retries.
-var netDevReadInFlight = struct {
-	mu  sync.Mutex
-	ids map[string]struct{}
-}{ids: map[string]struct{}{}}
+var netDevReadInFlight sync.Map
+
+// SetDeviceDialer replaces the TCP dialer of the executor's outbound
+// connections: the SSH transport of hosts and network devices and the
+// PAN-OS read path, which take it from the same transport configuration.
+// Nil restores net.Dialer. The PAN-OS client still checks the address
+// before every call of the dialer. It exists for tests that must keep device
+// reads off the network (a loopback or a failing dialer); call it before
+// the service serves requests.
+func (s *Service) SetDeviceDialer(dial func(ctx context.Context, network, address string) (net.Conn, error)) {
+	s.transport.DialContext = dial
+}
 
 // acquireNetDevRead takes the device's read slot. It returns false if a
-// read of the device is in flight.
-func acquireNetDevRead(id string) (release func(), ok bool) {
-	netDevReadInFlight.mu.Lock()
-	defer netDevReadInFlight.mu.Unlock()
-	if _, busy := netDevReadInFlight.ids[id]; busy {
-		return nil, false
-	}
-	netDevReadInFlight.ids[id] = struct{}{}
-	return func() {
-		netDevReadInFlight.mu.Lock()
-		delete(netDevReadInFlight.ids, id)
-		netDevReadInFlight.mu.Unlock()
-	}, true
+// read of the device is in flight; after true the caller must call
+// releaseNetDevRead.
+func acquireNetDevRead(id string) bool {
+	_, busy := netDevReadInFlight.LoadOrStore(id, struct{}{})
+	return !busy
+}
+
+// releaseNetDevRead frees the device's read slot.
+func releaseNetDevRead(id string) {
+	netDevReadInFlight.Delete(id)
 }
 
 // panosReadSpec is the fixed request, allowlist and mapping of one typed

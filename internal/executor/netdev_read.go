@@ -109,11 +109,10 @@ func (s *Service) ReadNetDevice(ctx context.Context, in *pb.ReadNetDeviceRequest
 		if err := checkPANOSReadable(dev); err != nil {
 			return nil, err
 		}
-		release, ok := acquireNetDevRead(dev.ID)
-		if !ok {
+		if !acquireNetDevRead(dev.ID) {
 			return nil, status.Error(codes.Unavailable, "read network device: another read of the device is in progress; retry later")
 		}
-		defer release()
+		defer releaseNetDevRead(dev.ID)
 	}
 	grant, err := s.checkNetDeviceGrant(ctx, in.DeviceId, in.Read, s.clock())
 	if err != nil {
