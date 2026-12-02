@@ -10,8 +10,14 @@
 // change is saved with PUT and comes back from the server after a reload,
 // the quiet note on a failed save, the width class cookie (a class change
 // loads the other class's layout), auto-hiding by data-priority instead of
-// scrolling sideways, and Reset. It also checks that nothing violates the
-// CSP and that no style attribute appears.
+// scrolling sideways, and Reset. On the other tables it checks that the
+// two vulnerability tables keep separate layouts, that a failed save
+// followed by a width class change keeps the change and its note (the
+// reload waits for a successful save), that the discovery staging's
+// selection cell stays first through reorder and hide, and that the
+// operations group row spans exactly the shown columns under auto-hide.
+// It also checks that nothing violates the CSP and that no style
+// attribute appears.
 'use strict';
 const { chromium } = require(process.env.PLAYWRIGHT_MODULE || 'playwright');
 
@@ -309,6 +315,149 @@ async function noStyleAttributes(page, what) {
       'after Reset the inventory shows the default layout');
     check(!(await page.evaluate(() => Array.from(document.querySelectorAll('link[rel=stylesheet]'), (l) => l.getAttribute('href')).some((h) => h.startsWith('/ui/tables.css')))),
       'after Reset the page links no width stylesheet');
+
+    // --- The other tables ------------------------------------------------
+    const TB = (id) => 'table[data-table="' + id + '"]';
+    const colsOf = (id) => page.evaluate((s) => Array.from(document.querySelectorAll(s + ' thead th[data-col]'), (th) => th.getAttribute('data-col')), TB(id));
+    const shownOf = (id) => page.evaluate((s) => Array.from(document.querySelectorAll(s + ' thead th[data-col]'))
+      .filter((th) => !th.hidden && th.getBoundingClientRect().width > 0).map((th) => th.getAttribute('data-col')), TB(id));
+    const metaOf = (id) => page.evaluate((x) => {
+      const m = document.querySelector('template[data-table-meta="' + x + '"]');
+      return { w: m.getAttribute('data-w'), stored: m.hasAttribute('data-stored') };
+    }, id);
+    const toolItem = (id, col) => page.locator('[data-table-tools="' + id + '"] .table-menu__col[data-col="' + col + '"]');
+    const openTools = async (id) => {
+      const b = page.locator('[data-table-tools="' + id + '"] .table-tools__button');
+      if ((await b.getAttribute('aria-expanded')) !== 'true') await b.click();
+      await page.waitForSelector('[data-table-tools="' + id + '"] .table-menu:not([hidden])');
+    };
+    const isPut = (id, w) => (x) => x.method() === 'PUT' && x.url().endsWith('/ui/tables/' + id + '?w=' + w);
+    const putTo = async (id, w, action) => {
+      const [res] = await Promise.all([page.waitForResponse((x) => isPut(id, w)(x.request()), { timeout: 10000 }), action()]);
+      return { status: res.status(), body: JSON.parse(res.request().postData()) };
+    };
+
+    // Vulnerabilities: each view renders one of its two tables, each with
+    // its own layout.
+    await page.goto(base + '/vulnerabilities?state=all');
+    await page.waitForSelector('[data-table-tools="vuln-cves"]');
+    check(await page.locator('table[data-table]').count() === 1 && await page.locator('[data-table-tools]').count() === 1,
+      'the CVE view has one adjustable table and one Columns button');
+    check((await colsOf('vuln-cves')).join() === 'vuln,tier,subjects,states,notes', 'the CVE table shows its register order');
+    await openTools('vuln-cves');
+    r = await putTo('vuln-cves', 'wide', () => toolItem('vuln-cves', 'states').locator('input').uncheck());
+    check(r.status === 200 && r.body.columns.find((c) => c.id === 'states').visible === false, 'hiding States saves the vuln-cves layout');
+    check(!(await shownOf('vuln-cves')).includes('states'), 'States disappears at once');
+    await page.keyboard.press('Escape');
+    await page.goto(base + '/vulnerabilities?view=subject');
+    await page.waitForSelector('[data-table-tools="vuln-subjects"]');
+    check((await colsOf('vuln-subjects')).join() === 'subject,kind,status,runage,findings' && !(await metaOf('vuln-subjects')).stored,
+      'the subject table keeps its own default layout');
+
+    // A failed save followed by a width class change keeps the change
+    // and its note; the page reloads only after the save went through.
+    await page.route('**/ui/tables/vuln-subjects?w=*', (route) => (route.request().method() === 'PUT'
+      ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"x"}' }) : route.continue()));
+    const subjNote = () => page.evaluate(() => {
+      const n = document.querySelector('[data-table-tools="vuln-subjects"] .table-notice');
+      return n && !n.hidden ? n.textContent : '';
+    });
+    await openTools('vuln-subjects');
+    await page.locator('[data-table-tools="vuln-subjects"] input[type=radio][value="compact"]').check();
+    await page.waitForFunction(() => {
+      const n = document.querySelector('[data-table-tools="vuln-subjects"] .table-notice');
+      return n && !n.hidden && /not saved \(HTTP 500\)/.test(n.textContent);
+    }, null, { timeout: 10000 });
+    await page.keyboard.press('Escape');
+    await page.evaluate(() => { window.nosNoReload = true; });
+    await Promise.all([page.waitForRequest(isPut('vuln-subjects', 'wide'), { timeout: 10000 }), page.setViewportSize({ width: 640, height: 1000 })]);
+    await page.waitForTimeout(1000);
+    check(await page.evaluate(() => window.nosNoReload === true), 'a class change after a failed save tries the save again and does not reload');
+    check(/not saved \(HTTP 500\)/.test(await subjNote()), 'the "not saved" note stays');
+    check(await page.getAttribute(TB('vuln-subjects'), 'data-density') === 'compact' && (await metaOf('vuln-subjects')).w === 'wide',
+      'the unsaved change stays on the wide page');
+    await page.unroute('**/ui/tables/vuln-subjects?w=*');
+    const [subjPut] = await Promise.all([
+      page.waitForResponse((x) => isPut('vuln-subjects', 'wide')(x.request()), { timeout: 10000 }),
+      page.waitForNavigation({ waitUntil: 'load', timeout: 15000 }),
+      page.setViewportSize({ width: 660, height: 1000 }),
+    ]);
+    check(subjPut.status() === 200 && JSON.parse(subjPut.request().postData()).density === 'compact',
+      'once the server answers, the kept change is saved to the wide class');
+    await page.waitForSelector('[data-table-tools="vuln-subjects"]');
+    const m = await metaOf('vuln-subjects');
+    check(m.w === 'narrow' && m.stored && await page.getAttribute(TB('vuln-subjects'), 'data-density') === null,
+      'then the page reloads with the narrow (default) layout');
+    await Promise.all([page.waitForNavigation({ waitUntil: 'load', timeout: 15000 }), page.setViewportSize({ width: 1700, height: 1000 })]);
+    await page.waitForSelector('[data-table-tools="vuln-subjects"]');
+    check(await page.getAttribute(TB('vuln-subjects'), 'data-density') === 'compact', 'back on wide the saved compact layout returns');
+    await noStyleAttributes(page, 'vulnerability subjects');
+
+    // Discovery staging: the selection cell is not a layout column and
+    // stays first through reorder and hide.
+    const jid = (await (await page.request.get(base + '/__tables/seed')).text()).trim();
+    await page.goto(base + '/network/discovery/' + jid);
+    await page.waitForSelector('[data-table-tools="discovery-staging"]');
+    const DS = TB('discovery-staging');
+    const stagingRows = () => page.evaluate((s) => Array.from(document.querySelectorAll(s + ' tr'), (tr) => ({
+      select: tr.cells[0].classList.contains('select') && !tr.cells[0].hasAttribute('data-col'),
+      cols: Array.from(tr.querySelectorAll('[data-col]'), (c) => c.getAttribute('data-col')).join(),
+      shown: Array.from(tr.cells).filter((c) => !c.hidden).length,
+    })), DS);
+    let sr = await stagingRows();
+    check(sr.length >= 2 && sr.every((x) => x.select), 'the header and every staged row start with the selection cell');
+    r = await putTo('discovery-staging', 'wide', () => page.dragAndDrop(DS + ' th[data-col="hostname"]', DS + ' th[data-col="address"]', { targetPosition: { x: 4, y: 8 } }));
+    const dso = await colsOf('discovery-staging');
+    check(dso[0] === 'hostname' && dso[1] === 'address' && r.body.columns.map((c) => c.id).join() === dso.join(),
+      'dropping Hostname on Address puts it first among the layout columns and saves that order');
+    sr = await stagingRows();
+    check(sr.every((x) => x.select && x.cols === dso.join()), 'every row keeps the selection cell first and follows the header order');
+    await openTools('discovery-staging');
+    r = await putTo('discovery-staging', 'wide', () => toolItem('discovery-staging', 'mac').locator('input').uncheck());
+    await page.keyboard.press('Escape');
+    sr = await stagingRows();
+    check(r.status === 200 && sr.every((x) => x.select && x.shown === sr[0].shown), 'hiding MAC keeps the selection cell and every row as wide as the header');
+    await page.reload();
+    await page.waitForSelector('[data-table-tools="discovery-staging"]');
+    sr = await stagingRows();
+    check((await colsOf('discovery-staging'))[0] === 'hostname' && sr.every((x) => x.select),
+      'the server renders the stored order after the selection cell');
+    const pick = page.locator(DS + ' input.stage-pick').first();
+    if (await pick.count() > 0) {
+      await pick.check();
+      check(await pick.isChecked(), 'the selection checkbox still works');
+    }
+
+    // Operations: the group row spans exactly the shown columns, also when
+    // columns are hidden automatically.
+    await page.goto(base + '/operations');
+    await page.waitForSelector('[data-table-tools="operations"]');
+    const OT = TB('operations');
+    const group = () => page.evaluate((s) => {
+      const t = document.querySelector(s);
+      const wrap = t.closest('.table-wrap');
+      const td = t.querySelector('tr.op-group-row td');
+      return {
+        shown: Array.from(t.tHead.rows[0].cells).filter((th) => !th.hidden).length,
+        hidden: t.tHead.querySelectorAll('th[hidden]').length,
+        span: td ? td.colSpan : -1,
+        full: td ? Math.abs(td.getBoundingClientRect().width - t.getBoundingClientRect().width) <= 3 : false,
+        scrolls: wrap.scrollWidth > wrap.clientWidth + 1,
+        allOptionalHidden: Array.from(t.tHead.querySelectorAll('th[data-col]')).every((th) => th.hidden || th.hasAttribute('data-required')),
+      };
+    }, OT);
+    let g = await group();
+    check(g.span > 0 && g.span === g.shown && g.full, 'the operations group row spans all shown columns (' + g.span + ')');
+    await page.setViewportSize({ width: 640, height: 1000 });
+    await page.waitForFunction((s) => document.querySelectorAll(s + ' thead th[data-col][hidden]').length > 0, OT, { timeout: 5000 });
+    g = await group();
+    check(g.hidden > 0 && g.span === g.shown && g.full, 'at 640 px the group row spans only the shown columns (' + g.span + ' of ' + (g.shown + g.hidden) + ')');
+    check(!g.scrolls || g.allOptionalHidden, 'the operations table with its group row fits instead of scrolling sideways');
+    await page.setViewportSize({ width: 1700, height: 1000 });
+    await page.waitForFunction(([s, n]) => document.querySelectorAll(s + ' thead th[data-col][hidden]').length < n, [OT, g.hidden], { timeout: 5000 });
+    g = await group();
+    check(g.span === g.shown && g.full, 'with room again the group row spans all columns');
+    await noStyleAttributes(page, 'operations');
 
     check(cspReports.length === 0, 'no Content Security Policy violation' + (cspReports.length ? ': ' + cspReports.join('; ') : ''));
     check(pageErrors.length === 0, 'no script errors' + (pageErrors.length ? ': ' + pageErrors.join('; ') : ''));

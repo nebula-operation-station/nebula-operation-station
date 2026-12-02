@@ -460,6 +460,23 @@ func newHarness(preview bool, port, dir string) http.Handler {
 		must(disc.Poll(r.Context()))
 		fmt.Fprint(w, len(jobs))
 	})
+	// tables.spec.js: a finished discovery job with staged hosts (the
+	// discovery-staging table with its selection column) and a batch of
+	// read-only operations the operations page shows as one group row.
+	// It answers the job ID.
+	mux.HandleFunc("/__tables/seed", func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		now := time.Now()
+		seedNetworks(ctx, sdb, now)
+		at := now.Add(-3 * time.Minute).Truncate(time.Second)
+		for range 3 {
+			seedExecAt(ctx, sdb, "core.facts", "web", nil, at, at.Add(time.Minute), "finished", "finished", "success")
+		}
+		seedExecAt(ctx, sdb, "service.list", "web", nil, at.Add(-time.Hour), at.Add(-59*time.Minute), "finished", "finished", "success")
+		var jid string
+		must(sdb.QueryRowContext(ctx, `SELECT id FROM discovery_jobs ORDER BY created_at DESC LIMIT 1`).Scan(&jid))
+		fmt.Fprint(w, jid)
+	})
 	var mount http.Handler = pages
 	if !preview {
 		mount = ah.Wrap(mount)
