@@ -11,6 +11,17 @@
     {{if $l.Legacy}}<span class="badge badge--unknown">legacy read-schedule-v1</span>{{end}}
   </header>
   {{if $l.Legacy}}<p class="hint">legacy read-schedule-v1 - no on-demand read authority</p>{{end}}
+  {{range $l.Notices}}
+  {{if .Locked}}
+  <p class="status status--error lease-rejection">Vault locked: the executor refuses the scheduled runs of <span class="mono">{{.Action}}</span>
+     (<code>{{.Code}}</code>) since {{timeTag .Since}}. Run <code>nebula unlock</code> on the executor host; the runs resume on the next tick.</p>
+  {{else}}
+  <p class="status status--error lease-rejection">This lease no longer matches the module of <span class="mono">{{.Action}}</span>:
+     the executor refuses its scheduled runs on {{if eq .Hosts 1}}1 host{{else}}{{.Hosts}} hosts{{end}} (<code>{{.Code}}</code>) since {{timeTag .Since}},
+     so these results are stale.
+     {{if $l.RefreshURL}}<a href="{{$l.RefreshURL}}">Refresh</a> the lease to approve it for the current module, then revoke this one.{{else}}Approve a new lease for the current module.{{end}}</p>
+  {{end}}
+  {{end}}
   <dl class="schedule-meta">
     <dt>Scope</dt><dd>{{if $l.Scope}}{{$l.Scope}}{{else}}—{{end}}</dd>
     <dt>Actions</dt><dd class="mono">{{if $l.Actions}}{{range $i, $a := $l.Actions}}{{if $i}}, {{end}}{{$a}}{{end}}{{else}}—{{end}}</dd>
@@ -135,7 +146,7 @@
         <td>{{.HostCount}}</td>
         {{end}}
         <td>{{if .ExpirySet}}{{timeTag .Expiry}}{{else}}—{{end}}</td>
-        <td><span class="badge {{.StateClass}}">{{.State}}</span></td>
+        <td><span class="badge {{.StateClass}}">{{.State}}</span>{{if .Notice}} <span class="badge badge--critical lease-rejection">{{.Notice}}</span>{{end}}</td>
         <td>{{if .RefreshURL}}<a href="{{.RefreshURL}}">Refresh</a>{{end}}</td>
       </tr>
       {{end}}
