@@ -6,7 +6,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -37,6 +39,7 @@ const (
 	ChangeCredentials    = "credentials"
 	ChangeRemoved        = "removed"
 	ChangeSite           = "site"
+	ChangeImagePrepare   = "image_prepare"
 )
 
 // PVE remote site markers (admin-set, ADR 0006 P2-01). SiteUnset means the
@@ -70,7 +73,9 @@ var (
 const (
 	maxPveRemoteName    = pvecontract.MaxLabelBytes
 	maxPveBlockedReason = 512
-	maxPveChangeDetail  = 512
+	// maxPveChangeDetail bounds one trail entry; it holds an old and a new
+	// image preparation scope in full (migration 0030; before: 512).
+	maxPveChangeDetail = 2560
 )
 
 var pveCredentialRefRe = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
@@ -107,6 +112,9 @@ type PveRemote struct {
 	// Site is the admin-set site marker (SiteOnsite, SiteOffsite) or
 	// SiteUnset.
 	Site string
+	// ImagePrepare is the admin-set scope of the action token's image
+	// preparation extension; the zero value is off.
+	ImagePrepare PveImagePrepare
 }
 
 // PveRemoteChange is one entry of the append-only change trail. Detail is
@@ -154,6 +162,18 @@ func validatePveCredentials(field, ref string, version int64) error {
 // operation the ADR requires, returns the remote to active and continues
 // the trust generation. creds holds opaque vault references only.
 func (db *DB) AddRemote(r pvecontract.Remote, creds PveRemoteCredentials, by string) (PveRemote, error) {
+	return db.AddRemoteWithImagePrepare(r, creds, PveImagePrepare{}, by)
+}
+
+// AddRemoteWithImagePrepare is AddRemote with the remote's image
+// preparation scope (the zero value is off). An enabled scope is recorded
+// in the change trail in the same transaction. A re-added tombstone gets
+// image, never the scope it had before its removal.
+func (db *DB) AddRemoteWithImagePrepare(r pvecontract.Remote, creds PveRemoteCredentials, image PveImagePrepare, by string) (PveRemote, error) {
+	image, err := image.normalize()
+	if err != nil {
+		return PveRemote{}, err
+	}
 	v, err := pvecontract.ValidateRemote(r)
 	if err != nil {
 		return PveRemote{}, fmt.Errorf("executordb: %w: %v", ErrInvalid, err)
@@ -232,19 +252,23 @@ func (db *DB) AddRemote(r pvecontract.Remote, creds PveRemoteCredentials, by str
 		if _, err := tx.Exec(`UPDATE pve_remotes SET name = ?, kind = ?, trust_pin_kind = ?, trust_generation = ?, state = ?,
 			read_credential_ref = ?, read_credential_version = ?, action_credential_ref = ?, action_credential_version = ?,
 			blocked_at = NULL, blocked_by = NULL, blocked_reason = NULL, removed_at = NULL,
+			image_storages = ?, image_pool = ?, image_min_vmid = ?, image_max_vmid = ?,
 			updated_at = ?, updated_by = ? WHERE remote_id = ?`,
 			v.Name, string(v.Kind), pinKind, gen, StateActive,
 			creds.ReadRef, creds.ReadVersion, creds.ActionRef, creds.ActionVersion,
+			strings.Join(image.Storages, ","), image.Pool, image.MinVMID, image.MaxVMID,
 			now.Unix(), by, v.RemoteID); err != nil {
 			return PveRemote{}, fmt.Errorf("executordb: re-add pve remote: %w", err)
 		}
 	} else {
 		if _, err := tx.Exec(`INSERT INTO pve_remotes (remote_id, name, kind, trust_pin_kind, trust_pin, trust_generation, state,
 			read_credential_ref, read_credential_version, action_credential_ref, action_credential_version,
+			image_storages, image_pool, image_min_vmid, image_max_vmid,
 			created_at, updated_at, updated_by)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			v.RemoteID, v.Name, string(v.Kind), pinKind, v.TrustPin, gen, StateActive,
 			creds.ReadRef, creds.ReadVersion, creds.ActionRef, creds.ActionVersion,
+			strings.Join(image.Storages, ","), image.Pool, image.MinVMID, image.MaxVMID,
 			now.Unix(), now.Unix(), by); err != nil {
 			return PveRemote{}, fmt.Errorf("executordb: add pve remote: %w", err)
 		}
@@ -259,6 +283,11 @@ func (db *DB) AddRemote(r pvecontract.Remote, creds PveRemoteCredentials, by str
 	if err := db.logPveChange(tx, v.RemoteID, changeType,
 		fmt.Sprintf("pin=%s gen=%d endpoints=%d", v.TrustPin, gen, len(v.Endpoints)), by, now); err != nil {
 		return PveRemote{}, err
+	}
+	if image.Enabled() {
+		if err := db.logPveChange(tx, v.RemoteID, ChangeImagePrepare, imagePrepareDetail(image, PveImagePrepare{}), by, now); err != nil {
+			return PveRemote{}, err
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return PveRemote{}, fmt.Errorf("executordb: add pve remote: %w", err)
@@ -609,6 +638,166 @@ func (db *DB) SetRemoteSite(remoteID, site, by string) (PveRemote, error) {
 	return rm, nil
 }
 
+// Limits of a stored image preparation scope (spec 06 v23-06-03; the
+// executor enforces the same limits before it calls the registry).
+const (
+	// MaxPveImageStorages bounds the enabled storage IDs of one remote.
+	MaxPveImageStorages = 16
+	// MaxPveImageIDBytes bounds one storage ID or pool ID.
+	MaxPveImageIDBytes = 64
+	// MaxPveImageVMID is the highest VMID of an image preparation range:
+	// the 32-bit range of the /vms/<vmid> ACL path check.
+	MaxPveImageVMID = math.MaxUint32
+)
+
+// pveImageIDRe allowlists a storage or pool ID: one ACL path segment that
+// starts with a letter or digit (never "." or ".."), without a comma.
+var pveImageIDRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]*$`)
+
+// PveImagePrepare is the stored scope of a remote's image preparation
+// extension (spec 06 v23-06-03). The zero value is off. An enabled scope
+// has one to MaxPveImageStorages storage IDs and a template pool and/or a
+// VMID range [MinVMID, MaxVMID].
+type PveImagePrepare struct {
+	// Storages are the enabled storage IDs, sorted, without duplicates.
+	Storages []string
+	// Pool is the template pool ID; empty means none.
+	Pool string
+	// MinVMID and MaxVMID bound the VMID range (inclusive); both zero
+	// means none.
+	MinVMID, MaxVMID uint32
+}
+
+// Enabled reports whether any field of s is set.
+func (s PveImagePrepare) Enabled() bool {
+	return len(s.Storages) != 0 || s.Pool != "" || s.MinVMID != 0 || s.MaxVMID != 0
+}
+
+// String is the nonsecret audit form of s: "off" or
+// "storages=<a,b> [pool=<p>] [vmids=<min>-<max>]".
+func (s PveImagePrepare) String() string {
+	if !s.Enabled() {
+		return "off"
+	}
+	out := "storages=" + strings.Join(s.Storages, ",")
+	if s.Pool != "" {
+		out += " pool=" + s.Pool
+	}
+	if s.MinVMID != 0 || s.MaxVMID != 0 {
+		out += fmt.Sprintf(" vmids=%d-%d", s.MinVMID, s.MaxVMID)
+	}
+	return out
+}
+
+// Equal reports whether s and o are the same scope.
+func (s PveImagePrepare) Equal(o PveImagePrepare) bool {
+	return slices.Equal(s.Storages, o.Storages) && s.Pool == o.Pool && s.MinVMID == o.MinVMID && s.MaxVMID == o.MaxVMID
+}
+
+// normalize checks s and returns it with sorted storage IDs. Any
+// malformed or incomplete enabled scope is ErrInvalid.
+func (s PveImagePrepare) normalize() (PveImagePrepare, error) {
+	if !s.Enabled() {
+		return PveImagePrepare{}, nil
+	}
+	if len(s.Storages) == 0 || len(s.Storages) > MaxPveImageStorages {
+		return PveImagePrepare{}, fmt.Errorf("executordb: %w: image prepare needs 1 to %d storage IDs", ErrInvalid, MaxPveImageStorages)
+	}
+	validID := func(id string) bool { return len(id) <= MaxPveImageIDBytes && pveImageIDRe.MatchString(id) }
+	storages := slices.Clone(s.Storages)
+	slices.Sort(storages)
+	for i, id := range storages {
+		if !validID(id) || (i > 0 && storages[i-1] == id) {
+			return PveImagePrepare{}, fmt.Errorf("executordb: %w: image prepare storage ID %q is malformed or repeated", ErrInvalid, id)
+		}
+	}
+	if s.Pool != "" && !validID(s.Pool) {
+		return PveImagePrepare{}, fmt.Errorf("executordb: %w: image prepare pool ID %q is malformed", ErrInvalid, s.Pool)
+	}
+	hasRange := s.MinVMID != 0 || s.MaxVMID != 0
+	if hasRange && (s.MinVMID < pvecontract.MinVMID || s.MinVMID > s.MaxVMID) {
+		return PveImagePrepare{}, fmt.Errorf("executordb: %w: image prepare VMID range %d-%d", ErrInvalid, s.MinVMID, s.MaxVMID)
+	}
+	if s.Pool == "" && !hasRange {
+		return PveImagePrepare{}, fmt.Errorf("executordb: %w: image prepare needs a template pool or a VMID range", ErrInvalid)
+	}
+	return PveImagePrepare{Storages: storages, Pool: s.Pool, MinVMID: s.MinVMID, MaxVMID: s.MaxVMID}, nil
+}
+
+func imagePrepareDetail(next, prev PveImagePrepare) string {
+	return "image_prepare=" + next.String() + " (was " + prev.String() + ")"
+}
+
+// SetRemoteImagePrepare changes the image preparation scope of a remote
+// that is not removed and records the change (actor, old and new scope)
+// in the trail. expected is the remote as the caller checked it: a changed
+// trust, credential or scope since then refuses the write with
+// ErrSecretVersion. withdrawAction also clears the action credential
+// reference in the same transaction (the caller removes the vault secret);
+// it is used when the existing action token no longer fits a narrowed
+// scope. An unchanged scope without withdrawal writes nothing.
+func (db *DB) SetRemoteImagePrepare(expected PveRemote, image PveImagePrepare, withdrawAction bool, by string) (PveRemote, error) {
+	image, err := image.normalize()
+	if err != nil {
+		return PveRemote{}, err
+	}
+	if err := checkText("actor", by, maxActorLen, false); err != nil {
+		return PveRemote{}, err
+	}
+	remoteID := expected.RemoteID
+	tx, err := db.sql.Begin()
+	if err != nil {
+		return PveRemote{}, fmt.Errorf("executordb: pve image prepare: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	rm, err := scanPveRemote(tx.QueryRow(`SELECT `+pveRemoteColumns+` FROM pve_remotes WHERE remote_id = ?`, remoteID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return PveRemote{}, fmt.Errorf("%w: %s", ErrRemoteNotFound, remoteID)
+	}
+	if err != nil {
+		return PveRemote{}, fmt.Errorf("executordb: pve image prepare: %w", err)
+	}
+	if rm.State == StateRemoved {
+		return PveRemote{}, fmt.Errorf("%w: %s is %s", ErrRemoteState, remoteID, rm.State)
+	}
+	if rm.TrustPin != expected.TrustPin || rm.TrustGeneration != expected.TrustGeneration || rm.Credentials != expected.Credentials || !rm.ImagePrepare.Equal(expected.ImagePrepare) {
+		return PveRemote{}, ErrSecretVersion
+	}
+	if err := db.loadPveEndpoints(tx, &rm); err != nil {
+		return PveRemote{}, err
+	}
+	if rm.ImagePrepare.Equal(image) && !withdrawAction {
+		return rm, nil
+	}
+	now := db.now().Truncate(time.Second)
+	prev := rm.ImagePrepare
+	if _, err := tx.Exec(`UPDATE pve_remotes SET image_storages = ?, image_pool = ?, image_min_vmid = ?, image_max_vmid = ?,
+		updated_at = ?, updated_by = ? WHERE remote_id = ?`,
+		strings.Join(image.Storages, ","), image.Pool, image.MinVMID, image.MaxVMID, now.Unix(), by, remoteID); err != nil {
+		return PveRemote{}, fmt.Errorf("executordb: pve image prepare: %w", err)
+	}
+	if !prev.Equal(image) {
+		if err := db.logPveChange(tx, remoteID, ChangeImagePrepare, imagePrepareDetail(image, prev), by, now); err != nil {
+			return PveRemote{}, err
+		}
+	}
+	if withdrawAction {
+		rm.Credentials.ActionRef, rm.Credentials.ActionVersion = "", 0
+		if _, err := tx.Exec(`UPDATE pve_remotes SET action_credential_ref = '', action_credential_version = 0 WHERE remote_id = ?`, remoteID); err != nil {
+			return PveRemote{}, fmt.Errorf("executordb: pve image prepare: %w", err)
+		}
+		if err := db.logPveChange(tx, remoteID, ChangeCredentials,
+			fmt.Sprintf("read=%s@%d action=@0 (action token withdrawn: image prepare scope narrowed)", rm.Credentials.ReadRef, rm.Credentials.ReadVersion), by, now); err != nil {
+			return PveRemote{}, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return PveRemote{}, fmt.Errorf("executordb: pve image prepare: %w", err)
+	}
+	rm.ImagePrepare, rm.UpdatedAt, rm.UpdatedBy = image, now, by
+	return rm, nil
+}
+
 // RemoveRemote tombstones a remote (ADR 0006): it is disabled and its id
 // and trust identity stay reserved. The record, endpoints and change
 // trail are kept as nonsecret audit data. Revoking the remote's
@@ -765,7 +954,8 @@ func (db *DB) RemoteChanges(remoteID string) ([]PveRemoteChange, error) {
 
 const pveRemoteColumns = `remote_id, name, kind, trust_pin_kind, trust_pin, trust_generation, state,
 	read_credential_ref, read_credential_version, action_credential_ref, action_credential_version,
-	blocked_at, blocked_by, blocked_reason, removed_at, created_at, updated_at, updated_by, site`
+	blocked_at, blocked_by, blocked_reason, removed_at, created_at, updated_at, updated_by, site,
+	image_storages, image_pool, image_min_vmid, image_max_vmid`
 
 func scanPveRemote(r rowScanner) (PveRemote, error) {
 	var (
@@ -777,11 +967,16 @@ func scanPveRemote(r rowScanner) (PveRemote, error) {
 		blockedReason sql.NullString
 		removedAt     sql.NullInt64
 		created, up   int64
+		storages      string
 	)
 	if err := r.Scan(&rm.RemoteID, &rm.Name, &kind, &pinKind, &rm.TrustPin, &gen, &rm.State,
 		&rm.Credentials.ReadRef, &rm.Credentials.ReadVersion, &rm.Credentials.ActionRef, &rm.Credentials.ActionVersion,
-		&blockedAt, &blockedBy, &blockedReason, &removedAt, &created, &up, &rm.UpdatedBy, &rm.Site); err != nil {
+		&blockedAt, &blockedBy, &blockedReason, &removedAt, &created, &up, &rm.UpdatedBy, &rm.Site,
+		&storages, &rm.ImagePrepare.Pool, &rm.ImagePrepare.MinVMID, &rm.ImagePrepare.MaxVMID); err != nil {
 		return PveRemote{}, err
+	}
+	if storages != "" {
+		rm.ImagePrepare.Storages = strings.Split(storages, ",")
 	}
 	rm.Kind = pvecontract.Kind(kind)
 	rm.TrustPinKind = pinKind

@@ -418,3 +418,157 @@ func TestPveRemoteSetSite(t *testing.T) {
 		t.Fatalf("list output: %s", listOut.String())
 	}
 }
+
+// TestPveImageScopeFlags checks the CLI's early scope check: no flags is
+// off, a VMID range must be MIN-MAX within the 32-bit range, and every
+// malformed scope is the executor's ErrPveImageScopeInvalid.
+func TestPveImageScopeFlags(t *testing.T) {
+	if s, err := parsePveImageScope(nil, "", ""); s != nil || err != nil {
+		t.Fatalf("no flags: %v %v", s, err)
+	}
+	s, err := parsePveImageScope([]string{"local-lvm", "import1"}, "tpl", "9000-9099")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(s.GetStorages(), ",") != "import1,local-lvm" || s.GetPool() != "tpl" || s.GetMinVmid() != 9000 || s.GetMaxVmid() != 9099 {
+		t.Fatalf("scope = %v", s)
+	}
+	if got := pveImageScopeText(s); got != "storages=import1,local-lvm pool=tpl vmids=9000-9099" {
+		t.Fatalf("text = %q", got)
+	}
+	if s, err := parsePveImageScope([]string{"local-lvm"}, "", "100-4294967295"); err != nil || s.GetMaxVmid() != 4294967295 {
+		t.Fatalf("top of the 32-bit range: %v %v", s, err)
+	}
+	for name, tc := range map[string]struct {
+		storages    []string
+		pool, vmids string
+		scopeErr    bool
+	}{
+		"single vmid":        {[]string{"s"}, "", "9000", false},
+		"open range":         {[]string{"s"}, "", "9000-", false},
+		"letters":            {[]string{"s"}, "", "a-b", false},
+		"negative":           {[]string{"s"}, "", "-1-5", false},
+		"above 32 bit":       {[]string{"s"}, "", "100-4294967296", true},
+		"inverted":           {[]string{"s"}, "", "9100-9000", true},
+		"below 100":          {[]string{"s"}, "", "1-200", true},
+		"storage only":       {[]string{"s"}, "", "", true},
+		"pool only":          {nil, "tpl", "", true},
+		"repeated storage":   {[]string{"s", "s"}, "tpl", "", true},
+		"storage with slash": {[]string{"a/b"}, "tpl", "", true},
+	} {
+		_, err := parsePveImageScope(tc.storages, tc.pool, tc.vmids)
+		if err == nil {
+			t.Fatalf("%s: accepted", name)
+		}
+		if errors.Is(err, executor.ErrPveImageScopeInvalid) != tc.scopeErr {
+			t.Fatalf("%s: err = %v, scope error %v", name, err, tc.scopeErr)
+		}
+	}
+	var f pveStorageFlag
+	for i := range executor.MaxPveImageScopeStorages {
+		if err := f.Set(fmt.Sprintf("s%02d", i)); err != nil {
+			t.Fatalf("storage %d refused: %v", i, err)
+		}
+	}
+	if err := f.Set("one-more"); err == nil {
+		t.Fatal("storage flag accepted more than the limit")
+	}
+}
+
+// TestPveRemoteAddWithImagePrepare: add stores the given scope; an
+// invalid scope is refused before anything is probed, asked or stored.
+func TestPveRemoteAddWithImagePrepare(t *testing.T) {
+	dir := pveTestDataDir(t)
+	endpoint, pin := pvePinningServer(t, pveSelfSignedCert(t))
+	var out bytes.Buffer
+	err := pveCmd([]string{"remote", "add", "badlab", "--kind", "standalone", "--endpoint", endpoint, "--image-storage", "local-lvm", "--image-vmids", "9000-4294967296"},
+		strings.NewReader(""), func(string) ([]byte, error) { t.Fatal("asked although the scope is invalid"); return nil, nil }, &out)
+	if !errors.Is(err, executor.ErrPveImageScopeInvalid) {
+		t.Fatalf("invalid scope: %v", err)
+	}
+	if _, ok, _ := pveTestDB(t, dir).GetRemote("badlab"); ok {
+		t.Fatal("remote stored with an invalid scope")
+	}
+	err = pveCmd([]string{"remote", "add", "testlab", "--kind", "standalone", "--endpoint", endpoint, "--image-storage", "local-lvm", "--image-storage", "local", "--image-vmids", "9000-9099"},
+		strings.NewReader(pin+"\n"), pveTestAsk(t), &out)
+	if err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	rm, ok := pvePeekRemote(t, dir)
+	if !ok || rm.ImagePrepare.String() != "storages=local,local-lvm vmids=9000-9099" {
+		t.Fatalf("stored scope: %+v", rm.ImagePrepare)
+	}
+	if !strings.Contains(out.String(), "image preparation storages=local,local-lvm vmids=9000-9099") {
+		t.Fatalf("add output: %s", out.String())
+	}
+}
+
+// TestPveRemoteImagePrepareCommand enables, narrows and turns off the
+// scope of an existing remote; it needs a typed 'yes', refuses mixed or
+// missing arguments, and list shows the scope.
+func TestPveRemoteImagePrepareCommand(t *testing.T) {
+	dir := pveTestDataDir(t)
+	endpoint, pin := pvePinningServer(t, pveSelfSignedCert(t))
+	var out bytes.Buffer
+	if err := pveCmd([]string{"remote", "add", "testlab", "--kind", "standalone", "--endpoint", endpoint},
+		strings.NewReader(pin+"\n"), pveTestAsk(t), &out); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	if rm, ok := pvePeekRemote(t, dir); !ok || rm.ImagePrepare.Enabled() {
+		t.Fatalf("new remote not off: %+v", rm.ImagePrepare)
+	}
+	for _, args := range [][]string{
+		{"remote", "image-prepare", "testlab"},
+		{"remote", "image-prepare", "testlab", "--off", "--storage", "local-lvm", "--vmids", "9000-9099"},
+		{"remote", "image-prepare", "testlab", "--storage", "local-lvm"},
+		{"remote", "image-prepare", "--off"},
+		{"remote", "image-prepare", "testlab", "--storage", "local-lvm", "--vmids", "1-4294967296"},
+	} {
+		if err := pveCmd(args, strings.NewReader("yes\n"), pveTestAsk(t), &out); err == nil {
+			t.Fatalf("%v accepted", args)
+		}
+	}
+	enable := []string{"remote", "image-prepare", "testlab", "--storage", "local-lvm", "--vmids", "9000-9099"}
+	if err := pveCmd(enable, strings.NewReader("no\n"), pveTestAsk(t), &out); err == nil {
+		t.Fatal("accepted a 'no' confirmation")
+	}
+	if rm, _ := pvePeekRemote(t, dir); rm.ImagePrepare.Enabled() {
+		t.Fatalf("scope changed although not confirmed: %+v", rm.ImagePrepare)
+	}
+	if err := pveCmd(enable, strings.NewReader("yes\n"), pveTestAsk(t), &out); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	if rm, _ := pvePeekRemote(t, dir); rm.ImagePrepare.String() != "storages=local-lvm vmids=9000-9099" {
+		t.Fatalf("enabled scope: %+v", rm.ImagePrepare)
+	}
+	var listOut bytes.Buffer
+	if err := pveCmd([]string{"remote", "list"}, strings.NewReader(""), pveTestAsk(t), &listOut); err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if !strings.Contains(listOut.String(), "IMAGE PREPARATION") || !strings.Contains(listOut.String(), "storages=local-lvm vmids=9000-9099") {
+		t.Fatalf("list output: %s", listOut.String())
+	}
+	// No action token: turning it off needs no check.
+	if err := pveCmd([]string{"remote", "image-prepare", "testlab", "--off"}, strings.NewReader("yes\n"), pveTestAsk(t), &out); err != nil {
+		t.Fatalf("off: %v", err)
+	}
+	if rm, _ := pvePeekRemote(t, dir); rm.ImagePrepare.Enabled() {
+		t.Fatalf("scope still on: %+v", rm.ImagePrepare)
+	}
+	changes, err := pveTestDB(t, dir).RemoteChanges("testlab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trail []string
+	for _, c := range changes {
+		if c.ChangeType == executordb.ChangeImagePrepare {
+			trail = append(trail, c.Detail)
+			if !strings.Contains(c.Actor, "uid") {
+				t.Fatalf("actor %q is not the admin UID", c.Actor)
+			}
+		}
+	}
+	if strings.Join(trail, "|") != "image_prepare=storages=local-lvm vmids=9000-9099 (was off)|image_prepare=off (was storages=local-lvm vmids=9000-9099)" {
+		t.Fatalf("trail: %q", trail)
+	}
+}

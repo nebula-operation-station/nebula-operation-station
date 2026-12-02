@@ -537,6 +537,8 @@ service ExecutorService {
   rpc ListPVEAdminRemotes(ListPVEAdminRemotesRequest) returns (ListPVEAdminRemotesResponse);
   // Records where a remote is (onsite or offsite). Unset means unknown;
   // node reboot refuses an offsite or unset remote (ADR 0006 P2-01).
+  // With image_prepare instead of a site it sets the remote's image
+  // preparation scope (spec 06 v23-06-03): admin-set remote metadata.
   rpc SetPVERemoteSite(SetPVERemoteSiteRequest) returns (SetPVERemoteSiteResponse);
   // Proposes a HIGH permit bound to current trust, endpoints and credentials.
   rpc ProposePVERepin(ProposePVERepinRequest) returns (ProposePVERepinResponse);
@@ -2594,6 +2596,21 @@ message PVEAdminRemote {
   int64 updated_at_unix = 12;
   // site is "onsite", "offsite" or empty (not set by the admin).
   string site = 13;
+  // image_prepare is the action token's image preparation scope; unset
+  // or empty means off.
+  PVEImagePrepareScope image_prepare = 14;
+}
+
+// PVEImagePrepareScope is the per-remote scope of the PVE action token's
+// image preparation extension (spec 06 v23-06-03). All fields empty means
+// off. When on: 1 to 16 storage IDs and a template pool and/or a VMID
+// range. VMIDs above 4294967295 (the 32-bit range of the /vms/<vmid> ACL
+// check) are refused.
+message PVEImagePrepareScope {
+  repeated string storages = 1;
+  string pool = 2;
+  uint64 min_vmid = 3;
+  uint64 max_vmid = 4;
 }
 
 message AddPVERemoteRequest {
@@ -2607,6 +2624,9 @@ message AddPVERemoteRequest {
   // ca_pem: see ProbePVERemoteRequest.ca_pem. Its fingerprint is the pin
   // the admin confirms; the executor keeps it in the vault.
   bytes ca_pem = 8;
+  // image_prepare optionally enables the image preparation scope; the
+  // action token is checked against it. Unset: off.
+  PVEImagePrepareScope image_prepare = 9;
 }
 
 message RotatePVETokenRequest {
@@ -2623,8 +2643,13 @@ message ListPVEAdminRemotesRequest {}
 
 message SetPVERemoteSiteRequest {
   string remote_id = 1;
-  // site is "onsite" or "offsite".
+  // site is "onsite" or "offsite". Empty when image_prepare is set.
   string site = 2;
+  // image_prepare, when present, replaces the remote's image preparation
+  // scope instead of setting the site (an empty message turns it off).
+  // Exactly one of site and image_prepare is given. A narrowed scope
+  // re-checks the action token and withdraws it if it no longer fits.
+  PVEImagePrepareScope image_prepare = 3;
 }
 
 message SetPVERemoteSiteResponse {

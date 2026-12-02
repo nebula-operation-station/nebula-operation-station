@@ -588,6 +588,8 @@ type ExecutorServiceClient interface {
 	ListPVEAdminRemotes(ctx context.Context, in *ListPVEAdminRemotesRequest, opts ...grpc.CallOption) (*ListPVEAdminRemotesResponse, error)
 	// Records where a remote is (onsite or offsite). Unset means unknown;
 	// node reboot refuses an offsite or unset remote (ADR 0006 P2-01).
+	// With image_prepare instead of a site it sets the remote's image
+	// preparation scope (spec 06 v23-06-03): admin-set remote metadata.
 	SetPVERemoteSite(ctx context.Context, in *SetPVERemoteSiteRequest, opts ...grpc.CallOption) (*SetPVERemoteSiteResponse, error)
 	// Proposes a HIGH permit bound to current trust, endpoints and credentials.
 	ProposePVERepin(ctx context.Context, in *ProposePVERepinRequest, opts ...grpc.CallOption) (*ProposePVERepinResponse, error)
@@ -2679,6 +2681,8 @@ type ExecutorServiceServer interface {
 	ListPVEAdminRemotes(context.Context, *ListPVEAdminRemotesRequest) (*ListPVEAdminRemotesResponse, error)
 	// Records where a remote is (onsite or offsite). Unset means unknown;
 	// node reboot refuses an offsite or unset remote (ADR 0006 P2-01).
+	// With image_prepare instead of a site it sets the remote's image
+	// preparation scope (spec 06 v23-06-03): admin-set remote metadata.
 	SetPVERemoteSite(context.Context, *SetPVERemoteSiteRequest) (*SetPVERemoteSiteResponse, error)
 	// Proposes a HIGH permit bound to current trust, endpoints and credentials.
 	ProposePVERepin(context.Context, *ProposePVERepinRequest) (*ProposePVERepinResponse, error)
