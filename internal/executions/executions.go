@@ -133,6 +133,9 @@ type Service struct {
 	// of one call is not overwritten or cleared by another while the
 	// executor answers (spec 07 v29-07-01).
 	rejectMu sync.Mutex
+	// rejections are the executor's refusals of scheduled lease runs
+	// (backoff, log throttle and the LeaseRejections view).
+	rejections leaseRejections
 
 	mu      sync.Mutex
 	running map[string]bool // executions with a dispatcher in this process
