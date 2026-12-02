@@ -353,6 +353,11 @@ func (s *Service) RunDueReadGrants(ctx context.Context) {
 		return
 	}
 	leases := ordinaryLeases(r.GetGrants(), s.now(), s.storedLeaseParams(ctx, r.GetGrants()))
+	active := make(map[string]bool, len(leases))
+	for _, l := range leases {
+		active[l.id] = true
+	}
+	s.rejections.prune(active)
 	if len(leases) == 0 {
 		return
 	}
@@ -437,6 +442,10 @@ func (s *Service) runLease(ctx context.Context, exec readGrantRunner, l ordinary
 					continue
 				}
 			}
+			// A refused action is asked again with backoff, not every tick.
+			if s.rejections.wait(l.id, a.ID, t.HostID, s.now()) {
+				continue
+			}
 			ok, err := s.runLeaseAction(ctx, exec, l, la, t, ref)
 			if a.ID == imageLeaseInspectAction {
 				inspected = ok
@@ -516,6 +525,9 @@ func (s *Service) runLeaseAction(ctx context.Context, exec readGrantRunner, l or
 	code := status.Code(err)
 	switch {
 	case code == codes.OK:
+		if s.rejections.accepted(l.id, a.ID, t.HostID) {
+			s.log.Info("read lease run accepted again", "grant", l.id, "action", a.ID)
+		}
 		if a.ID == permit.FimScanActionID {
 			// The executor answers once the durable job is started, not when
 			// it ends: the run is stored as running until collectLeaseJobs
@@ -536,7 +548,17 @@ func (s *Service) runLeaseAction(ctx context.Context, exec readGrantRunner, l or
 		code == codes.PermissionDenied && strings.HasPrefix(status.Convert(err).Message(), string(permit.CodeLeaseInactive)):
 		s.log.Info("read lease inactive", "grant", l.id, "error", refusal(err))
 		return false, errStopLease
-	case leaseRefusalIsLock(err), code == codes.Unavailable, code == codes.Unimplemented,
+	case leaseRefusalIsLock(err):
+		// Recorded for the pages and logged once per hour, but asked again
+		// on every tick: one call per tick, and runs resume right after
+		// `nebula unlock`.
+		now := s.now()
+		s.rejections.refused(l.id, a.ID, t.HostID, executorLockedCode, now, false)
+		if log, n := s.rejections.shouldLog(l.id, a.ID, executorLockedCode, now); log {
+			s.log.Warn("read lease runs paused", "grant", l.id, "action", a.ID, "error", refusal(err), "suppressed", n)
+		}
+		return false, errStopLeases
+	case code == codes.Unavailable, code == codes.Unimplemented,
 		code == codes.DeadlineExceeded, code == codes.Canceled:
 		s.log.Warn("read lease runs paused", "grant", l.id, "error", refusal(err))
 		return false, errStopLeases
@@ -546,7 +568,14 @@ func (s *Service) runLeaseAction(ctx context.Context, exec readGrantRunner, l or
 		s.log.Warn("read lease target refused", "grant", l.id, "host", t.HostID, "error", refusal(err))
 		return false, errSkipTarget
 	default:
-		s.log.Warn("read lease run refused", "grant", l.id, "action", a.ID, "host", t.HostID, "error", refusal(err))
+		// Not covered, artifact or risk changed: the same refusal comes back
+		// on every run until the lease is renewed, so it is asked again with
+		// backoff (up to hourly) and logged once per hour per lease action.
+		now, rc := s.now(), rejectionCode(err)
+		s.rejections.refused(l.id, a.ID, t.HostID, rc, now, true)
+		if log, n := s.rejections.shouldLog(l.id, a.ID, rc, now); log {
+			s.log.Warn("read lease run refused", "grant", l.id, "action", a.ID, "host", t.HostID, "error", refusal(err), "suppressed", n)
+		}
 		return false, errSkipRun
 	}
 }
