@@ -46,6 +46,10 @@ History:
   retention, no export and no backup (previously the log aggregates were
   shown only on admin pages of this ADR, and the traffic-map overlay of D8
   carried reachability and reputation hits only). Status unchanged.
+- 2026-12-02: review fix round 1 (ticket ns-tm01f1): the amendment states
+  that layer edges keep allowed, denied and threat aggregates apart and
+  that layer data falls under the ADR 0009 D7 caps and truncation rule
+  (previously not stated). No new decision.
 
 ## Context
 
@@ -705,6 +709,20 @@ stays in force and is not weakened by the layer. In detail:
   firewall logged; in the flat lab network most internal traffic never
   crosses the firewall, so a missing firewall edge never means "no
   traffic". `incomplete` hours are marked as such in the layer.
+- **Allowed, denied and threat kept apart.** The layer keeps the
+  `action` of the aggregate key and the traffic/threat split of this
+  section: an edge or edge detail states whether its aggregates were
+  allowed or denied, and threat aggregates are labelled as threats, by
+  text label and not by colour alone. A denied-only key is never drawn
+  or described like an established connection, and denied sessions and
+  bytes are never added to allowed ones.
+- **Bounded like the map.** Layer data in the map model is subject to the
+  caps of ADR 0009 D7 (per-node edge counts, map API response size; the
+  "Internet/extern" node and the external-address lists of edge details
+  included). Where a cap cuts layer data, the model and the layer say so
+  with the dropped count ("a truncated model says so"), never silently;
+  the per-hour key cap above and its `incomplete` marking stay in force
+  beside these caps.
 - Rendering follows ADR 0009 D4 (sandboxed renderer, text only) and
   spec 09 for every log-derived string.
 

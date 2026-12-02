@@ -1,7 +1,19 @@
 # ADR 0009: Traffic map, observed endpoints and software symbols
 
-Status: proposed, 2026-11-04. Awaiting the maintainer's decision on the open
+Status: proposed, 2026-11-04; D1 decided 2026-12-01 (the "Firewall layer"
+paragraph of D1 only, maintainer decision recorded in ADR 0012 D5
+"Amendment 2026-12-01"). Awaiting the maintainer's decision on the open
 questions below; do not merge before that discussion.
+
+History:
+
+- 2026-11-04: first draft, status proposed.
+- amended 2026-12-01: the hourly firewall log aggregates of ADR 0012 D5
+  may appear as a separate, switchable, admin-only "Firewall" layer
+  (D1 "Firewall layer"), not a fourth tier, with the ADR 0012 D5
+  retention, no export and no backup (previously the traffic map had no
+  firewall-log data). Recorded 2026-12-02 (ticket ns-tm01). Status
+  otherwise unchanged (previously: proposed, 2026-11-04).
 
 ## Context
 
