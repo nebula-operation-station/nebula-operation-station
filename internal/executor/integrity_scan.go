@@ -16,6 +16,7 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executordb"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/fimretain"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/fimscan"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/hostrun"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/permit"
 )
 
@@ -46,6 +47,7 @@ const (
 	fimReasonInvalidDocument fimIntakeReason = "invalid_document"
 	fimReasonParseAborted    fimIntakeReason = "parse_aborted"
 	fimReasonExitStatus      fimIntakeReason = "exit_status"
+	fimReasonRunClass        fimIntakeReason = "run_not_successful"
 	fimReasonTransportLimit  fimIntakeReason = "transport_limit"
 	fimReasonNoOptions       fimIntakeReason = "no_frozen_options"
 	fimReasonKeyInvalid      fimIntakeReason = "fim_key_invalid"
@@ -58,7 +60,7 @@ const (
 )
 
 // errFimNoOptions means a fim.scan run has no usable frozen mode or
-// profile (a run recorded before migration 0030, or a damaged row).
+// profile (a run recorded before migration 0031, or a damaged row).
 var errFimNoOptions = errors.New("fim.scan run has no frozen mode and profile")
 
 // fimRetainMu serializes reading, merging and writing retained sets, so an
@@ -180,15 +182,18 @@ type fimIntakeInput struct {
 	res      *fimscan.Result
 	parseErr error
 	noParse  fimIntakeReason
-	// exitCode is the scan script's exit status; truncated reports that
-	// the transport cut the document at its limit.
+	// class is the run's class from the collect (hostrun); exitCode is the
+	// scan script's exit status; truncated reports that the transport cut
+	// the document at its limit.
+	class     string
 	exitCode  int
 	truncated bool
 }
 
 // intakeFimScan decides whether one collected run is complete and, if so,
-// makes its records the host's retained set. An incomplete run changes
-// nothing.
+// makes its records the host's retained set. A run is complete only when
+// the parser, the exit status, the transport and the run's class
+// (hostrun.ClassSuccess) all agree; an incomplete run changes nothing.
 func (s *Service) intakeFimScan(in fimIntakeInput) fimIntakeOutcome {
 	out := fimIntakeOutcome{Mode: fimscan.Mode(in.run.FimMode)}
 	add := func(r fimIntakeReason) {
@@ -207,6 +212,9 @@ func (s *Service) intakeFimScan(in fimIntakeInput) fimIntakeOutcome {
 		for _, r := range in.res.Partial {
 			add(fimIntakeReason(r))
 		}
+	}
+	if in.class != hostrun.ClassSuccess {
+		add(fimReasonRunClass)
 	}
 	if in.exitCode != 0 {
 		add(fimReasonExitStatus)

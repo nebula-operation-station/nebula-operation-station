@@ -22,6 +22,7 @@ import (
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executordb"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/fimscan"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/hostrun"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/permit"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/vault"
 )
@@ -98,11 +99,17 @@ func (e *fimIntakeEnv) nextRun(mode fimscan.Mode) executordb.Run {
 // result to the intake.
 func (e *fimIntakeEnv) intake(t testing.TB, run executordb.Run, doc io.Reader, exitCode int) fimIntakeOutcome {
 	t.Helper()
+	return e.intakeAs(t, run, doc, hostrun.ClassSuccess, exitCode)
+}
+
+// intakeAs is intake with the run class the collect reported.
+func (e *fimIntakeEnv) intakeAs(t testing.TB, run executordb.Run, doc io.Reader, class string, exitCode int) fimIntakeOutcome {
+	t.Helper()
 	opts := fimscan.Options{Profile: fimIntakeProfile(), Mode: fimscan.Mode(run.FimMode), HostKey: e.key}
 	st := startFimScanStream(context.Background(), &opts)
 	_, cerr := io.Copy(st, doc)
 	res, perr := st.finish(cerr)
-	return e.svc.intakeFimScan(fimIntakeInput{run: run, res: res, parseErr: perr, exitCode: exitCode})
+	return e.svc.intakeFimScan(fimIntakeInput{run: run, res: res, parseErr: perr, class: class, exitCode: exitCode})
 }
 
 func (e *fimIntakeEnv) retained(t testing.TB) (executordb.FIMRetainedSet, map[string]executordb.FIMRecord) {
@@ -311,18 +318,18 @@ func TestFimIntakeIncompleteRunReplacesNothing(t *testing.T) {
 		t.Fatalf("a stopped parser blocked the collect: %v", err)
 	}
 	res, perr := st.finish(nil)
-	if o := e.svc.intakeFimScan(fimIntakeInput{run: run, res: res, parseErr: perr}); o.Retained || !slices.Equal(o.Reasons, []fimIntakeReason{fimReasonParseAborted}) {
+	if o := e.svc.intakeFimScan(fimIntakeInput{run: run, res: res, parseErr: perr, class: hostrun.ClassSuccess}); o.Retained || !slices.Equal(o.Reasons, []fimIntakeReason{fimReasonParseAborted}) {
 		t.Fatalf("cancelled parse: %+v", o)
 	}
 	// The transport cut and an unparsable run (no frozen options, an
 	// unusable key) are incomplete too.
 	run = e.nextRun(fimscan.ModeFull)
-	o := e.svc.intakeFimScan(fimIntakeInput{run: run, res: &fimscan.Result{Mode: fimscan.ModeFull, ProfileID: "fim-test-v1"}, truncated: true})
+	o := e.svc.intakeFimScan(fimIntakeInput{run: run, res: &fimscan.Result{Mode: fimscan.ModeFull, ProfileID: "fim-test-v1"}, class: hostrun.ClassSuccess, truncated: true})
 	if o.Retained || !slices.Contains(o.Reasons, fimReasonTransportLimit) {
 		t.Fatalf("transport cut: %+v", o)
 	}
 	for _, r := range []fimIntakeReason{fimReasonNoOptions, fimReasonKeyInvalid} {
-		if o := e.svc.intakeFimScan(fimIntakeInput{run: e.nextRun(fimscan.ModeFull), noParse: r}); o.Retained || !slices.Equal(o.Reasons, []fimIntakeReason{r}) {
+		if o := e.svc.intakeFimScan(fimIntakeInput{run: e.nextRun(fimscan.ModeFull), noParse: r, class: hostrun.ClassSuccess}); o.Retained || !slices.Equal(o.Reasons, []fimIntakeReason{r}) {
 			t.Fatalf("%s: %+v", r, o)
 		}
 	}
@@ -343,6 +350,29 @@ func TestFimIntakeOlderRunReplacesNothing(t *testing.T) {
 	}
 	if set, _ := e.retained(t); set.ExecutionID != newer.ExecutionID {
 		t.Fatalf("set from %s", set.ExecutionID)
+	}
+}
+
+// A run that hostrun did not class as success replaces nothing, even when
+// the parser accepts its document and the exit status is zero: if
+// hostrun's stream check and fimscan.Parse ever disagree, the run is
+// incomplete and its detail does not claim otherwise.
+func TestFimIntakeRunNotClassedSuccessReplacesNothing(t *testing.T) {
+	e := newFimIntakeEnv(t)
+	valid := fimVector(t, "valid.json")
+	requireRetained(t, e.intake(t, e.nextRun(fimscan.ModeFull), strings.NewReader(valid), 0), 11)
+	want, _ := e.retained(t)
+	for _, class := range []string{hostrun.ClassScriptFailed, hostrun.ClassResultMissing, ""} {
+		o := e.intakeAs(t, e.nextRun(fimscan.ModeFull), strings.NewReader(valid), class, 0)
+		if o.Retained || !slices.Equal(o.Reasons, []fimIntakeReason{fimReasonRunClass}) {
+			t.Fatalf("class %q: outcome %+v, want not retained with %q", class, o, fimReasonRunClass)
+		}
+		if d := o.detail(42); strings.Contains(d, "complete:") || !strings.Contains(d, "retained records unchanged") {
+			t.Fatalf("class %q: detail %q", class, d)
+		}
+		if got, _ := e.retained(t); got.ExecutionID != want.ExecutionID || got.Generation != want.Generation {
+			t.Fatalf("class %q replaced the set: %+v", class, got)
+		}
 	}
 }
 

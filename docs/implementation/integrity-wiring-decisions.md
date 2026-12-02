@@ -624,14 +624,15 @@ option 1. Decided by the maintainer on 2026-11-29: `k_host` comes from
 Code: `internal/executor/integrity_scan.go`, `collectFimScan` in
 `internal/executor/durable.go`, `dispatchDurableRead` in
 `internal/executor/schedule.go`, `internal/executordb/integrity_scan.go`,
-migration `0030_fim_retained_records.sql`.
+migration `0031_fim_retained_records.sql` (previously 0030; 0030 is
+`0030_pve_remote_image_prepare.sql` on main).
 
 - **Frozen options:** at dispatch the executor maps the grant's canonical
   parameters to a mode by their hash (only the two pinned documents,
   `permit.FimScan*ParametersHash`, both profile `fim-default-v1`) and stores
   `fim_mode` and `fim_profile` with the run. The collect, also after a
   restart, parses with exactly these and with `k_host`. A run without them
-  (recorded before migration 0030) is collected and reported as
+  (recorded before migration 0031) is collected and reported as
   `no_frozen_options`; it replaces nothing.
 - **Stream:** the collected bytes go through a pipe into `fimscan.Parse`
   while they arrive (`startFimScanStream`); the document is never held
@@ -645,8 +646,10 @@ migration `0030_fim_retained_records.sql`.
   invalid or missing (`ErrFIMKeyInvalid`) is permanent: the run is collected
   and reported as `fim_key_invalid`.
 - **Complete or not:** a run is retained only if the document was accepted,
-  its partial list is empty, the script exited 0 and the transport did not
-  cut it. Anything else replaces nothing and closes the run with the detail
+  its partial list is empty, the script exited 0, the transport did not
+  cut it and hostrun classed the run `success` (a run hostrun classed
+  otherwise is reported as `run_not_successful`, even if the parser
+  accepted its document). Anything else replaces nothing and closes the run with the detail
   "fim-scan run incomplete (<reasons>) ... retained records unchanged" and
   the audit record `fim_scan_incomplete`. Reasons are fixed words (the
   `fimscan.Reason` values, `exit_status`, `invalid_document`, ...); details

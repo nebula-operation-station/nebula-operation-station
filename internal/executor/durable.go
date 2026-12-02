@@ -778,7 +778,7 @@ func (s *Service) collectFimScan(ctx context.Context, c *sshtransport.Client, ru
 	// collects the run again, and retaining the same run twice gives the
 	// same set.
 	outcome := s.intakeFimScan(fimIntakeInput{run: run, res: parsed, parseErr: parseErr, noParse: noParse,
-		exitCode: res.ExitCode, truncated: res.Truncated})
+		class: res.Class, exitCode: res.ExitCode, truncated: res.Truncated})
 	s.auditFimIntake(run, outcome)
 	intake := outcome.detail(res.Bytes)
 	if res.Class == hostrun.ClassSuccess || fin.Detail == "" {
