@@ -55,6 +55,20 @@ History:
   (D7; previously the 30-day rule covered them). The `host` kind may
   list a DNS name in the Address field (D11; previously the field
   allowed IP literals only).
+- 2026-12-02, follow-up to #922, review round 1 (Claude): a compromised
+  reporter could fill the segment cap with silent baseline rows that keep
+  the 365-day retention. Silent windows now have a per-source share per
+  segment (2,048) and, after the source's first complete read, the
+  hourly limit; reaching either, or the segment cap, closes the window
+  incomplete (D4, D7). The segment cap evicts from the segment's top
+  holder like the total cap, and a full segment is a finding (D7;
+  previously counted, not stored, until purge). Each row stores its entry
+  kind and creating window, so the retention exemption no longer depends
+  on flags a re-baseline does not set (D4, D7). Q11 asks whether the
+  exemption should need two sources or an admin confirmation. The seen
+  table's total-limit eviction picks the largest holder that has a stale
+  row (D11; previously undefined when the largest holder had none); the
+  IP literal size is 47 bytes (D11; previously 45); T12 and T13 in order.
 
 ## Context
 
@@ -357,8 +371,10 @@ these kinds:
   the segment list and the segment page: `baseline open` (with start and
   the earliest and latest possible end), `baseline complete` (with the
   closing time) or `baseline incomplete` (with the closing time and the
-  reason: no complete read, or source stale). The segment shows the
-  weakest state of its sources.
+  reason: no complete read, source stale, or one of the baseline limits
+  of D7: source over baseline bound, source over baseline share, source
+  flooding during baseline, segment cap reached during baseline). The
+  segment shows the weakest state of its sources.
 - **Finding "baseline incomplete".** A window that closes incomplete is a
   segment-level finding: listed in the inbox of D9 above the `new` rows,
   counted in the Ops line, and notified once per window as
@@ -444,6 +460,9 @@ these kinds:
   becomes `baseline`, and a new silent window opens per covering source
   under the same rules and the same 7-day bound. Acknowledged rows keep
   their state. This is the only admin action that opens silent windows.
+  A row that a re-baseline turns from `new` into `baseline` keeps its
+  entry kind `new` and its creating window (D7), so it stays under the
+  30-day rule for unconfirmed rows until the admin acknowledges it.
 
 ### D5: Device states and acknowledgement
 
@@ -496,7 +515,12 @@ these kinds:
 - **Store:** new tables in `server.db` (one migration; `internal/serverdb/migrations/`,
   number *verify*), package `internal/segwatchstore` (new):
   segments with rules and watch settings; devices `(segment, MAC)` with
-  state, first and last seen, flags; per-device addresses; per-device
+  state, first and last seen, flags, **entry kind** (`silent`, `late` or
+  `new`: how the row was created, D4) and **creating window** (the ID of
+  the baseline or late window whose source created the row; none for
+  entry kind `new`). Entry kind and creating window are written once at
+  creation and never changed, not by a re-baseline and not by
+  acknowledgement; per-device addresses; per-device
   sources `(source kind, source ID)` with first and last seen; baseline
   windows per `(segment, source)`. Device-supplied text (DHCP hostname,
   LLDP system name of the port neighbor) is stored per source, bounded.
@@ -532,19 +556,30 @@ these kinds:
   expired" with the time of the last expiry, shown in the inbox for 30
   days, so the finding does not vanish without trace.
 - **Rows from a complete silent baseline keep the 365-day retention.**
-  The 30-day rule above does not apply to a row in state `baseline` that
-  a silent window created and that closed **complete**. Such a row has
-  neither the flag `unconfirmed baseline` nor the flag `late`. A
-  complete window is the accepted state of the segment (D4). Expiring it
-  after 30 days would turn every device that is offline for a month (a
-  seasonal device, a spare) into a `new` finding when it returns.
+  The 30-day rule above does not apply to a row for which all of these
+  hold, checked from stored columns only: state `baseline`, entry kind
+  `silent`, neither the flag `unconfirmed baseline` nor the flag `late`,
+  and its creating window closed **complete**. A complete window is the
+  accepted state of the segment (D4). Expiring such a row after 30 days
+  would turn every device that is offline for a month (a seasonal
+  device, a spare) into a `new` finding when it returns.
   - Rows flagged `unconfirmed baseline` or `late` keep the 30-day rule.
     Clearing the flag by acknowledgement (D5) moves the row to the
     365-day retention like every acknowledged row.
+  - A row with entry kind `new` or `late` never gets the exemption, even
+    when a re-baseline has turned it into `baseline` (D4).
   - The exemption covers retention only. These rows still count as
-    single-source unconfirmed for `MaxBaselinePerSource` and for the
-    top-holder eviction at the total cap (below). A flood inside a
-    silent window therefore stays bounded by those limits and the purge.
+    single-source unconfirmed for `MaxBaselinePerSource`, for the
+    baseline share per segment and for the top-holder eviction at the
+    segment cap and at the total cap (below).
+  - **Baseline limits inside a silent window.** A flood inside a silent
+    window (first enable or re-baseline) is bounded by the baseline
+    limits below. Reaching any of them closes the window **incomplete**,
+    so its rows get the flag `unconfirmed baseline`, the 30-day rule and
+    the finding of D4 instead of a year of silent retention. A compromised
+    reporter can therefore place at most 2,048 rows that keep 365 days in
+    one segment, half of the segment cap, and those rows are the first to
+    go when another source needs room (segment cap, below).
 - **Limits** (named constants next to the store code):
 
   | Limit | Value |
@@ -559,6 +594,8 @@ these kinds:
   | New-entered unconfirmed rows per source and segment (share of the segment cap) | 1,024 (25 % of 4,096) |
   | New-entered unconfirmed rows per source across all segments | 4,096 |
   | Baseline rows (silent and `late`) per source across all segments | 8,192 |
+  | Single-source baseline rows per source and segment in one window (`MaxBaselinePerSourceSegment`, share of the segment cap) | 2,048 (50 % of 4,096) |
+  | Baseline rows per source and segment per hour, after the source's first complete read in the window | 256 |
 
 - **Which rows count.** A row is *single-source unconfirmed* while it was
   never acknowledged and only one `(source kind, source ID)` reported it.
@@ -574,16 +611,54 @@ these kinds:
   `internal/netdevcontract/limits.go:51-55`): further baseline sightings
   of that source are counted, not stored, and each of its open windows
   closes **incomplete** with the reason "source over baseline bound"
-  (finding of D4). Baseline rows are also bounded by the segment cap and
-  the 7-day window, and they stay visible (`unconfirmed baseline` group
-  or `late` finding, D4). Rows from an incomplete or late window expire
-  after 30 days (above); rows from a complete silent window keep the
-  365-day retention (above).
-- **Over the segment cap** the segment is marked `capped`: further new
-  MACs in it are counted, not stored, and the page says so; one
-  notification `segwatch.limit_reached` per segment and episode. A source
-  that hits the hourly limit is marked `flooding` for that segment and
-  its further new sightings there in that hour are counted, not stored.
+  (finding of D4). Baseline rows are also bounded per window, segment and
+  source:
+  - **Baseline share.** At most **2,048** single-source baseline rows of
+    one source in one segment per window (`MaxBaselinePerSourceSegment`).
+    Further baseline sightings of that source in that segment are
+    counted, not stored, and its window closes **incomplete** with the
+    reason "source over baseline share".
+  - **Baseline hourly limit.** The source's reads up to and including
+    its first complete read in the window land without an hourly limit,
+    so a legitimate table arrives in one piece. After that read, rows it
+    creates in the window count against the hourly limit of 256 per
+    segment. Reaching it marks the source `flooding` for that segment
+    (flood finding, below), its further baseline sightings there are
+    counted, not stored, and its window closes **incomplete** with the
+    reason "source flooding during baseline".
+  - **Segment cap during a window.** When the segment reaches its cap
+    while windows are open, every open window of that segment closes
+    **incomplete** with the reason "segment cap reached during baseline".
+  - These limits close a window early; the 24-hour minimum (D4) does not
+    hold the window open after such a close. Rows the source creates
+    later are `new` and fall under the flood limits. A source that
+    legitimately sees more than 2,048 devices alone in one segment
+    therefore gets an incomplete baseline for the admin to review (D4).
+
+  Baseline rows stay visible (`unconfirmed baseline` group or `late`
+  finding, D4). Rows from an incomplete or late window expire after 30
+  days (above); rows from a complete silent window keep the 365-day
+  retention (above).
+- **Over the segment cap (4,096 devices)** the segment is not silently
+  full. The source holding the most single-source unconfirmed rows in
+  that segment (any entry kind, including rows of a complete silent
+  baseline; ties broken by the oldest coverage record) is the segment's
+  *top holder*: it is marked `flooding` for that segment, and to admit a
+  new row from another source the store deletes the top holder's
+  single-source unconfirmed row in that segment with the oldest last
+  sighting (`baseline` rows before `new` rows; a deleted `new` row is
+  added to the "unacknowledged devices expired" counter, above). This
+  repeats per admitted row, re-evaluating the top holder each time. A
+  sighting from the top holder itself, or a sighting when no source holds
+  a single-source unconfirmed row in the segment, is counted, not
+  stored; only then is the segment marked `capped`. Reaching the segment
+  cap is a segment-level finding "segment full" (inbox and Ops line,
+  naming the top holder from NOS records) with one notification
+  `segwatch.limit_reached` per segment and episode; the page shows the
+  counts of evicted and refused rows. A device of the top holder that
+  returns after eviction is `new` again. A source that hits the hourly
+  limit is marked `flooding` for that segment and its further new
+  sightings there in that hour are counted, not stored.
 - **Per-source share.** New-entered single-source unconfirmed rows of one
   source count against its share of the segment: at most **1,024**
   (`MaxUnconfirmedPerSource`, a quarter of the segment cap). A source at
@@ -643,7 +718,9 @@ these kinds:
   purging sources or by re-baselining (D4); neither deletes acknowledged
   rows. This bounds a compromised host or an attacker who sprays random
   MACs (T1): the per-source share and the bound across segments keep room
-  for the other sources, the total cap throttles only the top holder, the
+  for the other sources, the baseline limits keep a silent window from
+  filling a segment for a year, the segment cap and the total cap
+  throttle only the top holder, the
   findings make the flood visible, the purge removes its rows at once, and
   the 30-day retention removes them anyway.
 - **Backup:** the tables are part of `server.db` and therefore of the
@@ -709,7 +786,8 @@ Options checked against the code:
   state `new`. The top of the page lists all `new` rows across segments
   as the inbox, preceded by the segment-level findings "baseline
   incomplete" and "N devices first reported by late source <source>"
-  (D4), "source <source> flooding" and "device store full" (D7),
+  (D4), "source <source> flooding", "segment full" and "device store
+  full" (D7),
   "interface spans segments" (D2), the group of `unconfirmed baseline`
   rows (D4) and the "unacknowledged devices expired" counters (D7).
 - The **Ops tab** gets one deterministic, server-rendered line: "N new
@@ -858,11 +936,15 @@ renders from that seen table. Sources:
     of another object. A hostile device can therefore only push out its
     own old rows and holds at most 64 rows.
   - **Total limit reached.** To record a new row when the table holds
-    16,384, the job deletes the oldest stale row of the object that
-    holds the most rows. Ties go to `netdev-reported` before every other
-    kind, then to the oldest `last listed`. It repeats this per new row.
-    When no stale row exists anywhere, the new row is counted, not
-    stored.
+    16,384, the job considers only objects that hold at least one stale
+    row. Among them it picks the object that holds the most rows (all
+    its rows counted, current and stale), and deletes that object's
+    stale row with the oldest `last listed`. Ties between objects go to
+    `netdev-reported` before every other kind, then to the object whose
+    oldest stale row has the oldest `last listed`. An object without a
+    stale row is never picked, however many rows it holds. It repeats
+    this per new row. When no object holds a stale row, the new row is
+    counted, not stored.
   - **Finding.** Each eviction or refused row counts per object. The
     directory page shows a finding at the top: "address limit reached
     for <object>" (per-object limit) or "address directory full" (total
@@ -876,7 +958,8 @@ renders from that seen table. Sources:
     address.
   - **Size.** One row holds the kind (≤ 16 bytes), the object ID
     (≤ 64 bytes, *verify* the longest ID among the kinds), the address
-    (≤ 45 bytes for an IP literal with port; ≤ 253 bytes for a `host`
+    (≤ 47 bytes for an IP literal with port: `[`, a 39-byte IPv6
+    address, `]:` and a 5-digit port; ≤ 253 bytes for a `host`
     DNS name) and two timestamps. With the SQLite primary-key index on
     `(kind, object, address)`, which stores the key a second time, a row
     takes at most about 1 KiB and typically about 250 bytes. The table
@@ -987,7 +1070,7 @@ renders from that seen table. Sources:
 
 | # | Threat | Mitigation |
 | --- | --- | --- |
-| T1 | A compromised host or an attacker on a segment sprays random MACs (neighbor table, switch CAM) to flood findings and notifications | Per-source hourly limit, per-source share of 1,024 new-entered unconfirmed rows per segment and bound of 4,096 across all segments, all with the `flooding` mark; separate per-source baseline bound of 8,192; flood finding and `segwatch.source_flood`; admin source purge and pause with audit; 30-day retention for unconfirmed single-source rows (rows of a complete silent baseline keep 365 days but stay under the baseline bound and top-holder eviction); per-segment cap with `capped`; total cap that throttles and evicts only the top holder and caps only the segment of a refused sighting; notification limit, burst rule and digest (D7, D10). Residual: one compromised reporter can still fill its share and bound and hide new devices it alone would have reported, until the admin purges or pauses it; other sources and segments stay open |
+| T1 | A compromised host or an attacker on a segment sprays random MACs (neighbor table, switch CAM) to flood findings and notifications | Per-source hourly limit, per-source share of 1,024 new-entered unconfirmed rows per segment and bound of 4,096 across all segments, all with the `flooding` mark; separate per-source baseline bound of 8,192; flood finding and `segwatch.source_flood`; admin source purge and pause with audit; 30-day retention for unconfirmed single-source rows; rows of a complete silent baseline keep 365 days only when the stored entry kind is `silent` and the creating window closed complete; inside silent windows a baseline share of 2,048 per source and segment and, after the source's first complete read, the hourly limit, either of which (or the segment cap) closes the window incomplete with the 30-day rule and a finding; segment cap that evicts from the segment's top holder (baseline rows first), with a "segment full" finding, and caps the segment only when the top holder itself or no single-source unconfirmed row is left; total cap that throttles and evicts only the top holder and caps only the segment of a refused sighting; notification limit, burst rule and digest (D4, D7, D10). Residual: one compromised reporter can still fill its share and bound and hide new devices it alone would have reported, until the admin purges or pauses it; inside a silent window at enable or re-baseline it can place up to 2,048 rows per segment that keep 365 days (all in reads up to its first complete read), which hold half the segment and are evicted first when another source needs room; other sources and segments stay open (Q11) |
 | T2 | An attacker clones the MAC of an acknowledged device | Stated limit: segment watch is not access control and cannot see a clone. Hints only: "MAC on several edge ports", address change history |
 | T3 | Hostile device text (DHCP hostname, LLDP system name) attacks the browser or a chat client | Spec 09: bounded, printable UTF-8, escaped text; never a link; never in a notification (D10) |
 | T4 | A compromised host invents neighbors to make an attacker device look `known` | `known` comes only from NOS objects or an admin, never from a reporter's claim; every sighting shows its source |
@@ -998,8 +1081,8 @@ renders from that seen table. Sources:
 | T9 | Stale or incomplete reads presented as "device removed" | G5, D6 |
 | T10 | New firewall reads expose more than ARP and leases | Typed read, fixed request, reduced contract fields only (D1); same redaction and limits as ADR 0010 |
 | T11 | A compromised server hides new devices or forges acknowledgements | Stated limit: segment watch is advisory and server-side; it grants nothing, so a forged state gains nothing beyond hiding a hint |
-| T13 | A hostile network device rotates its reported management addresses to fill the directory seen table | `MaxSeenPerObject` (64) per `(kind, object)` with eviction of that object's own oldest stale rows, `MaxSeenTotal` (16,384) with eviction from the largest holder (`netdev-reported` first), current rows never evicted, finding on the directory page and warning log (D11). Residual: the device can push out its own stale history |
 | T12 | An admin action (pause, purge, re-enable, rule edit) or a source outage reopens a window in which a new device enters silently as `baseline` | Silent windows only at first enable and on an audited re-baseline; a per-`(segment, source)` coverage record that survives pause, purge, staleness, re-enable and rule edits; sources that first cover an already watched segment get a late window whose rows are flagged `late` with a bundled finding and `segwatch.late_baseline` (D4). Residual: a device that joins inside the first silent window at enable, or inside an admin's re-baseline, is accepted as `baseline` by design |
+| T13 | A hostile network device rotates its reported management addresses to fill the directory seen table | `MaxSeenPerObject` (64) per `(kind, object)` with eviction of that object's own oldest stale rows, `MaxSeenTotal` (16,384) with eviction from the largest holder that has a stale row (`netdev-reported` first), current rows never evicted, finding on the directory page and warning log (D11). Residual: the device can push out its own stale history |
 
 ## Open questions for the maintainer
 
@@ -1030,6 +1113,14 @@ renders from that seen table. Sources:
     closed as incomplete after at most 7 days (proposed), or longer
     minimum (for example 7 days to catch weekly devices) with a longer
     bound?
+11. **Confirming a silent baseline.** Rows of a complete silent window
+    that only one source reported keep the 365-day retention
+    automatically, bounded by the baseline limits of D7 (proposed). Or
+    should they keep it only when at least two sources report the row or
+    the admin confirms the baseline of the segment (one audited action),
+    and otherwise fall under the 30-day rule? The second option changes
+    what "complete" means in D4 and makes every single-source homelab
+    segment depend on an admin action, so it is not proposed here.
 
 ## Implementation steps
 
@@ -1043,7 +1134,7 @@ accepted and the spec revision (SW-02) is merged.
 | SW-02 | Spec revision: segments, device states, retention, limits (spec 03, 12); sighting and directory input rules (spec 09); events `segwatch.*` and daily digest count (spec 13); threat model rows T1–T13; ADR 0016 D11 amendment (Ops line) | `docs/spec/`, `docs/threat-model.md`, `docs/adr/0016-ops-agent.md` | SW-01 accepted | yes |
 | SW-03 | OUI table: generator, embedded reduced table, lookup, `NOTICE` entry | `internal/ouitable/` (new), `NOTICE` (*verify* location) | Q7 | no |
 | SW-04 | Segment model library: rules, mapping order, longest prefix, conflicts, MAC rules (multicast, randomised), `host-if` with host and interface, link-local fallback only within one segment, baseline and late windows with coverage records, state machine; pure, table tests and fuzz | `internal/segwatch/` (new) | SW-02 | no |
-| SW-05 | Store and migration: segments, devices, addresses, sources, baselines with the 7-day bound, coverage records, caps, per-source share and bound across segments counting only new-entered rows, baseline bound per source, total cap with top-holder throttling, source purge and pause, retention prune (365 days, 30 days for unconfirmed single-source rows) with injected time | `internal/segwatchstore/` (new), `internal/serverdb/migrations/` | SW-04 | no |
+| SW-05 | Store and migration: segments, devices, addresses, sources, baselines with the 7-day bound, coverage records, caps, per-source share and bound across segments counting only new-entered rows, baseline bound per source, baseline share and hourly limit per source and segment that close a window incomplete, entry kind and creating window per row, segment cap and total cap with top-holder eviction, source purge and pause, retention prune (365 days, 30 days for unconfirmed single-source rows, exemption only for entry kind `silent` from a complete window) with injected time | `internal/segwatchstore/` (new), `internal/serverdb/migrations/` | SW-04 | no |
 | SW-06 | Ingestion S1 and S2: after `trafficingest` sync and PVE import; source states (host staleness by `HostSourceStaleAfter`, D6), incomplete never removes; export of the `hops.go` NUD and MAC filters without behaviour change | `internal/segwatch/`, `internal/trafficingest/` (export only), `cmd/nebula-server/` (wiring file) | SW-05 | no |
 | SW-07 | Ingestion S3 and S4 from `netdevinventory` current tables (tested with store fixtures; real data after ND-14) | `internal/segwatch/` | SW-05 | no |
 | SW-08 | Page `/network/segments`: suggestions, segment editor, device lists, filters, acknowledgement with audit, baseline and flood findings, source purge and pause with audit, 403 for non-admins | `internal/web/ui/`, templates, `cmd/nebula-server/` | SW-06 | no |
@@ -1054,7 +1145,7 @@ accepted and the spec revision (SW-02) is merged.
 | SW-13 | Directory store and migration: manual rows, auto-row seen table with `MaxSeenPerObject` and `MaxSeenTotal` and stale-first eviction, validation (URL, credential query tokens and suffixes, text patterns, lengths, `host` DNS names) | `internal/mgmtdir/` (new), `internal/serverdb/migrations/` | SW-02 | no |
 | SW-14 | Directory auto sources and the refresh job `mgmtdir.Refresh` (sole writer of the seen table; the page GET writes nothing): netdev registry, hosts, IPAM, NOS; seen-limit finding and warning log; PVE only if readable without a protected change (else a follow-up note) | `internal/mgmtdir/`, `cmd/nebula-server/` | SW-13 | no |
 | SW-15 | Directory page `/network/addresses`: table, conflicts, stale, suggestions from LLDP, edit forms with audit, safe links | `internal/web/ui/`, templates | SW-14 | no |
-| SW-16 | Security and browser tests: MAC flood caps, per-source share and bound across segments, total cap throttling only the top holder, no silent baseline after pause, purge or re-enable, hostile DHCP and LLDP names, a device rotating its management addresses against the seen table limits, URL schemes, user info, credential query keys (tokens and suffixes), 403 for non-admins, no device text in notifications, vendor names limited to the D8 character set | `test/security/`, `test/browser/` | SW-08, SW-09, SW-15 | yes |
+| SW-16 | Security and browser tests: MAC flood caps, per-source share and bound across segments, a MAC spray inside a silent window at enable and at re-baseline (baseline share, hourly limit, window closes incomplete, no 365-day rows beyond the share, segment cap evicting from the top holder), total cap throttling only the top holder, no silent baseline after pause, purge or re-enable, hostile DHCP and LLDP names, a device rotating its management addresses against the seen table limits, URL schemes, user info, credential query keys (tokens and suffixes), 403 for non-admins, no device text in notifications, vendor names limited to the D8 character set | `test/security/`, `test/browser/` | SW-08, SW-09, SW-15 | yes |
 | SW-17 | Operator documentation and handbook (English and German) | `docs/operator/`, `docs/handbook/` | SW-08, SW-15 | no |
 
 SW-03, SW-04 and SW-13 have no dependency on each other and can run in
