@@ -69,6 +69,14 @@ History:
   table's total-limit eviction picks the largest holder that has a stale
   row (D11; previously undefined when the largest holder had none); the
   IP literal size is 47 bytes (D11; previously 45); T12 and T13 in order.
+- 2026-12-02, follow-up to #922, review round 2 (Claude): the segment cap
+  and the total cap choose the top holder and evict only by rows that
+  entered as `new`; `silent` and `late` rows never count and are never
+  evicted (D7, T1; previously every single-source unconfirmed row
+  counted, baseline rows were evicted first, and an honest switch with a
+  large baseline became the top holder). The top holder's `flooding` mark
+  lasts only while it is top holder at the cap. Q12 asks whether the cap
+  should evict baseline rows in some form.
 
 ## Context
 
@@ -569,17 +577,20 @@ these kinds:
   - A row with entry kind `new` or `late` never gets the exemption, even
     when a re-baseline has turned it into `baseline` (D4).
   - The exemption covers retention only. These rows still count as
-    single-source unconfirmed for `MaxBaselinePerSource`, for the
-    baseline share per segment and for the top-holder eviction at the
-    segment cap and at the total cap (below).
+    single-source unconfirmed for `MaxBaselinePerSource` and for the
+    baseline share per segment. Like every `silent` or `late` row they
+    are not evictable at the segment cap or the total cap (below; Q12).
   - **Baseline limits inside a silent window.** A flood inside a silent
     window (first enable or re-baseline) is bounded by the baseline
     limits below. Reaching any of them closes the window **incomplete**,
     so its rows get the flag `unconfirmed baseline`, the 30-day rule and
     the finding of D4 instead of a year of silent retention. A compromised
     reporter can therefore place at most 2,048 rows that keep 365 days in
-    one segment, half of the segment cap, and those rows are the first to
-    go when another source needs room (segment cap, below).
+    one segment, half of the segment cap. The segment cap does not evict
+    them (below), so they hold that room until the admin purges the
+    source (the "segment full" finding shows the per-source baseline
+    counts) or acknowledges them; Q12 asks whether the cap should evict
+    them instead.
 - **Limits** (named constants next to the store code):
 
   | Limit | Value |
@@ -640,23 +651,38 @@ these kinds:
   days (above); rows from a complete silent window keep the 365-day
   retention (above).
 - **Over the segment cap (4,096 devices)** the segment is not silently
-  full. The source holding the most single-source unconfirmed rows in
-  that segment (any entry kind, including rows of a complete silent
-  baseline; ties broken by the oldest coverage record) is the segment's
-  *top holder*: it is marked `flooding` for that segment, and to admit a
-  new row from another source the store deletes the top holder's
-  single-source unconfirmed row in that segment with the oldest last
-  sighting (`baseline` rows before `new` rows; a deleted `new` row is
-  added to the "unacknowledged devices expired" counter, above). This
-  repeats per admitted row, re-evaluating the top holder each time. A
-  sighting from the top holder itself, or a sighting when no source holds
-  a single-source unconfirmed row in the segment, is counted, not
-  stored; only then is the segment marked `capped`. Reaching the segment
-  cap is a segment-level finding "segment full" (inbox and Ops line,
-  naming the top holder from NOS records) with one notification
+  full. Only **evictable rows** take part: single-source unconfirmed
+  rows with entry kind `new` (the rows the flood limits count, above;
+  this includes a `new` row that a re-baseline turned into `baseline`,
+  D4). Rows with entry kind `silent` or `late` are never evictable and
+  never count for the choice below, whatever their window or flags; they
+  are bounded by the baseline limits instead (baseline share, baseline
+  hourly limit, `MaxBaselinePerSource`, above) and leave only by
+  retention, purge or acknowledgement. The source holding the most
+  evictable rows in that segment (ties broken by the oldest coverage
+  record) is the segment's *top holder*: to admit a new row from another
+  source the store deletes the top holder's evictable row in that
+  segment with the oldest last sighting (added to the "unacknowledged
+  devices expired" counter, above). This repeats per admitted row,
+  re-evaluating the top holder each time. A sighting from the top holder
+  itself, or a sighting when no source holds an evictable row in the
+  segment, is counted, not stored; only then is the segment marked
+  `capped`. The top holder is marked `flooding` for that segment only
+  while it is the top holder and the segment is at its cap; the mark ends
+  by itself when either stops holding. A large legitimate baseline
+  therefore never makes a source the top holder: a switch that alone
+  reports most devices of the segment as `silent` rows keeps them, and
+  since each source's evictable rows are bounded by its share (1,024,
+  below), no source gains room by mass. Reaching the segment cap is a
+  segment-level finding "segment full" (inbox and Ops line, naming the
+  top holder from NOS records) with one notification
   `segwatch.limit_reached` per segment and episode; the page shows the
-  counts of evicted and refused rows. A device of the top holder that
-  returns after eviction is `new` again. A source that hits the hourly
+  counts of evicted and refused rows and, per source, its single-source
+  unconfirmed rows split by entry kind, so a source holding a large
+  baseline is visible to the admin even though it is not evicted. A
+  device of the top holder that returns after eviction is `new` again.
+  Whether the cap should also evict `silent` or `late` rows of some
+  source is Q12. A source that hits the hourly
   limit is marked `flooding` for that segment and its further new
   sightings there in that hour are counted, not stored.
 - **Per-source share.** New-entered single-source unconfirmed rows of one
@@ -678,18 +704,19 @@ these kinds:
   with its baseline bound at most 12,288 rows, under a fifth of the total
   cap.
 - **Total cap (65,536 devices).** Reaching it never caps every segment.
-  The source holding the most single-source unconfirmed rows (any entry
-  state; ties broken by the oldest coverage record) is the *top holder*:
-  it is marked `flooding` in every segment, and to admit a new row from
-  another source the store deletes the top holder's single-source
-  unconfirmed row with the oldest last sighting (`baseline` rows before
-  `new` rows; a deleted `new` row is added to the "unacknowledged devices
-  expired" counter of its segment, below). This repeats per admitted row,
-  re-evaluating the top holder each time. Only when **no** source holds a
-  single-source unconfirmed row (every stored row is acknowledged or
-  reported by two or more sources) is a new row refused; then only the
-  segment that received the refused sighting is marked `capped (total)`,
-  and every other segment stays open. Reaching the total cap is a
+  The same evictable rows as at the segment cap (entry kind `new`,
+  single-source unconfirmed; `silent` and `late` rows never count and are
+  never evicted) decide: the source holding the most of them across all
+  segments (ties broken by the oldest coverage record) is the *top
+  holder*. While it is the top holder and the store is at its cap it is
+  marked `flooding` in every segment, and to admit a new row from
+  another source the store deletes the top holder's evictable row with
+  the oldest last sighting (added to the "unacknowledged devices expired"
+  counter of its segment, below). This repeats per admitted row,
+  re-evaluating the top holder each time. Only when **no** source holds
+  an evictable row is a new row refused; then only the segment that
+  received the refused sighting is marked `capped (total)`, and every
+  other segment stays open. Reaching the total cap is a
   segment-independent finding "device store full" (inbox, Ops line) and
   one `segwatch.limit_reached` per episode, naming the top holder from NOS
   records.
@@ -1070,7 +1097,7 @@ renders from that seen table. Sources:
 
 | # | Threat | Mitigation |
 | --- | --- | --- |
-| T1 | A compromised host or an attacker on a segment sprays random MACs (neighbor table, switch CAM) to flood findings and notifications | Per-source hourly limit, per-source share of 1,024 new-entered unconfirmed rows per segment and bound of 4,096 across all segments, all with the `flooding` mark; separate per-source baseline bound of 8,192; flood finding and `segwatch.source_flood`; admin source purge and pause with audit; 30-day retention for unconfirmed single-source rows; rows of a complete silent baseline keep 365 days only when the stored entry kind is `silent` and the creating window closed complete; inside silent windows a baseline share of 2,048 per source and segment and, after the source's first complete read, the hourly limit, either of which (or the segment cap) closes the window incomplete with the 30-day rule and a finding; segment cap that evicts from the segment's top holder (baseline rows first), with a "segment full" finding, and caps the segment only when the top holder itself or no single-source unconfirmed row is left; total cap that throttles and evicts only the top holder and caps only the segment of a refused sighting; notification limit, burst rule and digest (D4, D7, D10). Residual: one compromised reporter can still fill its share and bound and hide new devices it alone would have reported, until the admin purges or pauses it; inside a silent window at enable or re-baseline it can place up to 2,048 rows per segment that keep 365 days (all in reads up to its first complete read), which hold half the segment and are evicted first when another source needs room; other sources and segments stay open (Q11) |
+| T1 | A compromised host or an attacker on a segment sprays random MACs (neighbor table, switch CAM) to flood findings and notifications | Per-source hourly limit, per-source share of 1,024 new-entered unconfirmed rows per segment and bound of 4,096 across all segments, all with the `flooding` mark; separate per-source baseline bound of 8,192; flood finding and `segwatch.source_flood`; admin source purge and pause with audit; 30-day retention for unconfirmed single-source rows; rows of a complete silent baseline keep 365 days only when the stored entry kind is `silent` and the creating window closed complete; inside silent windows a baseline share of 2,048 per source and segment and, after the source's first complete read, the hourly limit, either of which (or the segment cap) closes the window incomplete with the 30-day rule and a finding; segment cap that evicts only rows that entered as `new` from the segment's top holder (chosen by those rows alone, so a large legitimate baseline never makes a source the top holder), with a "segment full" finding showing per-source counts by entry kind, and caps the segment only when the top holder itself or no evictable row is left; total cap that throttles and evicts only the top holder by the same rule and caps only the segment of a refused sighting; notification limit, burst rule and digest (D4, D7, D10). Residual: one compromised reporter can still fill its share and bound and hide new devices it alone would have reported, until the admin purges or pauses it; inside a silent window at enable or re-baseline it can place up to 2,048 rows per segment that keep 365 days (all in reads up to its first complete read), which hold half the segment and are not evicted by the cap until the admin purges the source (Q12); other sources and segments stay open (Q11) |
 | T2 | An attacker clones the MAC of an acknowledged device | Stated limit: segment watch is not access control and cannot see a clone. Hints only: "MAC on several edge ports", address change history |
 | T3 | Hostile device text (DHCP hostname, LLDP system name) attacks the browser or a chat client | Spec 09: bounded, printable UTF-8, escaped text; never a link; never in a notification (D10) |
 | T4 | A compromised host invents neighbors to make an attacker device look `known` | `known` comes only from NOS objects or an admin, never from a reporter's claim; every sighting shows its source |
@@ -1121,6 +1148,16 @@ renders from that seen table. Sources:
     and otherwise fall under the 30-day rule? The second option changes
     what "complete" means in D4 and makes every single-source homelab
     segment depend on an admin action, so it is not proposed here.
+12. **Segment cap and baseline rows.** At the segment cap and the total
+    cap only rows that entered as `new` are evictable; `silent` and
+    `late` rows are never evicted (proposed, D7), so a compromised
+    reporter's baseline of up to 2,048 rows per segment holds that room
+    until the admin purges it. Or should the cap also evict baseline
+    rows, for example only from a source whose baseline in the segment
+    exceeds a fixed share, or only rows from an incomplete or late
+    window? Every such rule must not let a source that reports more
+    devices lose its legitimate baseline (the round-1 rule did, by
+    counting baseline rows for the top holder), so none is proposed here.
 
 ## Implementation steps
 
