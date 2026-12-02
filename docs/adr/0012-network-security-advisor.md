@@ -5,8 +5,11 @@ Status: **Accepted 2026-11-11 (previously Proposed)**. The maintainer
 recommendation; the answers are recorded in "Decisions 2026-11-11" below
 and in the D-sections. Q11 (ND-07 allowlist additions) stays open; until
 it is answered the D2 fail-safe rule applies and NS-04 does not start.
-Amendment 2026-12-01 (firewall layer in the traffic map, D5 and D8) is a
-maintainer decision on an accepted ADR; the status stays Accepted.
+Amendment 2026-12-01 (firewall layer in the traffic map, D5 and D8): the
+layer itself is a maintainer decision on an accepted ADR; its derived
+detail rules and the open questions FW-1 and FW-2 await the maintainer's
+review (previously: the amendment as a whole read as decided); the status
+stays Accepted.
 Tickets: `docs/implementation/network-security.md`.
 
 History:
@@ -50,6 +53,16 @@ History:
   that layer edges keep allowed, denied and threat aggregates apart and
   that layer data falls under the ADR 0009 D7 caps and truncation rule
   (previously not stated). No new decision.
+- 2026-12-02: review fix round 2 (ticket ns-tm01f2): the amendment marks
+  which rules are the maintainer's decision (the layer itself), which are
+  carried over from accepted text and spec 12 v31-12-05, and which are
+  derived and open for review; internal ends only on internal map
+  endpoints, external addresses always fold into "Internet/extern" even
+  when an observed endpoint carries them (previously: "known map
+  endpoints", including external observed endpoints); the layer offers
+  the ADR 0009 D3 windows, no `30d` window (previously: "the full 30
+  days"); open questions FW-1 (matching older internal addresses) and
+  FW-2 (collective node vs. unmapped count) added. No new decision.
 
 ## Context
 
@@ -669,54 +682,102 @@ plane das ein", asked whether the traffic map should get its own
 appear in the traffic map (ADR 0009) as a **separate, switchable layer
 "Firewall"** (previously shown only on the admin pages of this ADR). The
 layer is a view onto this dataset; every rule of this section above
-stays in force and is not weakened by the layer. In detail:
+stays in force and is not weakened by the layer.
 
-- **Admin-only.** The layer and its data are visible to admins only. The
-  server leaves firewall data out of the map model for every other
-  session (filtered on the server, not only hidden in the browser); it is
+**What the decision covers (round 2, ticket ns-tm01f2).** The
+maintainer's answer approves the layer itself: the log aggregates appear
+in the traffic map as their own, switchable "Firewall" layer. It did not
+answer design details. The bullets below therefore carry one of three
+marks (previously all bullets read as part of the decision):
+
+- *[carried over]*: a rule that already holds for this dataset or for the
+  traffic map through accepted text (this section, D8, Q2, ADR 0009 D4 and
+  D7) or the spec revision of #934 (spec 12
+  [v31-12-05](../spec/12-inventory.md#v31-12-05), spec 03
+  [v31-03-03](../spec/03-processes-and-data.md#v31-03-03)); the layer
+  cannot loosen it, so it is not open;
+- *[derived, open for review]*: a design rule this amendment adds to make
+  the layer safe or honest; it is not the maintainer's decision and stays
+  open for the maintainer's review; it never loosens a carried-over rule;
+- *open question*: see "Open questions to the maintainer" below.
+
+In detail:
+
+- **Admin-only** *[carried over: D8, Q2, spec 12 v31-12-05]*. The layer
+  and its data are visible to admins only. The server leaves firewall
+  data out of the map model for every other session (filtered on the server, not only hidden in the browser); it is
   not in the read-only API and gets no API scope. Switching the layer on
   or off changes only the view, never the collection or retention.
-- **Source always labelled "Firewall".** Every edge, count and detail of
-  the layer carries the source "Firewall". Firewall aggregates are not
+- **Source always labelled "Firewall"** *[carried over: spec 12
+  v31-12-05, which words the label "firewall log"]*. Every edge, count
+  and detail of the layer carries the source "Firewall". Firewall aggregates are not
   merged into traffic-map flows or their tiers (ADR 0009 D1, D3), are
   not counted in the traffic-map top connections, and are not copied into
   the traffic store; the layer reads this dataset by reference (as for
   derived evidence above).
-- **Edges only between known map endpoints plus "Internet/extern".** An
-  edge is drawn only between endpoints the map already knows (managed
-  hosts, IPAM assets and observed endpoints of ADR 0009 D2) and one
-  collective node **"Internet/extern"** for all external addresses.
-  External addresses never become nodes of their own. Where an admin
-  sees an external address in an edge detail, it is shown only as
-  precisely as the dataset holds it at that moment (full address up to 7
-  days, then the /24 or /48 prefix; reputation hits as in D6). Firewall
-  log addresses never create observed endpoints, assets or hosts;
-  internal addresses that match no known endpoint are not drawn and are
-  stated as a count, never silently dropped.
-- **Retention stays the dataset's.** The layer shows only what this
-  dataset still holds: **30 days** with the prefix reduction above, not
-  the 21 days of the traffic map (ADR 0009 D3, D7). The layer neither
-  extends the map's 21 days nor shortens or extends the 30 days; pruning
-  of the dataset removes the data from the layer at once.
-- **No export, not in the backup.** No map, CSV, image or API export
+- **No new nodes from log addresses** *[carried over: spec 12
+  v31-12-05]*. Firewall log addresses never create observed endpoints
+  (ADR 0009 D2), assets or hosts.
+- **Internal ends only on internal map endpoints** *[derived, open for
+  review]*. "Internal" and "external" are the classification of spec 03
+  v31-03-03 (external = outside every IPAM network and outside the
+  private and special ranges of D2; every other address internal), the
+  same one that drives the prefix reduction above. A layer edge end is
+  drawn on a map node only for an **internal** address, and only on a
+  managed host, an IPAM asset or an ADR 0009 D2 observed endpoint that is
+  itself internal by that classification (previously: "endpoints the map
+  already knows", which included observed endpoints for external peers
+  seen in host sockets). How an internal address of an older aggregate
+  hour is matched to one of these endpoints is open (question FW-1
+  below); internal addresses that match no endpoint are not drawn and
+  are stated as a count, never silently dropped.
+- **External addresses always fold into "Internet/extern"** *[derived,
+  open for review; see FW-2]*. Every **external** address goes to one
+  collective node **"Internet/extern"**, **even when an ADR 0009 D2
+  observed endpoint, IPAM asset or managed host carries the same
+  address**; a firewall edge never attaches to such a node through an
+  external address, and external addresses never become nodes of their
+  own. Where an admin sees an external address in an edge detail, it is
+  shown only as precisely as the dataset holds it at that moment (full
+  address up to 7 days, then the /24 or /48 prefix, also for an address
+  with a reputation hit, spec 03 v31-03-03; the hit's own record as in
+  D6).
+- **Retention stays the dataset's** *[carried over: Q2, spec 12
+  v31-12-05]*. The layer shows only what this dataset still holds:
+  aggregates of at most **30 days**, with the prefix reduction above; it
+  neither extends the 30 days nor the map's 21 days (ADR 0009 D3, D7),
+  and pruning of the dataset removes the data from the layer at once.
+  **Windows:** the layer offers the map windows of ADR 0009 D3 (`1h`,
+  `24h`, `7d`, `21d`) as fixed in spec 12 v31-12-05; no `30d` window is
+  added (previously: "shows the dataset's full 30 days", which no map
+  window reached). Aggregates between day 21 and day 30 stay visible only
+  on the admin pages of this ADR. A `30d` map window would need a new
+  decision.
+- **No export, not in the backup** *[carried over: D8, Q2]*. No map,
+  CSV, image or API export
   contains firewall-layer data (D8 rule for log-derived evidence
   unchanged); the data stays excluded from the instance backup (Q2).
-- **No action or approval follows from the layer.** It is advisory like
+- **No action or approval follows from the layer** *[carried over: this
+  ADR's advisory rule, spec 12 v31-12-05 "no new authority"]*. It is
+  advisory like
   the rest of this ADR and like map data in ADR 0009: nothing on the layer
   starts or prefills an action, permit, approval, proposal, notification
   or EDL entry. Navigation links to existing views are allowed.
-- **Honest scope.** The layer says that it shows only traffic the
-  firewall logged; in the flat lab network most internal traffic never
-  crosses the firewall, so a missing firewall edge never means "no
-  traffic". `incomplete` hours are marked as such in the layer.
-- **Allowed, denied and threat kept apart.** The layer keeps the
+- **Honest scope** *[derived, open for review; the `incomplete` marking
+  is carried over from spec 12 v31-12-05]*. The layer says that it shows
+  only traffic the firewall logged; in the flat lab network most internal
+  traffic never crosses the firewall, so a missing firewall edge never
+  means "no traffic". `incomplete` hours are marked as such in the layer.
+- **Allowed, denied and threat kept apart** *[carried over: the
+  aggregate keys above, spec 12 v31-12-05]*. The layer keeps the
   `action` of the aggregate key and the traffic/threat split of this
   section: an edge or edge detail states whether its aggregates were
   allowed or denied, and threat aggregates are labelled as threats, by
   text label and not by colour alone. A denied-only key is never drawn
   or described like an established connection, and denied sessions and
   bytes are never added to allowed ones.
-- **Bounded like the map.** Layer data in the map model is subject to the
+- **Bounded like the map** *[carried over: ADR 0009 D7]*. Layer data in
+  the map model is subject to the
   caps of ADR 0009 D7 (per-node edge counts, map API response size; the
   "Internet/extern" node and the external-address lists of edge details
   included). Where a cap cuts layer data, the model and the layer say so
@@ -724,10 +785,38 @@ stays in force and is not weakened by the layer. In detail:
   the per-hour key cap above and its `incomplete` marking stay in force
   beside these caps.
 - Rendering follows ADR 0009 D4 (sandboxed renderer, text only) and
-  spec 09 for every log-derived string.
+  spec 09 for every log-derived string *[carried over]*.
 
-The spec text and the implementation tickets for the layer follow in a
-separate ticket; this amendment changes no code.
+**Open questions to the maintainer (round 2, not decided).**
+
+- **FW-1: matching older internal addresses to endpoints.** An internal
+  address in an aggregate up to 30 days old may belong to a different
+  device today (DHCP leases, guests). Neither this ADR, ADR 0009 nor the
+  spec says whether a layer edge end is matched by the endpoint that held
+  the address **in the aggregated hour** (point-in-time) or by the
+  endpoint that holds it **now**; the existing traffic-map API matches
+  through the current address-to-node map (spec 09
+  [v23-09-07](../spec/09-untrusted-host-data.md#v23-09-07)), and no store
+  keeps an address-to-endpoint history. With current-state matching the
+  layer can attribute one household member's or guest's logged traffic
+  to another device. Options for the maintainer: (a) point-in-time
+  matching, which needs an address history the specs do not have yet;
+  (b) an address whose holder may have changed within the window counts
+  as "not drawn" and goes into the count of unmatched internal addresses;
+  (c) another rule. Until answered, this amendment fixes no matching
+  rule, and the layer's spec and implementation must not assume one.
+- **FW-2: "Internet/extern" collective node vs. the unmapped count.**
+  Spec 12 v31-12-05 counts flows whose ends are no map node as unmapped
+  (like spec 09 v23-09-07) and names no collective node; this amendment
+  draws external ends on one "Internet/extern" node instead. Both keep
+  external addresses off their own nodes and neither loosens a
+  carried-over rule; which of the two the layer shows is the
+  maintainer's choice.
+
+The spec text of the layer is spec 12 v31-12-05 (spec revision #934);
+it needs a follow-up revision once FW-1 and FW-2 are answered. The
+implementation tickets follow in a separate ticket; this amendment
+changes no code.
 
 ### D6: IP reputation (D)
 
@@ -898,8 +987,12 @@ policy, NAT or management of the firewall.
 - **Firewall layer (amendment 2026-12-01).** The traffic map may show the
   D5 log aggregates as a separate, switchable, admin-only layer
   "Firewall" under the rules of D5 "Amendment 2026-12-01" (source
-  labelled, known endpoints plus "Internet/extern" only, 30-day dataset
-  retention, no export, not in the backup, no action or approval). The
+  labelled, internal ends only on internal map endpoints, external
+  addresses never on nodes of their own, 30-day dataset retention within
+  the ADR 0009 D3 windows, no export, not in the backup, no action or
+  approval; the layer itself is the maintainer's decision, the endpoint
+  rules are derived and open questions FW-1 and FW-2 stay open;
+  previously: "known endpoints plus Internet/extern only"). The
   admin-only, export and backup rules of this section apply to it
   unchanged (previously the map overlay carried reachability and
   reputation hits only).
