@@ -15,7 +15,7 @@ func fimRun(id, mode, profile string) Run {
 }
 
 // A fim.scan run keeps the mode and profile frozen by its grant across a
-// restart (migration 0030), so the collect parses with the same options.
+// restart (migration 0031), so the collect parses with the same options.
 func TestRunKeepsFimModeAndProfileAcrossRestart(t *testing.T) {
 	dir := privateDir(t)
 	db := openT(t, dir)

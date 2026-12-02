@@ -1,4 +1,4 @@
--- 0030_fim_retained_records.sql (ADR 0015 D7 "The executor alone decides
+-- 0031_fim_retained_records.sql (ADR 0015 D7 "The executor alone decides
 -- what goes into a baseline", D6, D9; IG-05 intake, fi06).
 --
 -- A durable fim.scan run records the mode and the profile frozen by its

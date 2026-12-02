@@ -50,14 +50,14 @@ type Run struct {
 	ActionID string
 	// FimMode and FimProfile are the fim.scan mode ("full" or
 	// "incremental") and profile ID frozen by the read grant of a fim.scan
-	// run (migration 0030), written at dispatch and read when the result is
+	// run (migration 0031), written at dispatch and read when the result is
 	// collected. Both are empty for every other run.
 	FimMode    string
 	FimProfile string
 }
 
 // Limits of the batch member columns of a run (migration 0020) and of the
-// fim.scan profile column (migration 0030).
+// fim.scan profile column (migration 0031).
 const (
 	maxRunMemberID   = 128
 	maxRunActionID   = 128
