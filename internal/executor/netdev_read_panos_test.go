@@ -542,6 +542,108 @@ func TestReadNetDevicePANOSRedactsBeforeReturn(t *testing.T) {
 	}
 }
 
+// TestReadNetDevicePANOSRedactionRunsBeforeParser: content the ND-09
+// parser would read but the allowlist drops never reaches the reply. A
+// namespaced <n:description> matches the parser's description field
+// (encoding/xml ignores the namespace there) but is not on the allowlist,
+// which admits un-namespaced elements only; the same holds for a
+// namespaced zone member. The audit line counts the dropped elements.
+func TestReadNetDevicePANOSRedactionRunsBeforeParser(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		read  pb.NetDeviceRead
+		reply string
+		check func(*pb.ReadNetDeviceResponse) bool
+	}{
+		{"rule description", pb.NetDeviceRead_NET_DEVICE_READ_PANOS_SECURITY_RULES,
+			strings.Replace(panosRuleReply("", "trust", "untrust"), "<action>allow</action>",
+				`<action>allow</action><n:description xmlns:n="urn:x">NS-SECRET</n:description>`, 1),
+			func(r *pb.ReadNetDeviceResponse) bool {
+				rs := r.GetPanosSecurityRules().GetRules()
+				return len(rs) == 1 && rs[0].Description == ""
+			}},
+		{"zone member", pb.NetDeviceRead_NET_DEVICE_READ_PANOS_ZONES,
+			`<response status="success"><result><zone><entry name="trust"><network><layer3>` +
+				`<member>ethernet1/2</member><n:member xmlns:n="urn:x">NS-SECRET</n:member>` +
+				`</layer3></network></entry></zone></result></response>`,
+			func(r *pb.ReadNetDeviceResponse) bool {
+				zs := r.GetPanosZones().GetZones()
+				return len(zs) == 1 && strings.Join(zs[0].Interfaces, ",") == "ethernet1/2"
+			}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
+			e.srv.setReply(func(w http.ResponseWriter, _ panosRequest) { _, _ = io.WriteString(w, tc.reply) })
+			got, err := e.readPANOS(tc.read)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if text := prototext.Format(got); strings.Contains(text, "NS-SECRET") || !tc.check(got) {
+				t.Fatalf("reply carries content outside the allowlist: %s", text)
+			}
+			audits := e.logs.find("netdev_read", "")
+			if len(audits) != 1 || audits[0].attrs["dropped_elements"] != int64(1) {
+				t.Fatalf("audit lines %v, want one with dropped_elements=1", audits)
+			}
+		})
+	}
+}
+
+// TestReadNetDevicePANOSDiscardsReadAcrossIdentityChange: a new credential
+// version, a block or a removal of the device while the request is in
+// flight discards the result: no payload, a fixed error. (An admin
+// rotation waits for the read on netDevCredWriteMu; the credential case
+// writes the vault directly, the path the post-read re-check guards.)
+func TestReadNetDevicePANOSDiscardsReadAcrossIdentityChange(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(e *panosEnv) error
+	}{
+		{"credential version changed", func(e *panosEnv) error {
+			ref := netDevReadCredRef(e.device(panosTestDevice))
+			value, _, err := e.svc.vault.OpenVersion(ref)
+			if err != nil {
+				return err
+			}
+			defer clear(value)
+			v, err := e.svc.vault.Put(ref, value, "test")
+			if err == nil && v != 2 {
+				err = fmt.Errorf("credential version %d, want 2", v)
+			}
+			return err
+		}},
+		{"device blocked", func(e *panosEnv) error {
+			_, err := e.db.BlockNetDevice(panosTestDevice, "test block")
+			return err
+		}},
+		{"device removed", func(e *panosEnv) error {
+			_, err := e.db.TombstoneNetDevice(panosTestDevice)
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
+			var changeErr error
+			e.srv.setReply(func(w http.ResponseWriter, r panosRequest) {
+				changeErr = tc.change(e)
+				_, _ = w.Write(panosFixture(t, panosFixtureFor(r.form)))
+			})
+			got, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_ZONES)
+			if changeErr != nil {
+				t.Fatalf("change: %v", changeErr)
+			}
+			if status.Code(err) != codes.FailedPrecondition || got != nil ||
+				status.Convert(err).Message() != status.Convert(errNetDevPANOSChanged).Message() {
+				t.Fatalf("got %v, %v; want the discard error and no reply", got, err)
+			}
+			if a := e.logs.find("netdev_read", ""); len(a) != 0 {
+				t.Fatalf("discarded read was audited as served: %v", a)
+			}
+			e.assertNoSecret(tc.name, err.Error())
+		})
+	}
+}
+
 // panosRuleReply is a security rulebase reply with one rule of the given
 // rule-type element ("" leaves it out) and zone lists.
 func panosRuleReply(ruleType, from, to string) string {
