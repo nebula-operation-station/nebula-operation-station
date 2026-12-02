@@ -61,6 +61,7 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/auth"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/middleware"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/tablelayout"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/webauthnreg"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/webauthnverify"
 )
@@ -378,6 +379,9 @@ func newHarness(preview bool, port, dir string) http.Handler {
 	opts := ui.Options{PublicOrigin: origin, Events: direct{svc}, Audit: audit, Status: direct{svc}, Hosts: inv.List, HostKeys: hostKeys, Inventory: inv, Operations: ops, Pins: inv, Schedules: ops, Runbooks: rb, Trust: direct{svc}, Modules: mods, LastResult: ops.LastResult, Network: ipamStore, Discovery: disc, Repin: direct{svc}, Enroll: direct{svc}, SecurityKeys: securityKeys, TOTPStatus: totpStatus, Log: uiLog}
 	// Vulnerabilities pages with hostile data (vuln.go, vuln.spec.js).
 	opts.Vuln = harnessVuln{}
+	// Per-user table layouts on the server database, as in
+	// cmd/nebula-server (tables.spec.js).
+	opts.TableLayouts = tablelayout.NewStore(sdb, time.Now)
 	// Ops tab, suggestion form and Ops-Agent settings (opsagent.go,
 	// opsagent.spec.js).
 	must(wireOps(context.Background(), svc, ops, inv, sdb, audit, &opts))

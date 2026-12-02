@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # Browser tests of the web login, the traffic map, the vulnerabilities, the
-# attack-path pages and the Assistant's Ops tab (make test-browser).
+# attack-path pages, the Assistant's Ops tab and the adjustable tables
+# (make test-browser).
 # Needs Node.js and Playwright with Chromium; set PLAYWRIGHT_MODULE to the
 # playwright package path if it is not resolvable as "playwright". Every
 # spec gets a fresh harness (each registers its own first security key).
@@ -46,3 +47,4 @@ run_spec trafficmap.spec.js
 run_spec vuln.spec.js
 run_spec attackpath.spec.js
 run_spec opsagent.spec.js
+run_spec tables.spec.js
