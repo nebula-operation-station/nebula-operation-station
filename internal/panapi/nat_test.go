@@ -60,6 +60,8 @@ func TestParseNATRulesFixture(t *testing.T) {
 			SourceTranslation: SourceTranslation{
 				Type: SourceStaticIP, TranslatedAddresses: []string{"203.0.113.11"}, BiDirectional: true,
 			},
+			// the unreviewed <secret-hint> may change the rule (fail closed)
+			Unmapped: []string{UnmappedUnknown},
 		},
 		{
 			Index: 3, Name: "a-disabled-pool",

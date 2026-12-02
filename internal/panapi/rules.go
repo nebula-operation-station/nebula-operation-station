@@ -123,7 +123,7 @@ type xmlElem struct {
 // xmlTarget is the device target of a rule (Panorama): it narrows the
 // match when it names devices or tags or negates.
 type xmlTarget struct {
-	Negate  []string   `xml:"negate"`
+	Negate  []xmlLeaf  `xml:"negate"`
 	Devices []struct{} `xml:"devices"`
 	Tags    []struct{} `xml:"tags"`
 	Other   []xmlElem  `xml:",any"`
@@ -203,7 +203,8 @@ func (e xmlSecurityRule) unmapped() []string {
 		}
 	}
 	for _, t := range e.Target {
-		negate := len(t.Negate) > 1 || (len(t.Negate) == 1 && t.Negate[0] != "no")
+		vs, kids := leafTexts(t.Negate)
+		negate := kids || len(vs) > 1 || (len(vs) == 1 && vs[0] != "no")
 		if negate || len(t.Devices) > 0 || len(t.Tags) > 0 || len(t.Other) > 0 {
 			add(UnmappedTarget)
 		}
