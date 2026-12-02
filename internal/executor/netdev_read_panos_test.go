@@ -111,7 +111,7 @@ func newPANOSServer(t *testing.T) *panosServer {
 			reply(w, req)
 			return
 		}
-		_, _ = w.Write(panosFixture(t, panosFixtureFor(req.form)))
+		_, _ = w.Write(panosReplyFor(t, req.form))
 	}))
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: priv}}}
 	srv.StartTLS()
@@ -131,10 +131,31 @@ func panosFixtureFor(form url.Values) string {
 		return "rules.xml"
 	case strings.HasSuffix(form.Get("xpath"), "/rulebase/nat/rules"):
 		return "nat.xml"
-	case strings.HasSuffix(form.Get("xpath"), "/vsys"):
-		return "objects.xml"
 	}
 	return "status-error.xml"
+}
+
+// panosObjectContainers are the vsys1 object containers the objects read
+// requests one by one.
+var panosObjectContainers = []string{"address", "address-group", "service", "service-group", "tag"}
+
+// panosReplyFor answers a request: an object container with its part of
+// objects.xml in the subtree reply form, everything else by
+// panosFixtureFor. The whole /vsys is never served.
+func panosReplyFor(t *testing.T, form url.Values) []byte {
+	for _, c := range panosObjectContainers {
+		if form.Get("xpath") == "/config/devices/entry[@name='localhost.localdomain']/vsys/entry[@name='vsys1']/"+c {
+			s := string(panosFixture(t, "objects.xml"))
+			open, closing := "\n        <"+c+">", "\n        </"+c+">"
+			i, j := strings.Index(s, open), strings.Index(s, closing)
+			if i < 0 || j < i {
+				t.Errorf("objects.xml has no %s container", c)
+				return nil
+			}
+			return []byte(`<response status="success"><result total-count="1" count="1">` + s[i:j+len(closing)] + `</result></response>`)
+		}
+	}
+	return panosFixture(t, panosFixtureFor(form))
 }
 
 func (ps *panosServer) requests() []panosRequest {
@@ -239,9 +260,15 @@ func TestReadNetDevicePANOSReturnsTypedReads(t *testing.T) {
 		}
 		e.assertNoSecret(r.String(), text)
 	}
+	// One request per read, the objects read one per object container.
 	reqs := e.srv.requests()
-	if len(reqs) != len(panosReads) {
-		t.Fatalf("server saw %d requests, want %d", len(reqs), len(panosReads))
+	if want := len(panosReads) - 1 + len(panosObjectContainers); len(reqs) != want {
+		t.Fatalf("server saw %d requests, want %d", len(reqs), want)
+	}
+	for i, q := range reqs {
+		if strings.HasSuffix(q.form.Get("xpath"), "/vsys") {
+			t.Errorf("request %d reads the whole /vsys", i)
+		}
 	}
 	for i, q := range reqs {
 		if q.panKey != panosTestKey || q.auth != "" || q.rawQuery != "" {
@@ -626,7 +653,7 @@ func TestReadNetDevicePANOSDiscardsReadAcrossIdentityChange(t *testing.T) {
 			var changeErr error
 			e.srv.setReply(func(w http.ResponseWriter, r panosRequest) {
 				changeErr = tc.change(e)
-				_, _ = w.Write(panosFixture(t, panosFixtureFor(r.form)))
+				_, _ = w.Write(panosReplyFor(t, r.form))
 			})
 			got, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_ZONES)
 			if changeErr != nil {
@@ -806,7 +833,7 @@ func TestReadNetDevicePANOSOneReadPerDevice(t *testing.T) {
 			close(entered)
 			<-release
 		}
-		_, _ = w.Write(panosFixture(t, panosFixtureFor(r.form)))
+		_, _ = w.Write(panosReplyFor(t, r.form))
 	})
 	done := make(chan error, 1)
 	go func() {
@@ -835,6 +862,35 @@ func TestReadNetDevicePANOSOneReadPerDevice(t *testing.T) {
 	}
 }
 
+// TestReadNetDevicePANOSObjectsReadsContainersOnly: the objects read
+// requests each vsys1 object container, never /vsys; a refused reply to any
+// one of them (here the last, an over-limit tag list) refuses the whole
+// read without a partial payload.
+func TestReadNetDevicePANOSObjectsReadsContainersOnly(t *testing.T) {
+	e := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
+	e.srv.setReply(func(w http.ResponseWriter, r panosRequest) {
+		if strings.HasSuffix(r.form.Get("xpath"), "/tag") {
+			_, _ = io.WriteString(w, nestedXML(netdevcontract.MaxXMLDepth+1))
+			return
+		}
+		_, _ = w.Write(panosReplyFor(t, r.form))
+	})
+	got, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_OBJECTS)
+	if status.Code(err) != codes.FailedPrecondition || got != nil {
+		t.Fatalf("got %v, %v; want a refused read and no reply", got, err)
+	}
+	var xpaths []string
+	for _, q := range e.srv.requests() {
+		xpaths = append(xpaths, strings.TrimPrefix(q.form.Get("xpath"), "/config/devices/entry[@name='localhost.localdomain']/vsys/entry[@name='vsys1']"))
+	}
+	if want := []string{"/address", "/address-group", "/service", "/service-group", "/tag"}; strings.Join(xpaths, " ") != strings.Join(want, " ") {
+		t.Fatalf("requests %q, want %q", xpaths, want)
+	}
+	if a := e.logs.find("netdev_read", ""); len(a) != 0 {
+		t.Fatalf("refused read audited as served: %v", a)
+	}
+}
+
 // spentNoProbe counts the device's recorded reservations without adding
 // any (spent() reserves probes and would consume the budget).
 func (e *panosEnv) spentNoProbe(id string) int {
@@ -857,7 +913,7 @@ func TestReadNetDevicePANOSDiscardsReadAcrossVaultLock(t *testing.T) {
 	e := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
 	e.srv.setReply(func(w http.ResponseWriter, r panosRequest) {
 		e.svc.vault.Lock()
-		_, _ = w.Write(panosFixture(t, panosFixtureFor(r.form)))
+		_, _ = w.Write(panosReplyFor(t, r.form))
 	})
 	got, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_ZONES)
 	if status.Code(err) != codes.FailedPrecondition || got != nil {

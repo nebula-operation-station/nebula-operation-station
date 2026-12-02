@@ -46,9 +46,11 @@ import (
 // Errors are fixed codes and messages without device text. A served
 // certificate that does not match the pin blocks the device.
 
-// netDevPANOSReadTimeout bounds one whole PAN-OS read: dial with
-// handshake, the request, and parsing.
-const netDevPANOSReadTimeout = panapi.DialTimeout + panapi.RequestTimeout + 10*time.Second
+// netDevPANOSReadTimeout bounds one whole PAN-OS read of n requests: dial
+// with handshake, the requests one after another, and parsing.
+func netDevPANOSReadTimeout(n int) time.Duration {
+	return panapi.DialTimeout + time.Duration(n)*panapi.RequestTimeout + 10*time.Second
+}
 
 // netDevPANOSPinMismatchReason is the block reason recorded when the device
 // served a certificate that does not match its pin.
@@ -86,11 +88,23 @@ func releaseNetDevRead(id string) {
 // panosReadSpec is the fixed request, allowlist and mapping of one typed
 // PAN-OS read.
 type panosReadSpec struct {
-	request func() (panapi.Request, error)
-	view    netdevredact.PANOSView
-	// parse maps the redacted reply to the contract observation datasets
-	// and the reply payload.
-	parse func(body []byte) (panosResult, error)
+	// requests are sent one after another over the same client; each
+	// reply is redacted on its own.
+	requests []func() (panapi.Request, error)
+	view     netdevredact.PANOSView
+	// parse maps the redacted replies, in request order, to the contract
+	// observation datasets and the reply payload.
+	parse func(bodies [][]byte) (panosResult, error)
+}
+
+// one adapts a parser of a single reply.
+func one(parse func(body []byte) (panosResult, error)) func([][]byte) (panosResult, error) {
+	return func(bodies [][]byte) (panosResult, error) {
+		if len(bodies) != 1 {
+			return panosResult{}, errors.New("want one reply")
+		}
+		return parse(bodies[0])
+	}
 }
 
 // panosResult is one parsed read: the contract datasets it is validated
@@ -106,29 +120,36 @@ type panosResult struct {
 	set     func(*pb.ReadNetDeviceResponse)
 }
 
-func runningConfig(s panapi.Subtree) func() (panapi.Request, error) {
-	return func() (panapi.Request, error) { return panapi.RunningConfigRequest(s) }
+// runningConfig returns the requests of the running-config subtrees ss.
+func runningConfig(ss ...panapi.Subtree) []func() (panapi.Request, error) {
+	out := make([]func() (panapi.Request, error), 0, len(ss))
+	for _, s := range ss {
+		out = append(out, func() (panapi.Request, error) { return panapi.RunningConfigRequest(s) })
+	}
+	return out
 }
 
-// panosReadSpecs maps every PAN-OS read to its spec. Objects read the
-// whole vsys1 subtree, because tag objects have no subtree of their own;
-// the allowlist keeps only the object containers.
+// panosReadSpecs maps every PAN-OS read to its spec. Objects read each
+// vsys1 object container (addresses, address groups, services, service
+// groups, tags) on its own, never the whole vsys with its rulebases and
+// profiles: each reply stays under the configuration reply cap whenever
+// its objects do, and another vsys is never fetched.
 var panosReadSpecs = map[pb.NetDeviceRead]panosReadSpec{
 	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_ZONES: {
-		request: runningConfig(panapi.SubtreeZones), view: netdevredact.PANOSZones, parse: parsePANOSZones,
+		requests: runningConfig(panapi.SubtreeZones), view: netdevredact.PANOSZones, parse: one(parsePANOSZones),
 	},
 	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_OBJECTS: {
-		request: runningConfig(panapi.SubtreeVsys), view: netdevredact.PANOSObjects, parse: parsePANOSObjects,
+		requests: runningConfig(panapi.ObjectSubtrees...), view: netdevredact.PANOSObjects, parse: parsePANOSObjects,
 	},
 	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_SECURITY_RULES: {
-		request: runningConfig(panapi.SubtreeSecurityRules), view: netdevredact.PANOSSecurityRules, parse: parsePANOSSecurityRules,
+		requests: runningConfig(panapi.SubtreeSecurityRules), view: netdevredact.PANOSSecurityRules, parse: one(parsePANOSSecurityRules),
 	},
 	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_NAT_RULES: {
-		request: runningConfig(panapi.SubtreeNATRules), view: netdevredact.PANOSNATRules, parse: parsePANOSNATRules,
+		requests: runningConfig(panapi.SubtreeNATRules), view: netdevredact.PANOSNATRules, parse: one(parsePANOSNATRules),
 	},
 	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_RULE_HIT_COUNTS: {
-		request: func() (panapi.Request, error) { return panapi.RuleHitCountRequest(), nil },
-		view:    netdevredact.PANOSRuleHitCounts, parse: parsePANOSHitCounts,
+		requests: []func() (panapi.Request, error){func() (panapi.Request, error) { return panapi.RuleHitCountRequest(), nil }},
+		view:     netdevredact.PANOSRuleHitCounts, parse: one(parsePANOSHitCounts),
 	},
 }
 
@@ -187,9 +208,13 @@ func (s *Service) readPANOS(ctx context.Context, dev executordb.NetDevice, g net
 	if err != nil {
 		return nil, err
 	}
-	req, err := spec.request()
-	if err != nil {
-		return nil, s.netDevReadFailed(err)
+	reqs := make([]panapi.Request, 0, len(spec.requests))
+	for _, build := range spec.requests {
+		req, err := build()
+		if err != nil {
+			return nil, s.netDevReadFailed(err)
+		}
+		reqs = append(reqs, req)
 	}
 	client, err := panapi.New(panapi.Options{
 		Endpoint: ap,
@@ -204,20 +229,27 @@ func (s *Service) readPANOS(ctx context.Context, dev executordb.NetDevice, g net
 	}
 	defer client.Close()
 
-	ctx, cancel := context.WithTimeout(ctx, netDevPANOSReadTimeout)
+	ctx, cancel := context.WithTimeout(ctx, netDevPANOSReadTimeout(len(reqs)))
 	defer cancel()
-	resp, err := client.Do(ctx, req)
-	if err != nil {
-		return nil, s.panosTransportFailed(ctx, dev.ID, g.Read, err)
+	var rep netdevredact.PANOSReport
+	bodies := make([][]byte, 0, len(reqs))
+	for _, req := range reqs {
+		resp, err := client.Do(ctx, req)
+		if err != nil {
+			return nil, s.panosTransportFailed(ctx, dev.ID, g.Read, err)
+		}
+		// Redaction comes first: nothing outside the allowlist reaches the
+		// parser, the reply or a log.
+		body, r, err := netdevredact.RedactPANOS(spec.view, resp.Body)
+		clear(resp.Body)
+		if err != nil {
+			return nil, s.panosContentRefused(dev.ID, g.Read, err)
+		}
+		rep.Dropped += r.Dropped
+		rep.Unknown += r.Unknown
+		bodies = append(bodies, body)
 	}
-	// Redaction comes first: nothing outside the allowlist reaches the
-	// parser, the reply or a log.
-	body, rep, err := netdevredact.RedactPANOS(spec.view, resp.Body)
-	clear(resp.Body)
-	if err != nil {
-		return nil, s.panosContentRefused(dev.ID, g.Read, err)
-	}
-	res, err := spec.parse(body)
+	res, err := spec.parse(bodies)
 	if err != nil {
 		return nil, s.panosContentRefused(dev.ID, g.Read, err)
 	}
@@ -430,8 +462,10 @@ func pbGroups(gs []netdevcontract.Group) []*pb.NetDevGroup {
 	return out
 }
 
-func parsePANOSObjects(body []byte) (panosResult, error) {
-	o, err := panapi.ParseObjects(body)
+// parsePANOSObjects maps the objects of one reply per object container
+// (panapi.ObjectSubtrees).
+func parsePANOSObjects(bodies [][]byte) (panosResult, error) {
+	o, err := panapi.ParseObjectsParts(bodies...)
 	if err != nil {
 		return panosResult{}, err
 	}

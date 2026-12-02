@@ -88,7 +88,14 @@ const (
 	SubtreeZones
 	// SubtreeInterfaces holds the device's network interfaces.
 	SubtreeInterfaces
+	// SubtreeTags holds the vsys1 tag objects.
+	SubtreeTags
 )
+
+// ObjectSubtrees are the vsys1 object containers ParseObjectsParts reads,
+// one request each, so an object read does not fetch the rulebases and
+// profiles of the whole vsys.
+var ObjectSubtrees = []Subtree{SubtreeAddresses, SubtreeAddressGroups, SubtreeServices, SubtreeServiceGroups, SubtreeTags}
 
 // subtreeInfo is the fixed xpath of a subtree and whether its children are
 // named <entry> elements that can be addressed one by one.
@@ -107,6 +114,7 @@ var subtrees = map[Subtree]subtreeInfo{
 	SubtreeServices:      {xpath: xpathVsys + "/service", entries: true},
 	SubtreeServiceGroups: {xpath: xpathVsys + "/service-group", entries: true},
 	SubtreeZones:         {xpath: xpathVsys + "/zone", entries: true},
+	SubtreeTags:          {xpath: xpathVsys + "/tag", entries: true},
 	SubtreeInterfaces:    {xpath: xpathDevice + "/network/interface"},
 }
 
