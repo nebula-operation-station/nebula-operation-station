@@ -35,6 +35,10 @@ Numbers, times, IDs and hashes use `--font-numeric` with tabular figures: `<time
 
 A plain `.button` inside a table (`.inventory`, `.table`) is shown as normal: a row action is never the primary action of its area. Add `.button--primary` to override. `.button--small` only changes the size.
 
+## Table layouts
+
+Data tables whose columns users can show, hide, reorder and resize follow the markup contract in `docs/ui/tables.md` (`data-table` on the table, `data-col` on every header and body cell, header attributes from the `table-col` template). Widths never go into `style` attributes; compact rows use `data-density="compact"`.
+
 ## Status pills
 
 Template function `pill` (package `internal/web/ui/present`): `{{pill .State}}` renders `<span class="pill pill--TONE">label</span>`.

@@ -36,6 +36,7 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/clientaddr"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/middleware"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/invsort"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/tablelayout"
 	"github.com/nebula-operation-station/nebula-operation-station/web/static"
 	"github.com/nebula-operation-station/nebula-operation-station/web/templates"
 )
@@ -241,6 +242,10 @@ type Options struct {
 	// AssistantOps configures the Ops tab of the Assistant panel (ADR 0016
 	// D11, assistant_ops.go). Nil hides the tab and answers its routes 404.
 	AssistantOps *AssistantOps
+	// TableLayouts stores each user's table layouts (columns, order,
+	// widths, density; tables.go). Nil renders every table in its default
+	// layout and answers the /ui/tables routes 404.
+	TableLayouts TableLayoutStore
 	// Log receives executor status errors (the page itself only shows
 	// "Executor unavailable"). Nil means slog.Default().
 	Log *slog.Logger
@@ -276,6 +281,7 @@ type Handler struct {
 	events         EventSource
 	auditLog       AuditStore
 	log            *slog.Logger
+	tableLayouts   TableLayoutStore
 	repin          Repinner
 	enroll         Enroller
 	onestep        *onestep
@@ -386,6 +392,7 @@ func New(o Options) (*Handler, error) {
 	}
 	h := &Handler{
 		publicOrigin:         o.PublicOrigin,
+		tableLayouts:         o.TableLayouts,
 		pages:                pages,
 		staticFS:             staticFS,
 		status:               o.Status,
@@ -697,6 +704,7 @@ func (h *Handler) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/ops-agent/begin", h.handleOpsAgentBegin)
 	mux.HandleFunc("POST /settings/ops-agent/commit", h.handleOpsAgentCommit)
 	mux.HandleFunc("POST /ui/nav", h.handleNav)
+	h.registerTables(mux)
 	// Network: assets and IPAM-light (M9-1).
 	mux.HandleFunc("GET /network", h.handleNetworkPage)
 	mux.HandleFunc("GET /network/n/{id}", h.handleNetworkDetail)
@@ -799,6 +807,14 @@ type pageData struct {
 	// Inventory is the table of managed hosts, in natural IP-aware
 	// order (invsort).
 	Inventory []hostView
+	// InventoryLayout is the user's layout of the inventory table
+	// (tables.go): visible columns in order and the density. Without a
+	// stored layout it is tablelayout.Default.
+	InventoryLayout tablelayout.Layout
+	// TablesCSS is the URL of the per-user table width stylesheet; empty
+	// when no table on the page has a stored width, so the page then
+	// loads exactly the stylesheets it loaded before layouts existed.
+	TablesCSS string
 	// Chart is the data of the inventory org chart page.
 	Chart *chartData
 	// GuestPower are the Power sections of the chart's guests, keyed by

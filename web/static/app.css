@@ -918,6 +918,9 @@ legend {
   white-space: nowrap;
 }
 .inventory td { color: var(--text); }
+/* Compact row density from the user's table layout (docs/ui/tables.md). */
+table[data-density="compact"] th,
+table[data-density="compact"] td { padding-top: 0.2rem; padding-bottom: 0.2rem; }
 
 .inventory thead th {
   position: sticky;
