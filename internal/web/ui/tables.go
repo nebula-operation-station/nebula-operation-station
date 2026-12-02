@@ -49,6 +49,9 @@ type TableLayoutStore interface {
 	// Get returns the user's layout of table in class w; ok is false when
 	// there is none (or the stored one no longer fits the register).
 	Get(ctx context.Context, user, table string, w tablelayout.WidthClass) (p tablelayout.Prefs, ok bool, err error)
+	// Lookup is Get for a page render: in one read it also reports
+	// whether the user has a layout of table in any width class.
+	Lookup(ctx context.Context, user, table string, w tablelayout.WidthClass) (p tablelayout.Prefs, ok, stored bool, err error)
 	// Put stores the user's layout of table in class w.
 	Put(ctx context.Context, user, table string, w tablelayout.WidthClass, p tablelayout.Prefs) error
 	// Delete removes the user's layout of table in class w.
@@ -227,22 +230,15 @@ func (h *Handler) tableLayout(r *http.Request, table string) (tablelayout.Layout
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), tableCallTimeout)
 	defer cancel()
-	p, ok, err := h.tableLayouts.Get(ctx, s.UserName, t.ID, wc)
+	// One read gives the layout and whether the user has one in any
+	// class: the client reloads on a width class change only then;
+	// otherwise both classes look alike.
+	p, ok, stored, err := h.tableLayouts.Lookup(ctx, s.UserName, t.ID, wc)
 	if err != nil {
 		h.log.Error("read table layout", "table", t.ID, "error", err)
 		return def, ""
 	}
 	if !ok {
-		// The client reloads on a width class change only when the
-		// user has a layout in some class; otherwise both look alike.
-		other := tablelayout.Wide
-		if wc == tablelayout.Wide {
-			other = tablelayout.Narrow
-		}
-		_, stored, err := h.tableLayouts.Get(ctx, s.UserName, t.ID, other)
-		if err != nil {
-			h.log.Error("read table layout", "table", t.ID, "error", err)
-		}
 		def.Stored = stored
 		return def, ""
 	}
@@ -257,13 +253,14 @@ func (h *Handler) tableLayout(r *http.Request, table string) (tablelayout.Layout
 
 // pageTables lists the customisable tables a page (pageData.Content)
 // renders besides the inventory, whose handler resolves its own layout.
+// The lease detail page ("lease") shares leases.html but renders no
+// table, so it is not listed.
 var pageTables = map[string][]string{
 	"vuln":          {"vuln-cves", "vuln-subjects"},
 	"history":       {"history-events"},
 	"settings":      {"settings-keys"},
 	"operations":    {"operations"},
 	"leases":        {"leases"},
-	"lease":         {"leases"},
 	"deploy_runs":   {"deploy-runs"},
 	"discovery_job": {"discovery-staging"},
 }

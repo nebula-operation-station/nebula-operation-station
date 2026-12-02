@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -435,6 +436,57 @@ func TestInventoryMetaListsAllColumnsAndStoredFlag(t *testing.T) {
 	if m := meta(e.page(e.srv, e.bob)); m[2] != "" {
 		t.Fatal("bob has no layout but gets data-stored")
 	}
+}
+
+// countingStore counts the layout reads a page render makes.
+type countingStore struct {
+	*tablelayout.Store
+	gets, lookups atomic.Int32
+}
+
+func (c *countingStore) Get(ctx context.Context, user, table string, w tablelayout.WidthClass) (tablelayout.Prefs, bool, error) {
+	c.gets.Add(1)
+	return c.Store.Get(ctx, user, table, w)
+}
+
+func (c *countingStore) Lookup(ctx context.Context, user, table string, w tablelayout.WidthClass) (tablelayout.Prefs, bool, bool, error) {
+	c.lookups.Add(1)
+	return c.Store.Lookup(ctx, user, table, w)
+}
+
+// Rendering a table costs one layout read, whether the user has a layout
+// in the current class, only in the other one, or none at all.
+func TestTablePageReadsTheStoreOnce(t *testing.T) {
+	e := newTablesEnv(t)
+	// The counting store shares the DB with e.store, which e.put writes to.
+	cs := &countingStore{Store: e.store}
+	u, err := ui.New(ui.Options{PublicOrigin: pveOrigin, Log: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Now:   func() time.Time { return time.Date(2026, 12, 1, 9, 0, 0, 0, time.UTC) },
+		Hosts: func(context.Context) ([]inventory.Host, error) { return nil, nil }, TableLayouts: cs})
+	if err != nil {
+		t.Fatalf("ui.New: %v", err)
+	}
+	a, err := auth.New(auth.Options{Executor: pveFakeExec{}, Sessions: e.sessions, Log: slog.New(slog.NewTextHandler(io.Discard, nil))})
+	if err != nil {
+		t.Fatalf("auth.New: %v", err)
+	}
+	counted := httptest.NewServer(middleware.Handler(middleware.Options{PublicOrigin: pveOrigin}, a.Wrap(u.Handler())))
+	t.Cleanup(counted.Close)
+	check := func(what string, extra ...*http.Cookie) {
+		t.Helper()
+		cs.gets.Store(0)
+		cs.lookups.Store(0)
+		e.page(counted, e.alice, extra...)
+		if g, l := cs.gets.Load(), cs.lookups.Load(); g+l != 1 {
+			t.Fatalf("%s: %d Get and %d Lookup calls for one table, want one read", what, g, l)
+		}
+	}
+	check("no layout")
+	if res, body := e.put(e.alice, "narrow", `{"columns":[{"id":"os","visible":false}],"density":"normal"}`); res.StatusCode != http.StatusOK {
+		t.Fatalf("PUT: %d %s", res.StatusCode, body)
+	}
+	check("layout in the other class")
+	check("layout in this class", &http.Cookie{Name: "nebula_table_w", Value: "narrow"})
 }
 
 func TestTableRoutesOffWithoutStore(t *testing.T) {

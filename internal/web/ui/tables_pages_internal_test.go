@@ -272,11 +272,28 @@ func TestTableScriptOnlyOnTablePages(t *testing.T) {
 	for _, tc := range []struct {
 		content string
 		want    bool
-	}{{"operations", true}, {"history", true}, {"inventory", true}, {"dashboard", false}, {"schedules", false}} {
+	}{{"operations", true}, {"history", true}, {"inventory", true}, {"leases", true}, {"dashboard", false}, {"schedules", false},
+		// The lease detail page shares leases.html but renders no table.
+		{"lease", false}} {
 		d := pageData{Content: tc.content}
 		h.pageTableLayouts(httptest.NewRequest("GET", "/", nil), &d)
 		if got := slices.Contains(d.Scripts, tableScript); got != tc.want {
 			t.Errorf("%s: table.js loaded = %v, want %v", tc.content, got, tc.want)
 		}
+		if !tc.want && (d.Tables != nil || d.TablesCSS != "") {
+			t.Errorf("%s: page without a table got layouts %v / %q", tc.content, d.Tables, d.TablesCSS)
+		}
+	}
+}
+
+// The lease detail page really renders no layout table, so it needs no
+// layouts.
+func TestLeaseDetailPageHasNoLayoutTable(t *testing.T) {
+	h := newTablePagesHandler(t)
+	page := renderTablePage(t, h, tablePage{content: "lease", data: func() pageData {
+		return pageData{Lease: &leaseDetail{ID: "l1", Short: "l1", State: "active"}}
+	}}, nil, "")
+	if strings.Contains(page, "data-table=") || strings.Contains(page, "data-table-meta") {
+		t.Fatal("the lease detail page renders a layout table")
 	}
 }
