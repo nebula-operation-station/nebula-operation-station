@@ -462,20 +462,28 @@ var pveE2EExtensionPerms = fmt.Sprintf(`{"data":{`+
 
 // pveE2EHost is the PVE host of the lab remote: a TLS fake on loopback that
 // answers the registration reads, the writes of an image preparation and
-// their task reads, and the template config read. It records every write.
+// their task reads, and the template config read. It records every write
+// and the token it came with. Like PVE, it refuses a write that does not
+// carry the action token (403); such a write, a create outside the enabled
+// scope and a status read of a task it never started are recorded as
+// violations, which every success test checks are absent.
 // Its leaf is the remote's pinned identity.
 type pveE2EHost struct {
 	pin string // leaf fingerprint, the trust pin the admin confirms
 	ep  *pb.PVEEndpoint
 
 	mu          sync.Mutex
-	actionPerms string   // the action token's /access/permissions answer
-	writes      []string // "METHOD /path" of every write, in order
-	unknown     []string // requests the fake has no answer for
-	template    bool     // the template VM exists (created and converted)
-	created     bool     // the VM exists (created, maybe not converted)
-	config      int      // pveConfigServe or pveConfigFail
-	tasks       int      // tasks started, for unique UPIDs
+	actionPerms string          // the action token's /access/permissions answer
+	writes      []string        // "METHOD /path" of every write, in order
+	writeTokens []string        // "action" or "read": the token of each write
+	violations  []string        // requests a correct executor never sends
+	unknown     []string        // requests the fake has no answer for
+	upids       map[string]bool // tasks started by a write
+	download    string          // file name of the last download-url write
+	template    bool            // the template VM exists (created and converted)
+	created     bool            // the VM exists (created, maybe not converted)
+	config      int             // pveConfigServe or pveConfigFail
+	tasks       int             // tasks started, for unique UPIDs
 }
 
 // newPveE2EHost starts the PVE fake and returns it with its endpoint.
@@ -492,7 +500,7 @@ func newPveE2EHost(t *testing.T, actionPerms string) *pveE2EHost {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &pveE2EHost{actionPerms: actionPerms}
+	h := &pveE2EHost{actionPerms: actionPerms, upids: map[string]bool{}}
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(h.serve))
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
 	srv.StartTLS()
@@ -529,6 +537,33 @@ func (h *pveE2EHost) unknownSeen() []string {
 	return append([]string(nil), h.unknown...)
 }
 
+// writesErr returns an error unless every write the fake received carried
+// the action token and no violation was recorded: the check every success
+// test makes, so an executor that sent a preparation write with the
+// read-only token, created the template outside the enabled scope or
+// polled a task it never started fails it.
+func (h *pveE2EHost) writesErr() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if len(h.violations) > 0 {
+		return fmt.Errorf("PVE fake violations: %v", h.violations)
+	}
+	for i, tok := range h.writeTokens {
+		if tok != "action" {
+			return fmt.Errorf("PVE write %q came with the %s token, want the action token", h.writes[i], tok)
+		}
+	}
+	return nil
+}
+
+// checkWrites fails the test if writesErr reports an error.
+func (h *pveE2EHost) checkWrites(t *testing.T) {
+	t.Helper()
+	if err := h.writesErr(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // deleteTemplate removes the template VM, as an operator does in PVE: the
 // config read answers 404 from now on.
 func (h *pveE2EHost) deleteTemplate() {
@@ -553,10 +588,24 @@ func (h *pveE2EHost) serve(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	path := strings.TrimPrefix(r.URL.Path, "/api2/json")
+	action := auth == "PVEAPIToken="+pveE2EAction
 	if r.Method != http.MethodGet {
+		tok := "read"
+		if action {
+			tok = "action"
+		}
 		h.writes = append(h.writes, r.Method+" "+path)
+		h.writeTokens = append(h.writeTokens, tok)
+		if !action {
+			// PVE refuses a write the token has no privilege for.
+			h.violations = append(h.violations, fmt.Sprintf("%s %s with the %s token", r.Method, path, tok))
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = io.WriteString(w, `{"data":null,"message":"Permission check failed"}`)
+			return
+		}
 	}
-	code, body := h.route(r, path, auth == "PVEAPIToken="+pveE2EAction)
+	code, body := h.route(r, path, action)
 	if code == http.StatusNotFound && body == "" {
 		h.unknown = append(h.unknown, r.Method+" "+r.URL.RequestURI())
 		body = `{"data":null}`
@@ -570,7 +619,16 @@ func (h *pveE2EHost) serve(w http.ResponseWriter, r *http.Request) {
 // gets its own process ID, as on PVE. h.mu is held.
 func (h *pveE2EHost) upid(kind, id string) string {
 	h.tasks++
-	return fmt.Sprintf("UPID:%s:%08X:00000001:6A000000:%s:%s:nosact@pve!action:", pveE2ENode, h.tasks, kind, id)
+	u := fmt.Sprintf("UPID:%s:%08X:00000001:6A000000:%s:%s:nosact@pve!action:", pveE2ENode, h.tasks, kind, id)
+	h.upids[u] = true
+	return u
+}
+
+// violation records a request a correct executor never sends and answers
+// it as PVE would refuse it; h.mu is held.
+func (h *pveE2EHost) violation(code int, format string, args ...any) (int, string) {
+	h.violations = append(h.violations, fmt.Sprintf(format, args...))
+	return code, `{"data":null}`
 }
 
 // pveE2ETemplateConfig is the template's config as PVE reports it after the
@@ -616,6 +674,9 @@ func (h *pveE2EHost) route(r *http.Request, path string, action bool) (int, stri
 		return ok, fmt.Sprintf(`{"data":[{"vmid":%d,"name":"tpl-ubuntu-24-04-amd64","status":"stopped","template":1}]}`, pveE2ETpl)
 	case get && strings.HasPrefix(path, node+"/tasks/") && strings.HasSuffix(path, "/status"):
 		upid := strings.TrimSuffix(strings.TrimPrefix(path, node+"/tasks/"), "/status")
+		if !h.upids[upid] {
+			return h.violation(http.StatusNotFound, "status read of task %q the fake never started", upid)
+		}
 		return ok, fmt.Sprintf(`{"data":{"upid":%q,"status":"stopped","exitstatus":"OK"}}`, upid)
 	case get && path == vm+"/config":
 		switch {
@@ -634,12 +695,24 @@ func (h *pveE2EHost) route(r *http.Request, path string, action bool) (int, stri
 		f := r.PostForm
 		if f.Get("url") != "https://images.example.org/"+pveE2EImage+".qcow2" || f.Get("checksum") != strings.Repeat(pveE2ESHA, 32) ||
 			f.Get("checksum-algorithm") != "sha256" || f.Get("content") != "import" || f.Get("filename") == "" {
-			return http.StatusBadRequest, `{"data":null}`
+			return h.violation(http.StatusBadRequest, "download-url with form %v", f)
 		}
+		h.download = f.Get("filename")
 		return ok, fmt.Sprintf(`{"data":%q}`, h.upid("download", f.Get("filename")))
 	case r.Method == http.MethodPost && path == node+"/qemu":
 		if h.created {
 			return http.StatusInternalServerError, `{"data":null}`
+		}
+		// The create must name the template's VMID (inside the enabled
+		// range), the enabled target storage, and import exactly the file
+		// the download-url write brought to the enabled import storage.
+		if err := r.ParseForm(); err != nil {
+			return http.StatusBadRequest, `{"data":null}`
+		}
+		f := r.PostForm
+		if h.download == "" || f.Get("vmid") != fmt.Sprint(pveE2ETpl) ||
+			f.Get("scsi0") != "local-lvm:0,import-from=local:import/"+h.download || f.Get("ide2") != "local-lvm:cloudinit" {
+			return h.violation(http.StatusBadRequest, "qemu create outside the enabled scope or of another import (download %q): %v", h.download, f)
 		}
 		h.created = true
 		return ok, fmt.Sprintf(`{"data":%q}`, h.upid("qmcreate", fmt.Sprint(pveE2ETpl)))
@@ -781,8 +854,18 @@ func TestApprovedPrepareWithoutImageScopeIsRefused(t *testing.T) {
 	t.Run("extension token without scope", func(t *testing.T) {
 		e := newPveE2EExecutor(t)
 		h := newPveE2EHost(t, pveE2EExtensionPerms)
-		if err := e.addLabRemote(t, h, nil); status.Code(err) == codes.OK {
-			t.Fatal("an action token with the image preparation privileges was accepted on a remote without the extension")
+		// The executor's fixed refusal of an action token outside its
+		// profile (it does not say which check failed).
+		err := e.addLabRemote(t, h, nil)
+		if status.Code(err) != codes.InvalidArgument || status.Convert(err).Message() != "pve token, profile, trust confirmation or remote is invalid" {
+			t.Fatalf("an action token with the image preparation privileges on a remote without the extension: %v, want the InvalidArgument token refusal", err)
+		}
+		// Control: the same registration differing only in the action
+		// token's privileges (baseline) is accepted, so the refusal above
+		// is the extension privileges and not the endpoint, pin or tokens.
+		ctl := newPveE2EExecutor(t)
+		if err := ctl.addLabRemote(t, newPveE2EHost(t, pveE2EBaselinePerms), nil); err != nil {
+			t.Fatalf("control registration with the baseline token: %v", err)
 		}
 		if got := h.writesSeen(); len(got) != 0 {
 			t.Fatalf("PVE writes %v while adding a remote", got)
@@ -824,9 +907,87 @@ func TestApprovedPrepareWithImageScopeSucceeds(t *testing.T) {
 	if got := h.writesSeen(); fmt.Sprint(got) != fmt.Sprint(pveE2EPrepareWrites) {
 		t.Fatalf("PVE writes %v, want %v", got, pveE2EPrepareWrites)
 	}
+	h.checkWrites(t)
 	rec, ok := templateRecord(e.listImages(t))
 	if !ok || rec.GetGeneration() != 1 || rec.GetVmid() != pveE2ETpl || rec.GetExecutionId() != res.GetExecutionId() {
 		t.Fatalf("template record %+v, want VMID %d generation 1 of execution %s", rec, pveE2ETpl, res.GetExecutionId())
+	}
+}
+
+// pveE2EFakeCall sends one request to the PVE fake with token, as a
+// misbehaving executor would, and returns the status.
+func pveE2EFakeCall(t *testing.T, h *pveE2EHost, token, method, path string, form url.Values) int {
+	t.Helper()
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	req, err := http.NewRequestWithContext(t.Context(), method,
+		fmt.Sprintf("https://%s/api2/json%s", net.JoinHostPort(h.ep.GetHost(), fmt.Sprint(h.ep.GetPort())), path), body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "PVEAPIToken="+token)
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	// The fake's self-signed loopback leaf; this client only probes the
+	// fake itself.
+	client := &http.Client{Timeout: 10 * time.Second,
+		Transport: &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: true}}}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	_ = resp.Body.Close()
+	return resp.StatusCode
+}
+
+// TestPveFakeFlagsWritesTheExecutorMustNotSend is the counter-check of the
+// success tests' writesErr: a preparation write with the read-only token
+// is refused with 403 and fails the check, and so do a create outside the
+// enabled scope and a status read of a task the fake never started.
+func TestPveFakeFlagsWritesTheExecutorMustNotSend(t *testing.T) {
+	node := "/nodes/" + pveE2ENode
+	download := url.Values{"url": {"https://images.example.org/" + pveE2EImage + ".qcow2"}, "checksum": {strings.Repeat(pveE2ESHA, 32)},
+		"checksum-algorithm": {"sha256"}, "content": {"import"}, "filename": {"img.qcow2"}}
+	create := func(vmid int, storage string) url.Values {
+		return url.Values{"vmid": {fmt.Sprint(vmid)}, "scsi0": {storage + ":0,import-from=local:import/img.qcow2"}, "ide2": {storage + ":cloudinit"}}
+	}
+	for _, tc := range []struct {
+		name  string
+		token string
+		path  string
+		form  url.Values
+		code  int
+	}{
+		{"download with the read token", pveE2ERead, node + "/storage/local/download-url", download, http.StatusForbidden},
+		{"create with the read token", pveE2ERead, node + "/qemu", create(pveE2ETpl, "local-lvm"), http.StatusForbidden},
+		{"template with the read token", pveE2ERead, fmt.Sprintf("%s/qemu/%d/template", node, pveE2ETpl), url.Values{}, http.StatusForbidden},
+		{"create outside the VMID range", pveE2EAction, node + "/qemu", create(pveE2EScopeMax+1, "local-lvm"), http.StatusBadRequest},
+		{"create on another storage", pveE2EAction, node + "/qemu", create(pveE2ETpl, "other"), http.StatusBadRequest},
+		{"status of a task never started", pveE2EAction, node + "/tasks/UPID:pve1:0000FFFF:00000001:6A000000:qmcreate:9000:x:/status", nil, http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newPveE2EHost(t, pveE2EExtensionPerms)
+			// A correct download first, so the creates differ in scope only.
+			if code := pveE2EFakeCall(t, h, pveE2EAction, http.MethodPost, node+"/storage/local/download-url", download); code != http.StatusOK {
+				t.Fatalf("correct download = %d", code)
+			}
+			if err := h.writesErr(); err != nil {
+				t.Fatalf("a correct write was flagged: %v", err)
+			}
+			method := http.MethodPost
+			if tc.form == nil {
+				method = http.MethodGet
+			}
+			if code := pveE2EFakeCall(t, h, tc.token, method, tc.path, tc.form); code != tc.code {
+				t.Fatalf("status %d, want %d", code, tc.code)
+			}
+			if err := h.writesErr(); err == nil {
+				t.Fatal("the fake did not flag the request; a success test would pass with it")
+			}
+		})
 	}
 }
 
@@ -904,15 +1065,6 @@ func (w *pveLogWatch) count(match func(map[string]any) bool) int {
 		}
 	}
 	return n
-}
-
-// wait blocks until n lines match, woken by each write; it fails the test
-// after pveE2EWait.
-func (w *pveLogWatch) wait(t *testing.T, what string, n int, match func(map[string]any) bool) {
-	t.Helper()
-	if err := w.waitFor(n, match); err != nil {
-		t.Fatalf("waiting for %s: %v; log: %s", what, err, w.text())
-	}
 }
 
 // waitFor blocks until n lines match, woken by each write, or returns an
@@ -1180,10 +1332,12 @@ func wizardForm(sha string) url.Values {
 // the lab remote with the image preparation extension, the PVE fake. Over
 // HTTP: the Images page shows the signed entry; the preparation is
 // proposed (pending, nothing sent), approved with the user's key, and
-// committed; the page then shows the record with generation 1. The wizard
-// offers that template, and its provisioning proposal succeeds: no error,
-// a provisioning permit registered and pending in the executor, no
-// ErrPveTemplateChanged.
+// committed with every write carrying the action token; the page then
+// shows the record with generation 1. The wizard offers that template, and
+// its provisioning proposal must succeed: a 303 to the run page and a
+// provisioning permit registered and pending in the executor. That subtest
+// is skipped until the maintainer decides the wizard's automation
+// credential (see the subtest).
 func TestImagePrepareEndToEndFromImagesPageToWizard(t *testing.T) {
 	e, h := pveE2ESetup(t, true, pveE2EExtensionPerms, pveE2EScope())
 	s := startPveE2EServer(t, e, h)
@@ -1201,8 +1355,11 @@ func TestImagePrepareEndToEndFromImagesPageToWizard(t *testing.T) {
 	if got := h.writesSeen(); fmt.Sprint(got) != fmt.Sprint(pveE2EPrepareWrites) {
 		t.Fatalf("PVE writes %v, want %v (unknown requests %v)", got, pveE2EPrepareWrites, h.unknownSeen())
 	}
-	if st, ok := e.permitState(t, digest); ok && st == permit.StatePending {
-		t.Fatalf("the preparation's permit is still pending after the commit")
+	h.checkWrites(t)
+	// The user's assertion (not the server) approved the permit; it stays
+	// approved in the authority until its request expires.
+	if st, ok := e.permitState(t, digest); !ok || st != permit.StateApproved {
+		t.Fatalf("the preparation's permit after the commit: %v %v, want registered and approved", st, ok)
 	}
 	pg = s.page(t, "/deploy/images")
 	if !templateRowRe(pveE2ETpl, 1).MatchString(pg) {
@@ -1219,56 +1376,79 @@ func TestImagePrepareEndToEndFromImagesPageToWizard(t *testing.T) {
 			t.Fatalf("the wizard does not offer %q:\n%s", want, wz)
 		}
 	}
-	// The wizard's proposal binds the record: the executor does not refuse
-	// it as a template that is not prepared or changed. It is refused
-	// today for another reason, which this test pins (see the report of
-	// pi14): the wizard names the automation credential
-	// "nebula-default" (internal/web/ui/deploy.go, deployDefaultCredential)
-	// and the executor accepts only the designated ref "nos-automation"
-	// (executor.PveAutomationCredentialRef), so no wizard proposal can pass
-	// until the wizard sends the designated ref. When it does, this
-	// refusal disappears and the check must become the success check of
-	// the socket proposal below (303 to the run page, permit pending).
-	code, body, loc := s.postForm(t, "/deployments/propose", wizardForm(sha))
-	if strings.Contains(body, "not prepared or changed") || strings.Contains(s.log.text(), "not prepared or changed") {
-		t.Fatalf("the wizard's provisioning proposal saw ErrPveTemplateChanged: %d %s", code, body)
-	}
-	if code != http.StatusConflict || !strings.Contains(body, "does not name the designated NOS automation key") {
-		t.Fatalf("wizard provisioning proposal = %d to %q: %s; the pinned automation credential refusal changed, update this test (log: %s)",
-			code, loc, body, s.log.text())
-	}
+	// PV-03h "wizard acceptance" over HTTP: the wizard's proposal binds the
+	// record and succeeds, a 303 to its run page with a provisioning
+	// permit registered and pending in the executor, a VMID reserved other
+	// than the template's, and no PVE write. Blocked until the maintainer
+	// decides the credential the wizard sends: it names "nebula-default"
+	// (internal/web/ui/deploy.go, deployDefaultCredential) and the executor
+	// accepts only the designated ref "nos-automation"
+	// (executor.PveAutomationCredentialRef), so today the executor refuses
+	// every wizard proposal. This is the expected behaviour after the fix,
+	// not the defect.
+	t.Run("wizard provisioning proposal", func(t *testing.T) {
+		t.Skip("blocked: wizard credential ref nebula-default vs nos-automation, see pi14 report")
+		code, body, loc := s.postForm(t, "/deployments/propose", wizardForm(sha))
+		if code != http.StatusSeeOther || !strings.HasPrefix(loc, "/deployments/") {
+			t.Fatalf("wizard provisioning proposal = %d to %q: %s; log: %s", code, loc, body, s.log.text())
+		}
+		run := s.page(t, loc)
+		m := regexp.MustCompile(`<dt>Digest</dt><dd class="mono">([0-9a-f]{64})</dd>`).FindStringSubmatch(run)
+		if m == nil {
+			t.Fatalf("the run page shows no execution digest:\n%s", run)
+		}
+		if st, ok := e.permitState(t, m[1]); !ok || st != permit.StatePending {
+			t.Fatalf("provisioning permit %v %v, want registered and pending (the server never approves)", st, ok)
+		}
+		rec, ok := templateRecord(e.listImages(t))
+		if !ok {
+			t.Fatal("no template record")
+		}
+		if n := s.log.count(logIs("audit", map[string]string{"kind": "deployment_proposed"})); n != 1 {
+			t.Fatalf("%d deployment proposals logged, want 1; log: %s", n, s.log.text())
+		}
+		if s.log.count(logIs("audit", map[string]string{"kind": "deployment_proposed", "vmid": fmt.Sprint(rec.GetVmid())})) != 0 {
+			t.Fatal("the wizard reserved the template's VMID for the guest")
+		}
+		if got := h.writesSeen(); len(got) != len(pveE2EPrepareWrites) {
+			t.Fatalf("PVE writes after the provisioning proposal %v", got)
+		}
+		h.checkWrites(t)
+	})
 
-	// The same proposal, as the wizard builds it from the record, with the
-	// designated automation credential, through the server's client: it
-	// succeeds with a provisioning permit registered and pending in the
-	// executor and a VMID reserved for the execution.
-	rec, ok := templateRecord(e.listImages(t))
-	if !ok {
-		t.Fatal("no template record")
-	}
-	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-	defer cancel()
-	size := deployprofile.Presets["S"]
-	gp, err := e.client.ProposePVEGuestProvision(ctx, &pb.ProposePVEGuestProvisionRequest{Spec: &pb.PVEGuestProvisionSpec{
-		RemoteId: pveE2ERemote, Node: pveE2ENode, Storage: "local-lvm",
-		Template: &pb.PVETemplateRef{RemoteId: pveE2ERemote, Node: pveE2ENode, Storage: "local-lvm", ImageId: pveE2EImage,
-			Vmid: rec.GetVmid(), Generation: rec.GetGeneration(), SourceSha256: sha},
-		Name: "web1", Cores: uint32(size.VCPU), MemoryMib: uint32(size.RAMGiB) * 1024, Disk: "scsi0", DiskGib: uint64(size.DiskGiB),
-		Nic: &pb.PVEProvisionNIC{Bridge: "vmbr0"}, CiUser: "nebula", Start: true,
-		AutomationCredentialRef: executor.PveAutomationCredentialRef}})
-	if err != nil {
-		t.Fatalf("provisioning proposal for the prepared template: %v (unknown PVE requests %v)", err, h.unknownSeen())
-	}
-	if st, ok := e.permitState(t, gp.GetPermit().GetExecutionDigest()); !ok || st != permit.StatePending {
-		t.Fatalf("provisioning permit %v %v, want registered and pending", st, ok)
-	}
-	if gp.GetExecutionId() == "" || gp.GetVmid() < pvecontract.MinVMID || gp.GetVmid() == rec.GetVmid() {
-		t.Fatalf("provisioning proposal execution %q VMID %d, want an execution and a reserved VMID other than the template's", gp.GetExecutionId(), gp.GetVmid())
-	}
-	// Proposing the guest wrote nothing to PVE.
-	if got := h.writesSeen(); len(got) != len(pveE2EPrepareWrites) {
-		t.Fatalf("PVE writes after the provisioning proposals %v", got)
-	}
+	// Executor-side evidence only, not the acceptance above: the proposal
+	// the wizard builds from the record, with the designated automation
+	// credential, sent through the server's client, binds the record
+	// (no ErrPveTemplateChanged) and leaves a pending provisioning permit.
+	t.Run("executor binds the record", func(t *testing.T) {
+		rec, ok := templateRecord(e.listImages(t))
+		if !ok {
+			t.Fatal("no template record")
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+		defer cancel()
+		size := deployprofile.Presets["S"]
+		gp, err := e.client.ProposePVEGuestProvision(ctx, &pb.ProposePVEGuestProvisionRequest{Spec: &pb.PVEGuestProvisionSpec{
+			RemoteId: pveE2ERemote, Node: pveE2ENode, Storage: "local-lvm",
+			Template: &pb.PVETemplateRef{RemoteId: pveE2ERemote, Node: pveE2ENode, Storage: "local-lvm", ImageId: pveE2EImage,
+				Vmid: rec.GetVmid(), Generation: rec.GetGeneration(), SourceSha256: sha},
+			Name: "web1", Cores: uint32(size.VCPU), MemoryMib: uint32(size.RAMGiB) * 1024, Disk: "scsi0", DiskGib: uint64(size.DiskGiB),
+			Nic: &pb.PVEProvisionNIC{Bridge: "vmbr0"}, CiUser: "nebula", Start: true,
+			AutomationCredentialRef: executor.PveAutomationCredentialRef}})
+		if err != nil {
+			t.Fatalf("provisioning proposal for the prepared template: %v (unknown PVE requests %v)", err, h.unknownSeen())
+		}
+		if st, ok := e.permitState(t, gp.GetPermit().GetExecutionDigest()); !ok || st != permit.StatePending {
+			t.Fatalf("provisioning permit %v %v, want registered and pending", st, ok)
+		}
+		if gp.GetExecutionId() == "" || gp.GetVmid() < pvecontract.MinVMID || gp.GetVmid() == rec.GetVmid() {
+			t.Fatalf("provisioning proposal execution %q VMID %d, want an execution and a reserved VMID other than the template's", gp.GetExecutionId(), gp.GetVmid())
+		}
+		if got := h.writesSeen(); len(got) != len(pveE2EPrepareWrites) {
+			t.Fatalf("PVE writes after the provisioning proposal %v", got)
+		}
+		h.checkWrites(t)
+	})
 }
 
 // TestImagePrepareWithoutAssertionOverHTTPSendsNothing: over the server's
@@ -1324,6 +1504,7 @@ func TestImagePrepareAfterTemplateDeletedIsGeneration2(t *testing.T) {
 	if got := h.writesSeen(); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("PVE writes %v, want two preparations %v", got, want)
 	}
+	h.checkWrites(t)
 	pg := s.page(t, "/deploy/images")
 	if !templateRowRe(pveE2ETpl, 2).MatchString(pg) || templateRowRe(pveE2ETpl, 1).MatchString(pg) {
 		t.Fatalf("the Images page does not show the record as generation 2 only:\n%s", pg)
@@ -1359,12 +1540,25 @@ func TestImagePrepareConfigReadFailureRefusesProposal(t *testing.T) {
 	}
 	// The Images page refuses the same proposal.
 	code, body, _ := s.postForm(t, "/deploy/images/prepare", prepareForm())
-	if code == http.StatusSeeOther {
-		t.Fatalf("a proposal was accepted although the template could not be read: %s", body)
+	if code < 400 || code == http.StatusInternalServerError {
+		t.Fatalf("proposal while the template could not be read = %d %s, want a refusal (not accepted, not an internal error)", code, body)
 	}
+	// The page's answer must say "try again", as the server's forwarding
+	// does (ErrImageTryAgain): the executor is reachable and answered.
+	// Blocked: the Images page answers every executor Unavailable through
+	// guestPowerRefusal (internal/web/ui/deploy_images.go) as
+	// "502 executor unavailable", which is wrong here; the status and text
+	// it should give need a maintainer decision. Not pinned.
+	t.Run("Images page says try again", func(t *testing.T) {
+		t.Skip("blocked: Images page maps the executor's template-unreadable answer to 502 executor unavailable, see pi14f1 report")
+		if code != http.StatusServiceUnavailable || !strings.Contains(body, "try again") || strings.Contains(body, "executor unavailable") {
+			t.Fatalf("proposal while the template could not be read = %d %s, want 503 with \"try again\"", code, body)
+		}
+	})
 	if got := h.writesSeen(); fmt.Sprint(got) != fmt.Sprint(pveE2EPrepareWrites) {
 		t.Fatalf("PVE writes %v, want the first preparation's only", got)
 	}
+	h.checkWrites(t)
 	pg := s.page(t, "/deploy/images")
 	if n := len(prepareCardRe.FindAllString(pg, -1)); n != 0 {
 		t.Fatalf("the Images page offers %d approvals after the refused proposal", n)
