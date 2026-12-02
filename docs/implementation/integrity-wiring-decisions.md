@@ -46,6 +46,17 @@ Work that follows from the decisions (moved here from section 3.1 on
   `internal/executorclient/` (both unprotected; the executor is not changed).
   Test: `httptest` server returns the executor status; a failing executor call shows
   "unavailable", not "ok".
+- **fi05 follow-ups, `fim.scan` on the read-lease page: done** (fi05h,
+  2026-11-29, Claude; own ticket by maintainer decision of 2026-11-29;
+  previously: open, `fim.scan` was leaseable but not offered because the page
+  had no mode choice). `executions.ReadGrantActions` lists `fim.scan` with
+  `NeedsMode`; *New read lease* shows a required mode choice (`incremental` or
+  `full`, no default). Without exactly one valid mode the page answers with a
+  form error before the throttle and the executor, and the service rejects it
+  again (`checkReadGrantRequest`). The chosen mode goes into the proposal as
+  `FimScanMode` and is bound through the parameters hash of that mode, as
+  before (`fimScanModeParams`). Tests: `internal/executions/readgrants_propose_fimscan_test.go`,
+  `internal/web/ui/leases_new_test.go`.
 
 ## Summary
 
@@ -498,3 +509,99 @@ No Go code changed; no test is possible for a document. Instead:
   `authorizeGrant` on the permit path. The IG-03 row and `integrity_findings` were
   checked against ADR 0015:1674. Work items from the decided (f) option 3 moved
   under the Decision block.
+
+## 7. D6 installation key (fi06k, Claude)
+
+Decided by the maintainer on 2026-11-29: the installation key is its own ticket
+before fi06. Source: ADR 0015 D6 "Content hashes and secrets". Code:
+`internal/executor/fim_key.go`, store part in `internal/executordb/vault.go`;
+tests in `internal/executor/fim_key_test.go`, `secrets_fimkey_test.go`,
+`vault_fimkey_test.go` and `internal/executordb/vault_fimkey_test.go`.
+Round 1 of the review of PR #921 (fi06kf1, 2026-11-30) added the reserved IDs,
+the marker and the version binding below.
+
+- **Where it lives:** only in the executor vault (spec 06), as the secret with
+  the fixed ID `fim-installation-key-v1` (`executordb.FIMInstallationKeySecretID`),
+  encrypted like every other vault secret. It is written through
+  `vault.PutWithCommit` with the author `executor fim-key` and read with
+  `vault.OpenVersion`. No RPC, CLI, export, log line or error message carries
+  the installation key or a derived `k_host`. The executor has no operation
+  that keys a caller-supplied value (D6 oracle ban); `fimHostKey` takes only a
+  host ID.
+- **Reserved IDs (fi06kf1):** `fim-installation-key-v1` and its marker
+  `fim-installation-key-v1.created` are reserved
+  (`executordb.IsReservedSecretID`). A run that names either in
+  `nebula_secrets` is refused with `InvalidArgument` before the vault is
+  opened (`runSecrets`), and `openSecrets` refuses them for every other caller
+  (a durable run's stored refs are withheld, not redacted with the key).
+  `SetSecret` and `DeleteSecret` refuse both IDs with `PermissionDenied`
+  (`secret_reserved`), so no vault writer can plant, replace or delete the key
+  and thereby block keyed FIM. `executordb.DeleteSecret` refuses them with
+  `ErrSecretReserved`, so `vault.Delete` cannot remove them either
+  (previously: neither RPC nor the store reserved the ID, and a run could send
+  the raw key to a managed host).
+- **Creation:** 32 bytes from `crypto/rand` on first use (the first
+  `fimHostKey` call), not at vault init. It is stored only as version 1, by
+  `executordb.PutFIMInstallationKey`, which writes the key row and the marker
+  row in one transaction. It refuses with `ErrSecretVersion` if a key row
+  exists and with `ErrFIMKeyLost` if the marker exists without one. A call
+  that loses the insert race reads the stored key back, so concurrent first
+  calls end with exactly one key. The executor never overwrites or rotates
+  it; rotation would be a re-baseline and is not implemented.
+- **Deleted vs. never created (resolved, fi06kf1):** the marker row records
+  that the key was created. Its blobs are zero filler of the schema's minimum
+  lengths; it is no secret and is never opened. Since the store refuses to
+  delete either row, a key row can only disappear outside the executor
+  (direct SQL on `executor.db`, a partial restore). Then `fimHostKey` fails
+  with `ErrFIMKeyMissing` (also matching `ErrFIMKeyInvalid`) and never
+  creates a second key; repair is a maintainer decision (restore the row from
+  backup, or a deliberate re-baseline that is not implemented). An attacker
+  who can rewrite `executor.db` can remove the marker too; the marker guards
+  against accidental and partial loss, not against root on the executor host
+  (previously: open point; a deleted key was silently created anew on next
+  use, which re-baselined every keyed path without an error).
+- **Integrity of the stored key:** the executor uses the key only if the
+  marker exists and the key is version 1, written by `executor fim-key`, 32
+  bytes long and not all zero. Otherwise `fimHostKey` fails with
+  `ErrFIMKeyInvalid` and does not repair anything. This catches a key replaced
+  or planted through the vault API (an RPC author is `<role>:uid<n>`, and a
+  planted row has no marker).
+- **Decrypt and metadata (fi06kf1):** `vault.OpenVersion` decrypts and
+  reports the version it decrypted; the author and the marker come from a
+  second read (`GetFIMInstallationKeyState`, one transaction). The two are
+  bound by the version: the key row is (ID, version 1) for its whole life,
+  because every update raises the version and the row is never deleted, so an
+  opened version 1 with stored metadata of version 1 is the row the executor
+  wrote. A replacement in between shows as version 2 and is refused. One
+  atomic decrypt-with-metadata call would need a change in `internal/vault`
+  (protected), which this ticket does not make.
+- **`k_host` encoding (fixed):**
+  `k_host = HKDF-SHA-256(ikm = installation key, salt = empty,
+  info = "nebula-fim-content-v1" || 0x00 || host ID as UTF-8)`, 32 bytes
+  (`fimscan.HostKeySize`), with `crypto/hkdf`. The host ID must pass
+  `canonical.ValidHostID`; an empty or invalid one is `ErrFIMHostID`. A test
+  vector pins the encoding (`TestFIMHostKeyDerivationVector`). Any change to
+  the vault ID, key size or encoding re-baselines every keyed path on every
+  host.
+- **Locked or missing vault:** `fimHostKey` fails with `ErrFIMKeyUnavailable`
+  (wrapping `vault.ErrLocked` or `vault.ErrNotInitialized`) and returns no key.
+  There is never a substitute or zero key, and a failed call writes nothing.
+- **Backup:** the key is a row of `vault_secrets` in `executor.db`, so the
+  executor backup (spec 15) contains it encrypted under the vault master key,
+  never in plaintext.
+- **Loss = re-baseline:** if the key is lost (new installation, executor.db
+  restored without it, row removed outside the executor), every keyed content
+  hash changes and every keyed path must be re-baselined. Plain SHA-256 roots
+  are not affected. Within one executor.db the executor refuses instead of
+  re-baselining silently (see "Deleted vs. never created").
+- **Not yet wired:** `fimscan.Parse` (`Options.HostKey`) gets `k_host` in fi06.
+  `internal/executor` is already reachable from `cmd/`, so the package-level
+  wiring guard needs no allowlist entry.
+- **Resolved (fi06kf1, 2026-11-30):** the open point that `SetSecret` and
+  `DeleteSecret` did not reserve `fim-installation-key-v1` and that a deleted
+  key was silently recreated is closed by the reserved IDs and the marker
+  above (previously: "Open for the maintainer", a follow-up ticket was to make
+  both RPCs refuse this ID).
+- **Visible metadata:** `ListSecrets` (`nebula secret list`) shows both rows
+  with ID, version, time and author, never a value; IDs are not secret
+  (spec 06).

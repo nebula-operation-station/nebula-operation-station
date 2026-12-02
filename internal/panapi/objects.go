@@ -109,6 +109,63 @@ func ParseObjects(data []byte) (Objects, error) {
 	return p.o, nil
 }
 
+// MaxObjectParts bounds the responses ParseObjectsParts accepts: one per
+// object container.
+const MaxObjectParts = 5
+
+// ParseObjectsParts parses the object configuration from several
+// configuration responses, typically one read per ObjectSubtrees entry.
+// Each response passes the checks of ParseObjects on its own; the object
+// containers of all of them are merged, and a container present in more
+// than one response is refused as repeated. The result is incomplete if
+// any response is. It performs no I/O; errors never contain device text.
+func ParseObjectsParts(parts ...[]byte) (Objects, error) {
+	if len(parts) == 0 || len(parts) > MaxObjectParts {
+		return Objects{}, fmt.Errorf("parse objects: %w: %d responses", ErrInvalidConfig, len(parts))
+	}
+	var sec xmlSection
+	incomplete := false
+	for i, data := range parts {
+		s, inc, err := decodeConfig(data)
+		if err != nil {
+			return Objects{}, fmt.Errorf("parse objects: response %d: %w", i, err)
+		}
+		incomplete = incomplete || inc
+		if err := mergeSection(&sec.Address, s.Address, "address"); err != nil {
+			return Objects{}, fmt.Errorf("parse objects: %w", err)
+		}
+		if err := mergeSection(&sec.AddressGroup, s.AddressGroup, "address-group"); err != nil {
+			return Objects{}, fmt.Errorf("parse objects: %w", err)
+		}
+		if err := mergeSection(&sec.Service, s.Service, "service"); err != nil {
+			return Objects{}, fmt.Errorf("parse objects: %w", err)
+		}
+		if err := mergeSection(&sec.ServiceGroup, s.ServiceGroup, "service-group"); err != nil {
+			return Objects{}, fmt.Errorf("parse objects: %w", err)
+		}
+		if err := mergeSection(&sec.Tag, s.Tag, "tag"); err != nil {
+			return Objects{}, fmt.Errorf("parse objects: %w", err)
+		}
+	}
+	p := objectParser{o: Objects{Incomplete: incomplete, truncatedAddr: map[string]bool{}, truncatedSvc: map[string]bool{}}}
+	if err := p.parse(sec); err != nil {
+		return Objects{}, fmt.Errorf("parse objects: %w", err)
+	}
+	return p.o, nil
+}
+
+// mergeSection sets *dst to src; a container already set is repeated.
+func mergeSection[T any](dst **xmlList[T], src *xmlList[T], what string) error {
+	if src == nil {
+		return nil
+	}
+	if *dst != nil {
+		return errRepeated(what)
+	}
+	*dst = src
+	return nil
+}
+
 // objectParser accumulates Objects while enforcing the name namespaces.
 type objectParser struct {
 	o        Objects

@@ -170,9 +170,12 @@ type xmlList[T any] struct {
 	Entries []T `xml:"entry"`
 }
 
-// xmlMembers is a list of <member> elements.
+// xmlMembers is a list of <member> elements. Other records the names of
+// any other children; the security rule parser reports them
+// (Rule.Unmapped), the other parsers ignore them.
 type xmlMembers struct {
-	Members []string `xml:"member"`
+	Members []string  `xml:"member"`
+	Other   []xmlElem `xml:",any"`
 }
 
 // xmlZone is one zone entry: name and member interfaces only.

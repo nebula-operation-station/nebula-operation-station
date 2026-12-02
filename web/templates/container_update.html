@@ -131,8 +131,8 @@
     {{else if .Rollbacks}}
     <ul class="ctr-tree__rollbacks">
       {{range .Rollbacks}}<li>
-        {{if .Unavailable}}Update <span class="mono">{{.ExecutionID}}</span> of <span class="mono">{{.Unit}}</span> ({{.State}}) <span class="badge badge--grey">not available</span> {{.Unavailable}}
-        {{else}}<label><input type="checkbox" name="rollback" value="{{.Key}}"> Roll back update <span class="mono">{{.ExecutionID}}</span> of <span class="mono">{{.Unit}}</span> ({{.State}})</label>{{end}}
+        {{if .Unavailable}}Update {{shortID .ExecutionID}} of <span class="mono">{{.Unit}}</span> ({{.State}}) <span class="badge badge--grey">not available</span> {{.Unavailable}}
+        {{else}}<label><input type="checkbox" name="rollback" value="{{.Key}}"> Roll back update {{shortID .ExecutionID}} of <span class="mono">{{.Unit}}</span> ({{.State}})</label>{{end}}
         {{if .Window}}<span class="muted">rollback window until {{.Window}}</span>{{end}}
         {{range .Images}}<span class="muted mono">{{.}}</span>{{end}}
       </li>

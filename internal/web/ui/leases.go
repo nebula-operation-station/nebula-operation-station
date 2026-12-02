@@ -44,6 +44,9 @@ type leaseRow struct {
 	// registries and methods.
 	Registry      bool
 	RegistryCount int
+	// Notice is the badge of a lease whose scheduled runs the executor
+	// refuses (artifact_mismatch, vault_locked); empty otherwise.
+	Notice string
 }
 
 // leaseDetail is the data of one lease detail page.
@@ -67,6 +70,8 @@ type leaseDetail struct {
 	// registries.
 	Registry   bool
 	Registries []leaseRegistryRow
+	// Notices are the actions whose scheduled runs the executor refuses.
+	Notices []leaseNotice
 }
 
 // leasesData is the data of the lease list page.
@@ -161,6 +166,7 @@ func (h *Handler) handleLeases(w http.ResponseWriter, r *http.Request) {
 	if err == nil {
 		regs = h.registryLeaseViews(ctx)
 	}
+	notices := h.leaseNotices()
 	for _, v := range list {
 		rl, isRegistry := regs[v.ID]
 		if isRegistry {
@@ -173,6 +179,7 @@ func (h *Handler) handleLeases(w http.ResponseWriter, r *http.Request) {
 			Expiry: v.Expiry.UTC(), RefreshURL: leaseRefreshURL(v),
 			Provider:    v.ScopeKind == executions.ScopeProvider,
 			RemoteCount: len(v.Remotes), MethodCount: leaseProviderMethodCount(v),
+			Notice: leaseRowNotice(notices[v.ID]),
 		}
 		if !v.Expiry.IsZero() {
 			row.ExpirySet = true
@@ -234,7 +241,7 @@ func (h *Handler) handleLease(w http.ResponseWriter, r *http.Request) {
 		Digest:    v.Digest, ApprovedBy: v.ApprovedBy, Legacy: v.Legacy,
 		Revocable: leaseRevocable(v.State), RefreshURL: leaseRefreshURL(*v),
 		Provider: v.ScopeKind == executions.ScopeProvider, Providers: leaseProviderRows(*v),
-		RateProfile: v.RateProfile,
+		RateProfile: v.RateProfile, Notices: h.leaseNotices()[v.ID],
 	}
 	if rl != nil {
 		d.Registry, d.Registries, d.RefreshURL = true, registryRows(rl.Registries), registryRefreshURL(*rl)

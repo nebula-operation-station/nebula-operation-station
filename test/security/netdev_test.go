@@ -40,6 +40,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -177,6 +178,9 @@ func newNDEnv(t *testing.T, roles ...peercred.Role) *ndEnv {
 		t.Fatal(err)
 	}
 	svc.SetVaultParams(ndVaultParams)
+	// No test in this file may reach a device: every dial of the executor
+	// fails the test and never opens a connection.
+	svc.SetDeviceDialer(ndFailDial(t))
 
 	t.Cleanup(func() { _ = db.Close() })
 	conn := ndServe(t, svc, log, roles)
@@ -189,6 +193,18 @@ func newNDEnv(t *testing.T, roles ...peercred.Role) *ndEnv {
 		admin: pb.NewExecutorServiceClient(adminConn), logs: logs, clock: clock}
 	e.adminSetup()
 	return e
+}
+
+// errNDDialRefused is what ndFailDial returns instead of a connection.
+var errNDDialRefused = errors.New("ndEnv: device dial refused by the test dialer")
+
+// ndFailDial is the executor dialer of ndEnv: it fails the test on any
+// call and opens no connection.
+func ndFailDial(t *testing.T) func(ctx context.Context, network, address string) (net.Conn, error) {
+	return func(_ context.Context, network, address string) (net.Conn, error) {
+		t.Errorf("the executor dialed %s %s; no test in this file may reach a device", network, address)
+		return nil, errNDDialRefused
+	}
 }
 
 // ndServe serves svc on a fresh Unix socket with the real role table, where
@@ -519,6 +535,8 @@ var ndReadPathCalls = map[string]string{
 	"netDevAfterReserve.Load":          "atomic test hook load",
 	"netDevCredWriteMu.TryRLock":       "in-process credential write lock (sync.RWMutex)",
 	"netDevCredWriteMu.RUnlock":        "in-process credential write lock (sync.RWMutex)",
+	"netDevReadInFlight.LoadOrStore":   "in-process per-device read slot (sync.Map)",
+	"netDevReadInFlight.Delete":        "in-process per-device read slot (sync.Map)",
 	"pub.Marshal":                      "public key encoding",
 	"signer.PublicKey":                 "public key of a loaded signer",
 	"s.keys.Signer":                    "keyring file load (local disk)",
@@ -534,6 +552,21 @@ var ndReadPathCalls = map[string]string{
 	"s.vault.State":                    "vault state",
 	"status.FromContextError(err).Err": "gRPC status of a context error",
 }
+
+// ndDeviceIOEntries are the executor functions that open device I/O
+// (ND-14). The walk does not enter them. Each may be named only in
+// ReadNetDevice and only after its call of checkNetDeviceGrant, so no
+// device is reached before a lease authorized and spent the read; every
+// other mention is a finding. Their I/O takes its dialer from the
+// transport configuration that ndEnv replaces with ndFailDial
+// (Service.SetDeviceDialer), so a dial from a test in this file fails the
+// test instead of reaching the network.
+var ndDeviceIOEntries = map[string]string{
+	"readPANOS": "PAN-OS device read after the spend; dials through Service.SetDeviceDialer",
+}
+
+// ndGrantCheck is the lease check every device I/O entry must follow.
+const ndGrantCheck = "checkNetDeviceGrant"
 
 // ndBuiltinCalls are builtins and conversions, which do no I/O.
 var ndBuiltinCalls = map[string]bool{
@@ -569,6 +602,9 @@ var ndIOName = regexp.MustCompile(`(?i)dial|transport|probe|netdevadmin|conn$|^c
 // over-approximates) and returns each use of an I/O package or a dial-like
 // identifier and each call it cannot follow that is not in
 // ndReadPathCalls, plus the visited function names and every such call.
+// It does not enter a device I/O entry (ndDeviceIOEntries); an entry named
+// outside ReadNetDevice or before its lease check is a finding, an entry
+// in its allowed place is listed in calls.
 func ndReadIOFindings(dir string) (findings, visited, calls []string, err error) {
 	fset := token.NewFileSet()
 	entries, err := os.ReadDir(dir)
@@ -607,7 +643,36 @@ func ndReadIOFindings(dir string) (findings, visited, calls []string, err error)
 		queue = queue[1:]
 		visited = append(visited, cur)
 		for _, f := range funcs[cur] {
+			// grantAt is the end of the first lease check in ReadNetDevice;
+			// a device I/O entry must come after it.
+			grantAt := token.NoPos
+			if cur == "ReadNetDevice" {
+				ast.Inspect(f.decl.Body, func(n ast.Node) bool {
+					if c, ok := n.(*ast.CallExpr); ok && grantAt == token.NoPos {
+						if sel, ok := c.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == ndGrantCheck {
+							grantAt = c.End()
+						}
+					}
+					return grantAt == token.NoPos
+				})
+			}
 			ast.Inspect(f.decl.Body, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok {
+					if _, entry := ndDeviceIOEntries[id.Name]; entry {
+						switch {
+						case cur != "ReadNetDevice":
+							findings = append(findings, fmt.Sprintf("%s: device I/O entry %s named in %s, not in ReadNetDevice", fset.Position(id.Pos()), id.Name, cur))
+						case grantAt == token.NoPos || id.Pos() < grantAt:
+							findings = append(findings, fmt.Sprintf("%s: device I/O entry %s named before the lease check %s", fset.Position(id.Pos()), id.Name, ndGrantCheck))
+						default:
+							if !seenCalls[id.Name] {
+								seenCalls[id.Name] = true
+								calls = append(calls, id.Name)
+							}
+						}
+						return false
+					}
+				}
 				// A call the walk cannot follow by name: a method of
 				// another package's value, a field, a func value.
 				if c, ok := n.(*ast.CallExpr); ok {
@@ -655,7 +720,8 @@ func ndReadIOFindings(dir string) (findings, visited, calls []string, err error)
 				if ndIOName.MatchString(id.Name) {
 					findings = append(findings, fmt.Sprintf("%s: names %s", fset.Position(id.Pos()), id.Name))
 				}
-				if _, ok := funcs[id.Name]; ok && !seen[id.Name] {
+				_, entry := ndDeviceIOEntries[id.Name]
+				if _, ok := funcs[id.Name]; ok && !seen[id.Name] && !entry {
 					seen[id.Name] = true
 					queue = append(queue, id.Name)
 				}
@@ -762,11 +828,12 @@ func ndPackageIOFindings(root, module string) (findings, scanned, uses []string,
 }
 
 // requireNoNetDevReadIO stops the test before any read when the
-// executor's read path could open a connection. The registered device
-// sits at a real private address (registration refuses loopback) and the
-// executor has no dialer hook yet, so once ND-14 adds device I/O these
-// tests must inject a loopback or failing dialer first; until then this
-// guard keeps every read in this file off the network.
+// executor's read path could open a connection other than through a
+// reviewed device I/O entry (ndDeviceIOEntries) after the lease check. The
+// registered device sits at a real private address (registration refuses
+// loopback). Device I/O (ND-14) dials through Service.SetDeviceDialer,
+// which ndEnv sets to ndFailDial, so a dial from this file fails the test;
+// the guard proves that nothing before the spent lease can dial at all.
 //
 // It checks, statically: the executor functions reachable from
 // ReadNetDevice by name (I/O packages, dial-like names, and every call
@@ -780,10 +847,8 @@ func ndPackageIOFindings(root, module string) (findings, scanned, uses []string,
 // because executordb itself is scanned. I/O reached through a value
 // injected into a scanned package from outside it (a func or interface
 // handed to permit at construction), or through a third-party package
-// other than those in ndIOImports, is not seen. These gaps close when
-// ND-14 adds a dialer hook that ndEnv replaces with a failing one; until
-// then the guard plus the Unimplemented reply in wantAuthorized are the
-// protection.
+// other than those in ndIOImports, is not seen. ndFailDial covers these
+// gaps for the executor's own dials at run time.
 func requireNoNetDevReadIO(t *testing.T) {
 	t.Helper()
 	findings, visited, _, err := ndReadIOFindings(ndExecutorSrc)
@@ -836,6 +901,24 @@ func (s *S) ReadNetDevice() { s.client()() }
 func (s *S) client() func() { return s.c }`,
 		"reviewed receiver, new method": `package x
 func (s *S) ReadNetDevice() { s.db.OpenDeviceSession() }`,
+		// A device I/O entry is allowed only in ReadNetDevice after the
+		// lease check.
+		"device I/O entry before the lease check": `package x
+func (s *S) ReadNetDevice() { s.readPANOS(); _ = s.checkNetDeviceGrant() }
+func (s *S) checkNetDeviceGrant() error { return nil }
+func (s *S) readPANOS() {}`,
+		"device I/O entry without a lease check": `package x
+func (s *S) ReadNetDevice() { s.readPANOS() }
+func (s *S) readPANOS() {}`,
+		"device I/O entry reached through a helper": `package x
+func (s *S) ReadNetDevice() { _ = s.checkNetDeviceGrant(); s.serve() }
+func (s *S) checkNetDeviceGrant() error { return nil }
+func (s *S) serve() { s.readPANOS() }
+func (s *S) readPANOS() {}`,
+		"device I/O entry as a func value before the lease check": `package x
+func (s *S) ReadNetDevice() { f := s.readPANOS; _ = s.checkNetDeviceGrant(); f() }
+func (s *S) checkNetDeviceGrant() error { return nil }
+func (s *S) readPANOS() {}`,
 	} {
 		dir := t.TempDir()
 		if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte(src), 0o600); err != nil {
@@ -847,6 +930,26 @@ func (s *S) ReadNetDevice() { s.db.OpenDeviceSession() }`,
 		}
 		if len(findings) == 0 {
 			t.Errorf("%s: guard found no I/O", name)
+		}
+	}
+
+	// A device I/O entry after the lease check is not entered: its dial is
+	// covered by the dialer ndEnv injects, not by the static walk.
+	{
+		dir := t.TempDir()
+		src := `package x
+func (s *S) ReadNetDevice() error { if err := s.checkNetDeviceGrant(); err != nil { return err }; return s.readPANOS() }
+func (s *S) checkNetDeviceGrant() error { return nil }
+func (s *S) readPANOS() error { _, err := s.transport.DialContext(nil, "tcp", ""); return err }`
+		if err := os.WriteFile(filepath.Join(dir, "x.go"), []byte(src), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		findings, visited, calls, err := ndReadIOFindings(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(findings) > 0 || slices.Contains(visited, "readPANOS") || !slices.Contains(calls, "readPANOS") {
+			t.Errorf("entry after the lease check: findings %v, visited %v, calls %v; want none, not entered, listed", findings, visited, calls)
 		}
 	}
 
@@ -951,6 +1054,11 @@ func G() { _, _ = sshtransport.Dial(nil, "10.20.0.2:22") }`
 	for c := range ndReadPathCalls {
 		if !slices.Contains(calls, c) {
 			t.Errorf("ndReadPathCalls lists %s, which the read path no longer calls", c)
+		}
+	}
+	for c := range ndDeviceIOEntries {
+		if !slices.Contains(calls, c) {
+			t.Errorf("ndDeviceIOEntries lists %s, which ReadNetDevice no longer calls after %s", c, ndGrantCheck)
 		}
 	}
 	_, scanned, uses, err := ndPackageIOFindings(ndRepoRoot, ndModule)

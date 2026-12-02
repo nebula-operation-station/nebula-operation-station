@@ -707,6 +707,369 @@ else
   bad "read_binaries parses a valid six-name list (got: ${out@Q})"
 fi
 
+# --- 7. TLS: operator certificate helpers (tls_lib.sh) ---------------------
+# No root needed: the copies are owned by the test user (TLS_OWNER and
+# TLS_GROUP are overridden). Certificates are made per case with openssl.
+tlsbox="$sandbox/tls"
+mkdir -p "$tlsbox"
+# script_dir points into the sandbox since section 2; the library is read
+# from the checkout.
+# shellcheck source=deploy/quickstart/tls_lib.sh disable=SC1091
+. "$real_repo/deploy/quickstart/tls_lib.sh"
+TLS_OWNER=$(id -un)
+TLS_GROUP=$(id -gn)
+TLS_DIR="$tlsbox/caddy"
+
+# make_pair <name> <days> <san or -> [passphrase]: writes <name>.crt and
+# <name>.key in $tlsbox. "-" makes a certificate without subjectAltName.
+make_pair() {
+  local name=$1 days=$2 san=$3 pass=${4:-}
+  local -a extra=() keyopt=(-nodes)
+  [[ "$san" != "-" ]] && extra=(-addext "subjectAltName=$san")
+  [[ -n "$pass" ]] && keyopt=(-aes256 -passout "pass:$pass")
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 "${keyopt[@]}" \
+    -keyout "$tlsbox/$name.key" -out "$tlsbox/$name.crt" -days "$days" \
+    -subj "/CN=nebula.lab.example.org" "${extra[@]}" >/dev/null 2>&1
+}
+RP=nebula.lab.example.org
+make_pair good 365 "DNS:nebula.lab.example.org"
+make_pair wild 365 "DNS:*.lab.example.org"
+make_pair other 365 "DNS:other.example.org"
+make_pair deep 365 "DNS:*.example.org"
+make_pair nosan 365 "-"
+make_pair short 3 "DNS:nebula.lab.example.org"
+make_pair encr 365 "DNS:nebula.lab.example.org" secretpass
+make_pair good2 365 "DNS:nebula.lab.example.org"
+
+# expect_ok <label> <cmd...> / expect_fail <label> <cmd...>
+expect_ok() { local l=$1; shift; if "$@" 2>/dev/null; then ok "$l"; else bad "$l"; fi; }
+expect_fail() { local l=$1; shift; if "$@" 2>/dev/null; then bad "$l"; else ok "$l"; fi; }
+
+expect_ok "TLS: a matching certificate and key for the RP name pass" \
+  tls_check_pair "$tlsbox/good.crt" "$tlsbox/good.key" "$RP"
+expect_ok "TLS: a wildcard SAN covers one label of the RP name" \
+  tls_check_pair "$tlsbox/wild.crt" "$tlsbox/wild.key" "$RP"
+expect_fail "TLS: a wildcard does not cover a name two labels deeper" \
+  tls_check_pair "$tlsbox/deep.crt" "$tlsbox/deep.key" "$RP"
+expect_fail "TLS: a certificate for another name is refused" \
+  tls_check_pair "$tlsbox/other.crt" "$tlsbox/other.key" "$RP"
+expect_fail "TLS: a certificate without a DNS subjectAltName is refused" \
+  tls_check_pair "$tlsbox/nosan.crt" "$tlsbox/nosan.key" "$RP"
+expect_fail "TLS: a key that does not match the certificate is refused" \
+  tls_check_pair "$tlsbox/good.crt" "$tlsbox/good2.key" "$RP"
+expect_fail "TLS: a missing certificate file is refused" \
+  tls_check_pair "$tlsbox/absent.crt" "$tlsbox/good.key" "$RP"
+expect_fail "TLS: a missing key file is refused" \
+  tls_check_pair "$tlsbox/good.crt" "$tlsbox/absent.key" "$RP"
+expect_fail "TLS: a directory given as certificate is refused" \
+  tls_check_pair "$tlsbox" "$tlsbox/good.key" "$RP"
+expect_fail "TLS: a key file given as certificate is refused" \
+  tls_check_pair "$tlsbox/good.key" "$tlsbox/good.key" "$RP"
+expect_fail "TLS: an encrypted key is refused" \
+  tls_check_pair "$tlsbox/encr.crt" "$tlsbox/encr.key" "$RP"
+expect_fail "TLS: a certificate valid for less than 7 days is refused" \
+  tls_check_pair "$tlsbox/short.crt" "$tlsbox/short.key" "$RP"
+
+# The certificate file becomes fullchain.pem (0644): only CERTIFICATE blocks.
+cat "$tlsbox/good.crt" "$tlsbox/wild.crt" > "$tlsbox/chain.crt"
+expect_ok "TLS: a certificate followed by its chain passes" \
+  tls_check_pair "$tlsbox/chain.crt" "$tlsbox/good.key" "$RP"
+{ echo "subject=CN = nebula.lab.example.org"; cat "$tlsbox/good.crt"; echo; \
+  echo "issuer=CN = lab CA"; cat "$tlsbox/wild.crt"; } > "$tlsbox/chaintext.crt"
+expect_ok "TLS: text between CERTIFICATE blocks is allowed" \
+  tls_certs_only "$tlsbox/chaintext.crt"
+cat "$tlsbox/good.crt" "$tlsbox/wild.crt" "$tlsbox/good.key" > "$tlsbox/bundle-pkcs8.crt"
+# Same key body under other labels: the label alone must decide.
+for label in "RSA PRIVATE KEY" "EC PRIVATE KEY" "ENCRYPTED PRIVATE KEY" "NEBULA SECRET"; do
+  { cat "$tlsbox/good.crt" "$tlsbox/wild.crt"
+    sed -e "s/^-----BEGIN .*-----\$/-----BEGIN $label-----/" \
+        -e "s/^-----END .*-----\$/-----END $label-----/" "$tlsbox/good.key"
+  } > "$tlsbox/bundle-${label// /_}.crt"
+done
+for f in "$tlsbox"/bundle-*.crt; do
+  expect_fail "TLS: a certificate file with a ${f##*/bundle-} block is refused" \
+    tls_check_pair "$f" "$tlsbox/good.key" "$RP"
+done
+printf -- '-----BEGIN CERTIFICATE-----\nMIIB\n' > "$tlsbox/open.crt"
+expect_fail "TLS: a certificate file that ends inside a block is refused" \
+  tls_certs_only "$tlsbox/open.crt"
+printf 'no pem here\n' > "$tlsbox/nopem.crt"
+expect_fail "TLS: a certificate file without CERTIFICATE blocks is refused" \
+  tls_certs_only "$tlsbox/nopem.crt"
+{ printf -- '-----BEGIN CERTIFICATE-----\n'; cat "$tlsbox/good.crt"; } > "$tlsbox/nested.crt"
+expect_fail "TLS: nested BEGIN lines are refused" tls_certs_only "$tlsbox/nested.crt"
+{ printf -- ' -----BEGIN PRIVATE KEY-----\n'; cat "$tlsbox/good.crt"; } > "$tlsbox/indent.crt"
+expect_fail "TLS: an indented private key header is refused" tls_certs_only "$tlsbox/indent.crt"
+err=$(tls_check_pair "$tlsbox/bundle-pkcs8.crt" "$tlsbox/good.key" "$RP" 2>&1 >/dev/null)
+if [[ "$err" == *"contains a private key"* && "$err" != *"$(sed -n 2p "$tlsbox/good.key")"* ]]; then
+  ok "TLS: a key in the certificate file is named as the reason, without key material"
+else
+  bad "TLS: a key in the certificate file is named as the reason, without key material (got: ${err@Q})"
+fi
+# Install refuses the bundle before anything is created or copied: a fresh
+# TLS_DIR is not even created, an existing one keeps its files.
+saved_tls_dir=$TLS_DIR
+TLS_DIR="$tlsbox/caddy-refuse"
+if ! tls_install_pair "$tlsbox/bundle-pkcs8.crt" "$tlsbox/good.key" 2>/dev/null \
+   && [[ ! -e "$TLS_DIR" ]]; then
+  ok "TLS: install refuses a bundle with a key and creates nothing"
+else
+  bad "TLS: install refuses a bundle with a key and creates nothing"
+fi
+mkdir -p "$TLS_DIR"
+cp "$tlsbox/good2.crt" "$TLS_DIR/fullchain.pem"
+cp "$tlsbox/good2.key" "$TLS_DIR/privkey.pem"
+if ! tls_install_pair "$tlsbox/bundle-pkcs8.crt" "$tlsbox/good.key" 2>/dev/null \
+   && cmp -s "$tlsbox/good2.crt" "$TLS_DIR/fullchain.pem" \
+   && cmp -s "$tlsbox/good2.key" "$TLS_DIR/privkey.pem" \
+   && [[ -z "$(find "$TLS_DIR" -mindepth 1 -not -name fullchain.pem -not -name privkey.pem)" ]] \
+   && ! grep -q "PRIVATE KEY" "$TLS_DIR/fullchain.pem"; then
+  ok "TLS: install of a bundle with a key leaves an existing TLS_DIR unchanged"
+else
+  bad "TLS: install of a bundle with a key leaves an existing TLS_DIR unchanged"
+fi
+TLS_DIR=$saved_tls_dir
+
+# The error text names files and reasons, never key material.
+err=$(tls_check_pair "$tlsbox/good.crt" "$tlsbox/good2.key" "$RP" 2>&1 >/dev/null)
+if [[ "$err" == *"does not belong"* && "$err" != *"PRIVATE KEY"* ]]; then
+  ok "TLS: a key mismatch reports the reason without key material"
+else
+  bad "TLS: a key mismatch reports the reason without key material"
+fi
+
+# Install: TLS_DIR 0750, certificate 0644, key 0640, all TLS_OWNER:TLS_GROUP,
+# contents as given.
+# perm <path>: "<mode> <owner> <group>"
+perm() { stat -c '%a %U %G' -- "$1"; }
+if tls_install_pair "$tlsbox/good.crt" "$tlsbox/good.key" \
+   && [[ "$(perm "$TLS_DIR")" == "750 $TLS_OWNER $TLS_GROUP" ]] \
+   && [[ "$(perm "$TLS_DIR/fullchain.pem")" == "644 $TLS_OWNER $TLS_GROUP" ]] \
+   && [[ "$(perm "$TLS_DIR/privkey.pem")" == "640 $TLS_OWNER $TLS_GROUP" ]] \
+   && cmp -s "$tlsbox/good.crt" "$TLS_DIR/fullchain.pem" \
+   && cmp -s "$tlsbox/good.key" "$TLS_DIR/privkey.pem"; then
+  ok "TLS: install creates TLS_DIR 0750 and copies the certificate 0644 and the key 0640 with owner and group"
+else
+  bad "TLS: install creates TLS_DIR 0750 and copies the certificate 0644 and the key 0640 with owner and group"
+fi
+# A renewal replaces the files (repeat run with new files); a TLS_DIR whose
+# mode drifted is set back to 0750.
+chmod 0755 "$TLS_DIR"
+if tls_install_pair "$tlsbox/good2.crt" "$tlsbox/good2.key" \
+   && cmp -s "$tlsbox/good2.crt" "$TLS_DIR/fullchain.pem" \
+   && cmp -s "$tlsbox/good2.key" "$TLS_DIR/privkey.pem" \
+   && [[ "$(perm "$TLS_DIR")" == "750 $TLS_OWNER $TLS_GROUP" ]] \
+   && [[ "$(perm "$TLS_DIR/fullchain.pem")" == "644 $TLS_OWNER $TLS_GROUP" ]] \
+   && [[ "$(perm "$TLS_DIR/privkey.pem")" == "640 $TLS_OWNER $TLS_GROUP" ]] \
+   && [[ -z "$(find "$TLS_DIR" -name '.*.new')" ]]; then
+  ok "TLS: a renewal replaces the copies and keeps modes, owner and group"
+else
+  bad "TLS: a renewal replaces the copies and keeps modes, owner and group"
+fi
+# Installing from the files already in place is a no-op, not an error.
+if tls_install_pair "$TLS_DIR/fullchain.pem" "$TLS_DIR/privkey.pem" \
+   && cmp -s "$tlsbox/good2.key" "$TLS_DIR/privkey.pem"; then
+  ok "TLS: install from the files already in place is a no-op"
+else
+  bad "TLS: install from the files already in place is a no-op"
+fi
+
+# Caddyfile modes. The marker decides whether the site is ours.
+cf="$tlsbox/Caddyfile"
+printf 'example.org {\n\tfile_server\n}\n' > "$cf"
+if [[ "$(tls_mode "$cf")" == none ]]; then
+  ok "TLS: a Caddyfile without a Nebula site reads as none"
+else
+  bad "TLS: a Caddyfile without a Nebula site reads as none"
+fi
+tls_caddy_site "$RP" internal > "$cf"
+if [[ "$(tls_mode "$cf")" == internal ]]; then
+  ok "TLS: a new internal site reads as internal"
+else
+  bad "TLS: a new internal site reads as internal"
+fi
+tls_caddy_switch "$cf" operator
+if [[ "$(tls_mode "$cf")" == operator ]] && grep -qF "reverse_proxy 127.0.0.1:8080" "$cf" \
+   && grep -qF "	tls $TLS_DIR/fullchain.pem $TLS_DIR/privkey.pem" "$cf"; then
+  ok "TLS: switching internal to operator changes only the tls line"
+else
+  bad "TLS: switching internal to operator changes only the tls line"
+fi
+tls_caddy_switch "$cf" internal
+if [[ "$(tls_mode "$cf")" == internal ]] && grep -qF "reverse_proxy 127.0.0.1:8080" "$cf"; then
+  ok "TLS: switching back to internal restores tls internal"
+else
+  bad "TLS: switching back to internal restores tls internal"
+fi
+# The switch is atomic: a new file (new inode) renamed over the old one,
+# with the old owner, group and mode, and no temporary file left behind.
+chmod 0640 "$cf"
+before_perm=$(perm "$cf")
+before_ino=$(stat -c %i "$cf")
+if tls_caddy_switch "$cf" operator \
+   && [[ "$(tls_mode "$cf")" == operator ]] \
+   && [[ "$(perm "$cf")" == "$before_perm" ]] \
+   && [[ "$(stat -c %i "$cf")" != "$before_ino" ]] \
+   && [[ -z "$(find "$tlsbox" -maxdepth 1 -name '.Caddyfile.*')" ]]; then
+  ok "TLS: the switch renames a new file over the Caddyfile and keeps owner, group and mode"
+else
+  bad "TLS: the switch renames a new file over the Caddyfile and keeps owner, group and mode"
+fi
+# A failed switch (unknown mode) leaves the Caddyfile and the directory as they were.
+cp -p "$cf" "$tlsbox/Caddyfile.saved"
+if ! tls_caddy_switch "$cf" bogus \
+   && cmp -s "$cf" "$tlsbox/Caddyfile.saved" \
+   && [[ -z "$(find "$tlsbox" -maxdepth 1 -name '.Caddyfile.*')" ]]; then
+  ok "TLS: a failed switch leaves the Caddyfile unchanged"
+else
+  bad "TLS: a failed switch leaves the Caddyfile unchanged"
+fi
+# A symlinked Caddyfile is switched at its target; the link stays a link.
+ln -sf Caddyfile "$tlsbox/Caddyfile.link"
+if tls_caddy_switch "$tlsbox/Caddyfile.link" internal \
+   && [[ -L "$tlsbox/Caddyfile.link" ]] \
+   && [[ "$(tls_mode "$cf")" == internal ]]; then
+  ok "TLS: a symlinked Caddyfile is switched at its target"
+else
+  bad "TLS: a symlinked Caddyfile is switched at its target"
+fi
+
+# First run (new site): written through tls_caddy_write, for both modes.
+# no_temp <dir>: no .Caddyfile.* temporary file is left in <dir>.
+no_temp() { [[ -z "$(find "$1" -maxdepth 1 -name '.Caddyfile.*')" ]]; }
+for mode in internal operator; do
+  fr="$tlsbox/first-$mode"
+  mkdir -p "$fr"
+  # No Caddyfile yet: created with TLS_OWNER:TLS_GROUP and CADDYFILE_MODE.
+  if tls_caddy_write "$fr/Caddyfile" tls_caddy_site "$RP" "$mode" \
+     && [[ "$(tls_mode "$fr/Caddyfile")" == "$mode" ]] \
+     && cmp -s "$fr/Caddyfile" <(tls_caddy_site "$RP" "$mode") \
+     && [[ "$(perm "$fr/Caddyfile")" == "644 $TLS_OWNER $TLS_GROUP" ]] \
+     && no_temp "$fr"; then
+    ok "TLS: first run ($mode) creates the Caddyfile 0644 via a temporary file"
+  else
+    bad "TLS: first run ($mode) creates the Caddyfile 0644 via a temporary file"
+  fi
+  # The package's demo Caddyfile is replaced by rename (new inode), keeping
+  # its owner, group and mode.
+  printf ':80 {\n\troot * /usr/share/caddy\n\tfile_server\n}\n' > "$fr/Caddyfile"
+  chmod 0640 "$fr/Caddyfile"
+  before_perm=$(perm "$fr/Caddyfile")
+  before_ino=$(stat -c %i "$fr/Caddyfile")
+  if tls_caddy_write "$fr/Caddyfile" tls_caddy_site "$RP" "$mode" \
+     && [[ "$(tls_mode "$fr/Caddyfile")" == "$mode" ]] \
+     && [[ "$(perm "$fr/Caddyfile")" == "$before_perm" ]] \
+     && [[ "$(stat -c %i "$fr/Caddyfile")" != "$before_ino" ]] \
+     && no_temp "$fr"; then
+    ok "TLS: first run ($mode) renames the new site over the demo Caddyfile and keeps owner, group and mode"
+  else
+    bad "TLS: first run ($mode) renames the new site over the demo Caddyfile and keeps owner, group and mode"
+  fi
+  # Abort before the rename (mv fails): the old file stays as it was, no temp file.
+  printf ':80 {\n\tfile_server\n}\n' > "$fr/Caddyfile"
+  cp -p "$fr/Caddyfile" "$fr/Caddyfile.saved"
+  # mv is overridden in a subshell and called from tls_caddy_write.
+  # shellcheck disable=SC2317,SC2329
+  if ! ( mv() { return 1; }; tls_caddy_write "$fr/Caddyfile" tls_caddy_site "$RP" "$mode" ) \
+     && cmp -s "$fr/Caddyfile" "$fr/Caddyfile.saved" \
+     && no_temp "$fr"; then
+    ok "TLS: first run ($mode) aborted before the rename leaves the Caddyfile unchanged"
+  else
+    bad "TLS: first run ($mode) aborted before the rename leaves the Caddyfile unchanged"
+  fi
+  # A writer that dies halfway: no half file reaches the Caddyfile.
+  # half_site is called by name from tls_caddy_write.
+  # shellcheck disable=SC2317,SC2329
+  half_site() { tls_caddy_site "$RP" "$mode" | head -n 2; return 1; }
+  if ! tls_caddy_write "$fr/Caddyfile" half_site \
+     && cmp -s "$fr/Caddyfile" "$fr/Caddyfile.saved" \
+     && no_temp "$fr"; then
+    ok "TLS: first run ($mode) with a writer that fails halfway leaves the Caddyfile unchanged"
+  else
+    bad "TLS: first run ($mode) with a writer that fails halfway leaves the Caddyfile unchanged"
+  fi
+  # Abort before the rename with no Caddyfile yet: nothing is created.
+  rm -f "$fr/Caddyfile"
+  # shellcheck disable=SC2317,SC2329
+  if ! ( mv() { return 1; }; tls_caddy_write "$fr/Caddyfile" tls_caddy_site "$RP" "$mode" ) \
+     && [[ ! -e "$fr/Caddyfile" ]] && no_temp "$fr"; then
+    ok "TLS: first run ($mode) aborted before the rename creates no Caddyfile"
+  else
+    bad "TLS: first run ($mode) aborted before the rename creates no Caddyfile"
+  fi
+done
+# An unknown mode writes nothing.
+fr="$tlsbox/first-bogus"
+mkdir -p "$fr"
+printf ':80 {\n\tfile_server\n}\n' > "$fr/Caddyfile"
+cp -p "$fr/Caddyfile" "$fr/Caddyfile.saved"
+if ! tls_caddy_write "$fr/Caddyfile" tls_caddy_site "$RP" bogus \
+   && cmp -s "$fr/Caddyfile" "$fr/Caddyfile.saved" && no_temp "$fr"; then
+  ok "TLS: first run with an unknown mode leaves the Caddyfile unchanged"
+else
+  bad "TLS: first run with an unknown mode leaves the Caddyfile unchanged"
+fi
+# setup-nebula.sh writes the Caddyfile only through tls_caddy_write (no
+# plain redirection, which truncates the file before writing).
+setup_sh_tls="$real_repo/deploy/quickstart/setup-nebula.sh"
+if grep -qE '^[[:space:]]*tls_caddy_write "\$caddyfile" tls_caddy_site ' "$setup_sh_tls" \
+   && ! grep -qE '>>?[[:space:]]*"?\$caddyfile"?([[:space:]]|$)' "$setup_sh_tls"; then
+  ok "TLS: setup-nebula.sh writes the first-run Caddyfile through tls_caddy_write"
+else
+  bad "TLS: setup-nebula.sh writes the first-run Caddyfile through tls_caddy_write"
+fi
+
+# Mode decision (tls_want_mode): {no site, internal site, operator site} x
+# {no option, --tls-internal, --tls-cert/--tls-key}.
+#   now       cert internal  want
+matrix=(
+  "none      0 0  internal"
+  "none      0 1  internal"
+  "none      1 0  operator"
+  "internal  0 0  internal"
+  "internal  0 1  internal"
+  "internal  1 0  operator"
+  "operator  0 0  operator"
+  "operator  0 1  internal"
+  "operator  1 0  operator"
+)
+for row in "${matrix[@]}"; do
+  read -r now c i want <<< "$row"
+  got=$(tls_want_mode "$now" "$c" "$i") || got="(error)"
+  if [[ "$got" == "$want" ]]; then
+    ok "TLS: mode decision now=$now cert=$c internal=$i -> $want"
+  else
+    bad "TLS: mode decision now=$now cert=$c internal=$i -> $want (got: $got)"
+  fi
+done
+expect_fail "TLS: mode decision refuses --tls-cert together with --tls-internal" \
+  tls_want_mode none 1 1
+expect_fail "TLS: mode decision refuses an unknown current mode" \
+  tls_want_mode unknown 0 0
+expect_fail "TLS: mode decision refuses a non-0/1 option value" \
+  tls_want_mode none yes 0
+# setup-nebula.sh takes its mode from tls_want_mode, not from its own copy.
+setup_sh="$real_repo/deploy/quickstart/setup-nebula.sh"
+if grep -qE '^[[:space:]]*tls_want=\$\(tls_want_mode ' "$setup_sh" \
+   && ! grep -qE '^[[:space:]]*tls_want=(operator|internal)' "$setup_sh"; then
+  ok "TLS: setup-nebula.sh decides the mode with tls_want_mode only"
+else
+  bad "TLS: setup-nebula.sh decides the mode with tls_want_mode only"
+fi
+# A site with two tls lines, or a line the script did not write, is not guessed at.
+printf '%s\n%s {\n\ttls internal\n\ttls internal\n}\n' "$NEBULA_CADDY_MARKER" "$RP" > "$cf"
+if [[ "$(tls_mode "$cf")" == unknown ]]; then
+  ok "TLS: a Nebula site with two tls lines reads as unknown"
+else
+  bad "TLS: a Nebula site with two tls lines reads as unknown"
+fi
+printf '%s\n%s {\n\ttls me@example.org\n}\n' "$NEBULA_CADDY_MARKER" "$RP" > "$cf"
+if [[ "$(tls_mode "$cf")" == unknown ]]; then
+  ok "TLS: an unrecognised tls line reads as unknown"
+else
+  bad "TLS: an unrecognised tls line reads as unknown"
+fi
+
 echo
 echo "quickstart_test: ${pass} passed, ${fail} failed"
 [[ $fail -eq 0 ]]

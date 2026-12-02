@@ -5,7 +5,40 @@
  * data-theme attribute on <html>: "light", "dark", or "system" (follow the
  * OS preference via a media query). Colours, spacing and type are defined as
  * custom properties so components stay consistent across pages and themes.
+ * The look (palette, type, surfaces) is docs/design/nebula-look.md.
  */
+
+/* Self-hosted fonts (SIL OFL 1.1, texts in web/static/fonts/), served from
+   /static/ so the CSP (default-src 'self') needs no exception. swap shows
+   the fallback stack at once and changes the face when the file arrives. */
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/static/fonts/space-grotesk-latin-500-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "Space Grotesk";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url("/static/fonts/space-grotesk-latin-700-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url("/static/fonts/jetbrains-mono-latin-400-normal.woff2") format("woff2");
+}
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url("/static/fonts/jetbrains-mono-latin-500-normal.woff2") format("woff2");
+}
 
 /* The hidden attribute always wins over component display rules (for
    example .form label { display: flex }), so script-toggled parts stay
@@ -18,7 +51,13 @@
   /* type */
   --font: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
-  --fs-sm: 0.8125rem;
+  /* headings and large numbers */
+  --font-display: "Space Grotesk", var(--font);
+  /* times, IDs and numbers in tables */
+  --font-numeric: "JetBrains Mono", var(--font-mono);
+  /* 15 px body, 14 px tables and small text (docs/design/ui-patterns.md) */
+  --fs-sm: 0.875rem;
+  --fs-table: 0.875rem;
   --fs-base: 0.9375rem;
   --fs-lg: 1.0625rem;
   --fs-xl: 1.375rem;
@@ -28,8 +67,8 @@
   --space-2: 1rem;
   --space-3: 1.5rem;
   --space-4: 2rem;
-  --radius: 10px;
-  --radius-sm: 6px;
+  --radius: 16px;
+  --radius-sm: 8px;
   --shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 1px 3px rgba(16, 24, 40, 0.1);
   --shadow-lg: 0 6px 24px rgba(16, 24, 40, 0.14);
 
@@ -39,68 +78,92 @@
   --topbar-h: 3.5rem;
   --content-max: 90rem;
 
-  /* light palette (default) */
-  --bg: #f4f5f9;
+  /* Nebula light palette (docs/design/nebula-look.md). Used by
+     data-theme="light" and by "system" under a light OS preference; the
+     server renders data-theme="dark" when no choice is stored. Every
+     text/surface pair is contrast-checked by
+     internal/web/ui/nebula_theme_test.go. */
+  color-scheme: light;
+  --bg: #f5f7fb;
   --surface: #ffffff;
-  --surface-2: #eef0f6;
-  --surface-3: #e4e7f0;
-  --border: #d8dce8;
-  --border-strong: #c2c8d8;
-  --text: #1a1d29;
-  --text-muted: #565d72;
-  --text-faint: #7a8199;
-  --brand: #2f5fe0;
-  --brand-strong: #2449b8;
-  --brand-soft: #e8effd;
+  --surface-2: #eef1fa;
+  --surface-3: #e3e7f3;
+  --surface-glass: rgba(255, 255, 255, 0.86);
+  --surface-bar: rgba(255, 255, 255, 0.94);
+  --border: #d5dbe7;
+  --border-strong: #848da2;
+  --text: #1b2230;
+  --text-muted: #4f596c;
+  --text-faint: #5b6479;
+  --brand: #2456b8;
+  --brand-strong: #1d4a9c;
+  --brand-soft: #e6edfa;
   --brand-contrast: #ffffff;
+  --on-solid: #ffffff;
 
-  --ok: #1a7f37;
+  --ok: #1d7a43;
   --ok-bg: #e6f4ea;
   --ok-border: #b7e0c2;
-  --warn: #9a6700;
+  --warn: #8a5a00;
   --warn-bg: #fff4e0;
   --warn-border: #f2d9a8;
-  --crit: #b3261e;
+  --crit: #b42323;
   --crit-bg: #fdecea;
   --crit-border: #f5c6c0;
-  --unknown: #5f6470;
-  --unknown-bg: #eceef3;
-  --unknown-border: #d5d9e3;
-  --pending: #2f5fe0;
-  --pending-bg: #e8effd;
-  --pending-border: #c3d4f7;
+  --crit-solid: #b42323;
+  --unknown: #5b6475;
+  --unknown-bg: #eceff5;
+  --unknown-border: #d5dbe7;
+  --pending: #0e5f6e;
+  --pending-bg: #e3f3f6;
+  --pending-border: #b5dde5;
+
+  --glow: rgba(36, 86, 184, 0.14);
+  --glow-2: rgba(15, 111, 131, 0.1);
+  --star: rgba(27, 34, 48, 0.28);
 }
 
+/* Nebula dark palette, the default theme. Keep it identical to the
+   "system" block below (the contrast test compares them). */
 [data-theme="dark"] {
-  --bg: #0f1117;
-  --surface: #171a23;
-  --surface-2: #1f2430;
-  --surface-3: #2a3040;
-  --border: #2c3342;
-  --border-strong: #3a4356;
-  --text: #e6e9f0;
-  --text-muted: #9aa3b8;
-  --text-faint: #6b7488;
-  --brand: #6b93ff;
-  --brand-strong: #85a8ff;
-  --brand-soft: #16203a;
-  --brand-contrast: #0f1117;
+  color-scheme: dark;
+  --bg: #070a18;
+  --surface: #131836;
+  --surface-2: #10153a;
+  --surface-3: #1b2150;
+  --surface-glass: rgba(19, 24, 54, 0.82);
+  --surface-bar: rgba(19, 24, 54, 0.94);
+  --border: #262d5c;
+  --border-strong: #5d669e;
+  --text: #eceefb;
+  --text-muted: #a6acd0;
+  --text-faint: #8a91bd;
+  --brand: #8f7dff;
+  --brand-strong: #a597ff;
+  --brand-soft: #201d52;
+  --brand-contrast: #070a18;
+  --on-solid: #ffffff;
 
-  --ok: #4cc38a;
-  --ok-bg: #12261c;
-  --ok-border: #1f4a34;
-  --warn: #e0a94a;
-  --warn-bg: #2a2213;
-  --warn-border: #5a471f;
-  --crit: #f28b82;
-  --crit-bg: #2a1414;
-  --crit-border: #5a2622;
-  --unknown: #8b93a7;
-  --unknown-bg: #1c212c;
-  --unknown-border: #2c3342;
-  --pending: #6b93ff;
-  --pending-bg: #16203a;
-  --pending-border: #2c3f6b;
+  --ok: #5fd38f;
+  --ok-bg: #0f2a1e;
+  --ok-border: #1f7f47;
+  --warn: #d9822b;
+  --warn-bg: #2a1e10;
+  --warn-border: #6b4318;
+  --crit: #ff8a8a;
+  --crit-bg: #2e1420;
+  --crit-border: #b83a3a;
+  --crit-solid: #b83a3a;
+  --unknown: #9aa0c4;
+  --unknown-bg: #191e42;
+  --unknown-border: #262d5c;
+  --pending: #63d6e8;
+  --pending-bg: #0b2733;
+  --pending-border: #127487;
+
+  --glow: rgba(143, 125, 255, 0.22);
+  --glow-2: rgba(99, 214, 232, 0.12);
+  --star: rgba(236, 238, 251, 0.7);
   --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.5);
   --shadow-lg: 0 8px 28px rgba(0, 0, 0, 0.55);
 }
@@ -108,35 +171,44 @@
 /* "system" follows the OS colour scheme. */
 @media (prefers-color-scheme: dark) {
   [data-theme="system"] {
-    --bg: #0f1117;
-    --surface: #171a23;
-    --surface-2: #1f2430;
-    --surface-3: #2a3040;
-    --border: #2c3342;
-    --border-strong: #3a4356;
-    --text: #e6e9f0;
-    --text-muted: #9aa3b8;
-    --text-faint: #6b7488;
-    --brand: #6b93ff;
-    --brand-strong: #85a8ff;
-    --brand-soft: #16203a;
-    --brand-contrast: #0f1117;
+    color-scheme: dark;
+    --bg: #070a18;
+    --surface: #131836;
+    --surface-2: #10153a;
+    --surface-3: #1b2150;
+    --surface-glass: rgba(19, 24, 54, 0.82);
+    --surface-bar: rgba(19, 24, 54, 0.94);
+    --border: #262d5c;
+    --border-strong: #5d669e;
+    --text: #eceefb;
+    --text-muted: #a6acd0;
+    --text-faint: #8a91bd;
+    --brand: #8f7dff;
+    --brand-strong: #a597ff;
+    --brand-soft: #201d52;
+    --brand-contrast: #070a18;
+    --on-solid: #ffffff;
 
-    --ok: #4cc38a;
-    --ok-bg: #12261c;
-    --ok-border: #1f4a34;
-    --warn: #e0a94a;
-    --warn-bg: #2a2213;
-    --warn-border: #5a471f;
-    --crit: #f28b82;
-    --crit-bg: #2a1414;
-    --crit-border: #5a2622;
-    --unknown: #8b93a7;
-    --unknown-bg: #1c212c;
-    --unknown-border: #2c3342;
-    --pending: #6b93ff;
-    --pending-bg: #16203a;
-    --pending-border: #2c3f6b;
+    --ok: #5fd38f;
+    --ok-bg: #0f2a1e;
+    --ok-border: #1f7f47;
+    --warn: #d9822b;
+    --warn-bg: #2a1e10;
+    --warn-border: #6b4318;
+    --crit: #ff8a8a;
+    --crit-bg: #2e1420;
+    --crit-border: #b83a3a;
+    --crit-solid: #b83a3a;
+    --unknown: #9aa0c4;
+    --unknown-bg: #191e42;
+    --unknown-border: #262d5c;
+    --pending: #63d6e8;
+    --pending-bg: #0b2733;
+    --pending-border: #127487;
+
+    --glow: rgba(143, 125, 255, 0.22);
+    --glow-2: rgba(99, 214, 232, 0.12);
+    --star: rgba(236, 238, 251, 0.7);
     --shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 1px 3px rgba(0, 0, 0, 0.5);
     --shadow-lg: 0 8px 28px rgba(0, 0, 0, 0.55);
   }
@@ -152,11 +224,53 @@ body {
   font-size: var(--fs-base);
   line-height: 1.5;
   color: var(--text);
-  background: var(--bg);
+  /* Nebula background: a faint star field (three tiles of different,
+     co-prime sizes so the pattern does not visibly repeat) and two soft
+     glows. CSS gradients only: no image, no script. Off below for
+     prefers-contrast: more and prefers-reduced-transparency. */
+  background-color: var(--bg);
+  background-image:
+    radial-gradient(circle at 37px 53px, var(--star) 0.7px, transparent 1.3px),
+    radial-gradient(circle at 151px 19px, var(--star) 0.5px, transparent 1.1px),
+    radial-gradient(circle at 89px 211px, var(--star) 0.9px, transparent 1.5px),
+    radial-gradient(60rem 42rem at 8% -12%, var(--glow), transparent 70%),
+    radial-gradient(52rem 38rem at 96% 4%, var(--glow-2), transparent 70%);
+  background-size: 223px 223px, 307px 307px, 401px 401px, 100% 100%, 100% 100%;
+  background-repeat: repeat, repeat, repeat, no-repeat, no-repeat;
+  background-attachment: fixed;
   -webkit-font-smoothing: antialiased;
 }
 
+/* Plain background and opaque surfaces when the user asks for more
+   contrast or less transparency. The selectors are more specific than the
+   theme blocks ([data-theme="..."], :root) and the body rule above, so the
+   overrides win wherever they sit in this file; the cascade test in
+   internal/web/ui/nebula_theme_test.go checks the effect. */
+@media (prefers-contrast: more) {
+  :root,
+  :root[data-theme] {
+    --surface-glass: var(--surface);
+    --surface-bar: var(--surface);
+  }
+  :root body {
+    background: var(--bg);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root,
+  :root[data-theme] {
+    --surface-glass: var(--surface);
+    --surface-bar: var(--surface);
+  }
+  :root body {
+    background: var(--bg);
+  }
+}
+
 h1, h2, h3 {
+  font-family: var(--font-display);
+  font-weight: 700;
+  letter-spacing: -0.01em;
   line-height: 1.25;
   margin: 0 0 var(--space-2);
   color: var(--text);
@@ -200,7 +314,7 @@ code {
   flex-direction: column;
   gap: var(--space-2);
   padding: var(--space-2);
-  background: var(--surface);
+  background: var(--surface-glass);
   border-right: 1px solid var(--border);
 }
 
@@ -215,18 +329,51 @@ code {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
+  font-family: var(--font-display);
   font-weight: 700;
   font-size: var(--fs-lg);
   color: var(--text);
   text-decoration: none;
 }
 .sidebar__brand:hover { text-decoration: none; }
-.sidebar__brand .sidebar__icon { color: var(--brand); }
+
+/* The Nebula mark (shared with the studio): a ring in the accent colour
+ * around a cyan core, drawn inline so it needs no extra request. */
+.sidebar__mark {
+  width: 1.35rem;
+  height: 1.35rem;
+  flex: none;
+}
+.sidebar__mark-ring {
+  fill: none;
+  stroke: var(--brand);
+  stroke-width: 2.2;
+}
+.sidebar__mark-core {
+  fill: var(--pending);
+}
 
 .sidebar__nav {
   display: flex;
   flex-direction: column;
+  gap: var(--space-1);
+}
+
+/* Groups: a small muted title over the entries. The title is not a
+ * link and not focusable; the group is labelled by it (aria-labelledby),
+ * so the name stays available when the collapsed style hides it. */
+.sidebar__group {
+  display: flex;
+  flex-direction: column;
   gap: 0.15rem;
+}
+.sidebar__group-title {
+  padding: 0.25rem 0.65rem 0.1rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-muted);
 }
 
 .sidebar__item {
@@ -250,6 +397,8 @@ code {
   font-weight: 600;
 }
 .sidebar__item--active:hover { color: var(--brand); }
+.sidebar__item--active .sidebar__icon { color: var(--brand); }
+.sidebar__item:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 
 .sidebar__icon {
   width: 1.15rem;
@@ -274,6 +423,13 @@ code {
   .app--nav-collapsed .sidebar__head {
     flex-direction: column;
   }
+  /* Icons only: the group titles give way to a thin separator line. */
+  .app--nav-collapsed .sidebar__nav { gap: 0.4rem; }
+  .app--nav-collapsed .sidebar__group-title { display: none; }
+  .app--nav-collapsed .sidebar__group + .sidebar__group {
+    border-top: 1px solid var(--border);
+    padding-top: 0.4rem;
+  }
   .app--nav-collapsed .sidebar__brand,
   .app--nav-collapsed .sidebar__item {
     justify-content: center;
@@ -290,7 +446,11 @@ code {
   gap: var(--space-2);
   min-height: var(--topbar-h);
   padding: 0.5rem var(--space-3);
-  background: var(--surface);
+  /* Sticky over scrolling content: translucent with a blur so the text
+     stays on a calm surface; opaque when transparency is reduced. */
+  background: var(--surface-bar);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   border-bottom: 1px solid var(--border);
   position: sticky;
   top: 0;
@@ -362,6 +522,7 @@ code {
   white-space: nowrap;
 }
 .session-display__time {
+  font-family: var(--font-numeric);
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
 }
@@ -474,7 +635,10 @@ code {
 .panel {
   margin-bottom: var(--space-3);
   padding: var(--space-3);
-  background: var(--surface);
+  /* Nebula card: 16px radius (--radius), 1px border, slightly translucent
+     over the star field (opaque with prefers-contrast/-reduced-
+     transparency, see --surface-glass). */
+  background: var(--surface-glass);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
@@ -490,6 +654,37 @@ code {
 }
 
 .panel h2 { margin-bottom: var(--space-2); }
+
+/* Page header: <h1> on the left, actions on the right in one row, at most
+   one short sentence below (docs/design/ui-patterns.md). */
+.page-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1) var(--space-2);
+  margin-bottom: var(--space-3);
+}
+.page-head h1 { margin: 0; }
+.page-head__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+}
+.page-head__lede {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--text-muted);
+}
+
+/* Numbers, times, IDs and hashes in the numeric font. */
+.num, .id, td.num, time, .ts {
+  font-family: var(--font-numeric);
+  font-variant-numeric: tabular-nums;
+}
+td.num { text-align: right; }
+.id { white-space: nowrap; }
 
 /* Toolbar: title on the left, actions on the right. */
 .toolbar {
@@ -518,7 +713,12 @@ code {
 }
 .hosts li { margin: 0.25rem 0; }
 
-/* --- Buttons. --- */
+/* --- Buttons: three levels (docs/design/ui-patterns.md).
+   primary  .button (or .button--primary): accent, at most one per area;
+   normal   .button--secondary (alias .button--normal): neutral;
+   danger   .button--danger: destructive actions.
+   Inside tables a plain .button is shown as normal: a row action is never
+   the primary action of its area. --- */
 .button {
   display: inline-flex;
   align-items: center;
@@ -538,17 +738,23 @@ code {
 .button:hover { background: var(--brand-strong); border-color: var(--brand-strong); text-decoration: none; }
 .button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 
-.button--secondary {
+.button--secondary,
+.button--normal,
+.inventory .button:not(.button--primary):not(.button--danger),
+.table .button:not(.button--primary):not(.button--danger) {
   color: var(--text);
   background: var(--surface);
   border-color: var(--border-strong);
 }
-.button--secondary:hover { background: var(--surface-2); border-color: var(--border-strong); }
+.button--secondary:hover,
+.button--normal:hover,
+.inventory .button:not(.button--primary):not(.button--danger):hover,
+.table .button:not(.button--primary):not(.button--danger):hover { background: var(--surface-2); border-color: var(--border-strong); }
 
 .button--danger {
-  color: #ffffff;
-  background: var(--crit);
-  border-color: var(--crit);
+  color: var(--on-solid);
+  background: var(--crit-solid);
+  border-color: var(--crit-solid);
 }
 .button--danger:hover { filter: brightness(0.92); }
 
@@ -659,7 +865,8 @@ legend {
 }
 .form input[type="radio"],
 .form input[type="checkbox"] {
-  width: auto;
+  width: 1rem;
+  height: 1rem;
   padding: 0;
   border: 0;
   box-shadow: none;
@@ -696,10 +903,10 @@ legend {
   padding: 0 var(--space-3);
 }
 
-.inventory {
+.inventory, .table {
   border-collapse: collapse;
   width: 100%;
-  font-size: var(--fs-sm);
+  font-size: var(--fs-table);
 }
 
 .inventory th,
@@ -711,6 +918,83 @@ legend {
   white-space: nowrap;
 }
 .inventory td { color: var(--text); }
+/* Compact row density from the user's table layout (docs/ui/tables.md). */
+table[data-density="compact"] th,
+table[data-density="compact"] td { padding-top: 0.2rem; padding-bottom: 0.2rem; }
+
+/* Adjustable tables (table.js, nl05b). Cells the script hides (by the user
+ * or because the table is too narrow) carry the hidden attribute; a column
+ * with a chosen width may wrap instead of overflowing its neighbours. */
+table[data-table] [data-col][hidden] { display: none; }
+table[data-table] [data-col][data-sized] { white-space: normal; overflow-wrap: anywhere; }
+table.table--measure { width: max-content; }
+table.table--measure [data-col] { white-space: nowrap; }
+.table--adjustable th[data-col] { padding-right: 0.9rem; }
+.table--adjustable th.table-col--movable { cursor: grab; }
+.table--adjustable th.table-col--dragging { opacity: 0.5; }
+.table--adjustable th.table-col--drop-before { box-shadow: inset 3px 0 0 var(--brand); }
+.table--adjustable th.table-col--drop-after { box-shadow: inset -3px 0 0 var(--brand); }
+.table-resize {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 0.6rem;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.table-resize::after {
+  content: "";
+  position: absolute;
+  top: 25%;
+  bottom: 25%;
+  right: 0.2rem;
+  border-right: 2px solid var(--border);
+}
+.table-resize:hover::after,
+.table-resize:focus-visible::after,
+.table-resize--active::after { border-right-color: var(--brand); }
+.table-resize:focus-visible { outline: 2px solid var(--brand); outline-offset: -2px; }
+
+.table-tools { position: relative; display: inline-flex; align-items: center; gap: var(--space-2, 0.5rem); }
+.table-tools__bar { display: flex; justify-content: flex-end; margin-bottom: 0.5rem; }
+.table-notice { color: var(--text-muted); font-size: 0.8125rem; }
+.table-menu {
+  position: absolute;
+  top: calc(100% + 0.25rem);
+  right: 0;
+  z-index: 30;
+  min-width: 18rem;
+  max-width: min(26rem, 90vw);
+  max-height: 70vh;
+  overflow-y: auto;
+  padding: 0.75rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-lg);
+  text-align: left;
+}
+.table-menu[hidden] { display: none; }
+.table-menu__title { margin: 0 0 0.25rem; font-weight: 600; }
+.table-menu__hint { margin: 0 0 0.5rem; }
+.table-menu__cols { list-style: none; margin: 0 0 0.75rem; padding: 0; }
+.table-menu__col {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.2rem 0.25rem;
+  border-radius: var(--radius-sm);
+}
+.table-menu__col:hover { background: var(--surface-2); }
+.table-menu__col--dragging { opacity: 0.5; }
+.table-menu__grip { cursor: grab; color: var(--text-muted); }
+.table-menu__label { flex: 1; display: inline-flex; align-items: center; gap: 0.3rem; }
+.table-menu__state { font-size: 0.75rem; white-space: nowrap; }
+.table-menu__density { border: 0; margin: 0 0 0.75rem; padding: 0; display: flex; gap: 0.75rem; align-items: center; }
+.table-menu__density legend { float: left; margin-right: 0.5rem; font-weight: 600; }
+.table-menu__actions { display: flex; justify-content: space-between; gap: 0.5rem; }
 
 .inventory thead th {
   position: sticky;
@@ -720,7 +1004,7 @@ legend {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.03em;
-  font-size: 0.72rem;
+  font-size: 0.8125rem;
   z-index: 1;
 }
 
@@ -737,20 +1021,27 @@ legend {
   min-width: 8rem;
 }
 
-/* --- Badges for states. --- */
-.badge {
+/* --- Status pills (the template function "pill", package present) and
+   badges for states. Tones: ok, warn, critical, unknown, running. --- */
+.badge, .pill {
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
   padding: 0.1rem 0.55rem;
   border-radius: 999px;
   border: 1px solid transparent;
-  font-size: 0.72rem;
+  font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.02em;
   text-transform: uppercase;
   line-height: 1.5;
 }
+.pill { white-space: nowrap; text-transform: none; letter-spacing: 0; font-weight: 600; }
+.pill--ok { color: var(--ok); background: var(--ok-bg); border-color: var(--ok-border); }
+.pill--warn { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-border); }
+.pill--critical { color: var(--crit); background: var(--crit-bg); border-color: var(--crit-border); }
+.pill--unknown { color: var(--unknown); background: var(--unknown-bg); border-color: var(--unknown-border); }
+.pill--running { color: var(--pending); background: var(--pending-bg); border-color: var(--pending-border); }
 .badge--ok, .badge--green { color: var(--ok); background: var(--ok-bg); border-color: var(--ok-border); }
 .badge--warning, .badge--amber { color: var(--warn); background: var(--warn-bg); border-color: var(--warn-border); }
 .badge--critical, .badge--error, .badge--red { color: var(--crit); background: var(--crit-bg); border-color: var(--crit-border); }
@@ -811,7 +1102,7 @@ legend {
 
 /* --- Monospace + truncation helpers. --- */
 .mono {
-  font-family: var(--font-mono);
+  font-family: var(--font-numeric);
   font-size: 0.85em;
 }
 
@@ -875,7 +1166,7 @@ dialog::backdrop { background: rgba(10, 12, 18, 0.5); }
 dialog .panel { border: 0; box-shadow: none; margin: 0; }
 
 /* --- Timestamps: <time> shows UTC text; time.js rewrites it locally. --- */
-time { white-space: nowrap; }
+time { white-space: nowrap; font-family: var(--font-numeric); font-size: 0.92em; }
 
 /* --- Responsive: phones (≤ 600px) get an off-canvas drawer. --- */
 @media (max-width: 600px) {
@@ -901,6 +1192,10 @@ time { white-space: nowrap; }
     padding-top: 0.5rem;
   }
   .sidebar__item { padding: 0.4rem 0.6rem; }
+  /* The static top bar wraps all entries in one row; group titles would
+     break it up, so the groups flatten there (the drawer restores them). */
+  .sidebar__group { display: contents; }
+  .sidebar__group-title { display: none; }
   .sidebar__collapse { display: none; }
 
   /* With JS: the sidebar becomes an off-canvas drawer. */
@@ -908,6 +1203,9 @@ time { white-space: nowrap; }
     position: fixed;
     inset: 0 auto 0 0;
     z-index: 30;
+    /* The drawer lies over page content: opaque, so its text keeps the
+       checked contrast. */
+    background: var(--surface);
     width: min(85vw, 18rem);
     overflow-y: auto;
     border-right: 1px solid var(--border);
@@ -922,10 +1220,12 @@ time { white-space: nowrap; }
   html.js .sidebar__nav {
     flex-direction: column;
     flex-wrap: nowrap;
-    gap: 0.15rem;
+    gap: var(--space-1);
     padding-top: 0;
   }
   html.js .sidebar__item { padding: 0.5rem 0.65rem; }
+  html.js .sidebar__group { display: flex; }
+  html.js .sidebar__group-title { display: block; }
   html.js .topbar__menu--mobile { display: inline-flex; }
   html.js .sidebar__close { display: inline-flex; }
   html.js .app--drawer-open .sidebar {
@@ -992,6 +1292,118 @@ time { white-space: nowrap; }
   background: var(--brand-bg, var(--surface-2));
 }
 .chip--env { font-family: var(--font-mono); font-size: 0.72rem; }
+
+/* --- Filter bar (inventory, vulnerabilities, history;
+   docs/design/ui-patterns.md): one wrapping row of fields, each with a
+   small label above it. Chip groups are single-choice links; toggle chips
+   wrap a checkbox, so the form parameters stay those of a plain form. --- */
+.filterbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2) var(--space-3, 1rem);
+  margin-bottom: var(--space-2);
+  padding: var(--space-2) 0;
+}
+.filterbar__field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.filterbar__group { display: flex; flex-direction: column; gap: 0.25rem; min-width: 0; }
+.filterbar__field--grow { flex: 1 1 14rem; max-width: 24rem; }
+.filterbar__field--grow .filter { max-width: none; width: 100%; }
+.filterbar__label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+.filterbar select,
+.filterbar input[type="text"] {
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 0.35rem 0.5rem;
+  min-height: 2rem;
+}
+.filterbar input[type="text"]:focus,
+.filterbar .filter:focus {
+  outline: none;
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2px var(--brand-soft);
+}
+/* The free-text field sits at the end of the row with its own button. */
+.filterbar__more {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  margin: 0;
+}
+.chip--toggle {
+  gap: 0.4rem;
+  cursor: pointer;
+  user-select: none;
+}
+.chip--toggle input { margin: 0; }
+.chip--toggle:has(input:checked) {
+  color: var(--brand);
+  border-color: var(--brand);
+  background: var(--brand-bg, var(--surface-2));
+}
+.chip--toggle:has(input:focus-visible) { outline: 2px solid var(--brand); outline-offset: 2px; }
+
+/* --- Form controls everywhere: one size, the brand accent and the same
+   focus ring for checkboxes, radios, selects and file inputs. --- */
+input[type="checkbox"],
+input[type="radio"] {
+  width: 1rem;
+  height: 1rem;
+  accent-color: var(--brand);
+  cursor: pointer;
+}
+input[type="checkbox"]:focus-visible,
+input[type="radio"]:focus-visible,
+select:focus-visible,
+input[type="file"]:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+select { accent-color: var(--brand); cursor: pointer; }
+input[type="file"] { font: inherit; font-size: var(--fs-sm); color: var(--text-muted); }
+input[type="file"]::file-selector-button {
+  font: inherit;
+  font-weight: 600;
+  margin-right: 0.6rem;
+  padding: 0.35rem 0.8rem;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+input[type="file"]::file-selector-button:hover { border-color: var(--brand); }
+
+/* --- "How this works": a long explanation folded away under a short
+   summary, so at most one short sentence stays under the page head. --- */
+.howto {
+  margin: 0 0 var(--space-2);
+  padding: 0.3rem 0.75rem;
+  font-size: var(--fs-sm);
+  color: var(--text-muted);
+}
+.howto > summary {
+  font-size: var(--fs-sm);
+  padding: 0.15rem 0;
+}
+.howto > summary::before { content: "ⓘ "; color: var(--brand); }
+.howto[open] > summary { margin-bottom: var(--space-1, 0.25rem); }
+.howto p { margin: 0 0 0.4rem; max-width: 60rem; }
 
 /* --- "More" menu (details/summary, no JS). --- */
 /* The summary already carries a .button border, so the generic details
@@ -1538,7 +1950,7 @@ html {
 .chart__bar { display: grid; grid-template-columns: 2.5rem 1fr 1.5rem; align-items: center; gap: 0.375rem; font-size: 0.75rem; color: var(--text-muted); }
 .chart__bar__track { height: 6px; background: var(--surface-3); border-radius: 3px; overflow: hidden; }
 .chart__bar__fill { display: block; height: 100%; width: 0; background: var(--brand); }
-.chart__bar__val { font-variant-numeric: tabular-nums; }
+.chart__bar__val { font-family: var(--font-numeric); font-variant-numeric: tabular-nums; }
 /* The container column: it grows with its content, the page scrolls.
    Its left border is the org-chart spine. */
 .chart__children {
@@ -1633,7 +2045,7 @@ html {
   border-top: 2px solid var(--border);
 }
 .chart__gname { font-weight: 600; color: var(--text); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chart__vmid { font-size: 0.75rem; color: var(--text-faint); font-variant-numeric: tabular-nums; margin-left: auto; flex: none; }
+.chart__vmid { font-family: var(--font-numeric); font-size: 0.75rem; color: var(--text-faint); font-variant-numeric: tabular-nums; margin-left: auto; flex: none; }
 /* Storage (datastore) box under a PVE node: icon by type, id,
    type label, fill level with bar. */
 .chart__box--storage {
@@ -1676,7 +2088,7 @@ html {
   border: 1px solid var(--border); border-radius: 3px;
   padding: 0 0.25rem; flex: none;
 }
-.chart__storage-fill { font-size: 0.75rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
+.chart__storage-fill { font-family: var(--font-numeric); font-size: 0.75rem; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .chart__storage-fill--unknown { color: var(--text-faint); }
 /* The storage fill is a native <meter> element: a strict CSP blocks inline
    width styles, so the fill level is carried by the value attribute and the

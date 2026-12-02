@@ -1,6 +1,8 @@
 {{define "content"}}
 {{with .Ops.Exec}}
-<h1>Operation {{.ID}}</h1>
+<header class="page-head">
+  <h1>Operation {{.ID}}</h1>
+</header>
 <section class="panel" aria-label="Operation" id="operation" data-id="{{.ID}}" data-state="{{.State}}"{{if .Live}} data-live="1"{{end}}>
   <p class="status">Action: {{.Action}} {{.Version}}{{if .Params}} with <code>{{.Params}}</code>{{end}}</p>
   <p class="status">Risk (decided by the executor): {{.Risk}}</p>

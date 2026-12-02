@@ -21,8 +21,18 @@
 #   --rp-id HOST              hostname the web UI is served under (required)
 #   --admin-users U[,U...]    admin accounts (default: the user who ran sudo)
 #   --backup-recipient AGE1   use this age public key instead of creating one
+#   --tls-cert FILE           certificate for HOST (full chain, server
+#                             certificate first) instead of the internal CA;
+#                             needs --tls-key
+#   --tls-key FILE            its private key (unencrypted PEM)
+#   --tls-internal            switch Caddy back to its internal CA
 #   --no-caddy                do not set up Caddy (bring your own proxy)
 #   --no-unlock               stop before unlocking the executor
+#
+# With --tls-cert/--tls-key the pair is checked first (readable, covers HOST,
+# key matches, at least 7 days valid) and copied to /etc/caddy/tls. Without a
+# TLS option a run keeps the mode it already has: a site with your
+# certificate keeps it; otherwise the internal CA is used.
 #
 # Secrets are never taken from the command line: the SSH key passphrase is
 # asked for by ssh-keygen and nebula unlock.
@@ -34,6 +44,9 @@ GO_MIN=1.26.0
 rp_id=""
 admin_users=""
 backup_recipient=""
+tls_cert=""
+tls_key=""
+tls_internal=0
 with_caddy=1
 with_unlock=1
 
@@ -41,7 +54,7 @@ say()  { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[33mwarning:\033[0m %s\n' "$*" >&2; }
 die()  { printf '\033[31merror:\033[0m %s\n' "$*" >&2; exit 1; }
 
-usage() { sed -n '3,27p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '3,/^set -euo pipefail$/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; }
 
 need() { [[ $# -ge 2 && -n "$2" ]] || die "$1 requires a value"; }
 
@@ -53,6 +66,11 @@ while [[ $# -gt 0 ]]; do
     --admin-users=*) admin_users=${1#*=}; shift ;;
     --backup-recipient) need "$@"; backup_recipient=$2; shift 2 ;;
     --backup-recipient=*) backup_recipient=${1#*=}; shift ;;
+    --tls-cert) need "$@"; tls_cert=$2; shift 2 ;;
+    --tls-cert=*) tls_cert=${1#*=}; shift ;;
+    --tls-key) need "$@"; tls_key=$2; shift 2 ;;
+    --tls-key=*) tls_key=${1#*=}; shift ;;
+    --tls-internal) tls_internal=1; shift ;;
     --no-caddy) with_caddy=0; shift ;;
     --no-unlock) with_unlock=0; shift ;;
     -h|--help) usage; exit 0 ;;
@@ -110,6 +128,43 @@ if [[ -n "$current_rp" && "$current_rp" != "nebula.example.org" && "$current_rp"
 fi
 if [[ "$rp_id" != *.* ]]; then
   warn "--rp-id $rp_id is a short host name: security keys then only work at exactly https://$rp_id/. A full name (for example ops.example.org) is the usual choice, and it cannot be changed later without registering the keys again."
+fi
+
+# --- TLS mode: checked here, before anything on the machine changes ---------
+# shellcheck source=deploy/quickstart/tls_lib.sh disable=SC1091
+. "$repo/deploy/quickstart/tls_lib.sh"
+caddyfile=/etc/caddy/Caddyfile
+caddy_now=none   # the mode the existing Nebula site has: none, internal, operator
+tls_want=none    # the mode this run leaves Caddy in
+if [[ -n "$tls_cert" || -n "$tls_key" ]]; then
+  [[ -n "$tls_cert" && -n "$tls_key" ]] || die "--tls-cert and --tls-key must be given together"
+  [[ $tls_internal -eq 0 ]] || die "--tls-cert and --tls-internal contradict each other"
+  [[ $with_caddy -eq 1 ]] || die "--tls-cert needs Caddy: it cannot be used with --no-caddy"
+fi
+[[ $tls_internal -eq 0 || $with_caddy -eq 1 ]] || die "--tls-internal needs Caddy: it cannot be used with --no-caddy"
+if [[ $with_caddy -eq 1 ]]; then
+  caddy_now=$(tls_mode "$caddyfile")
+  [[ "$caddy_now" != unknown ]] || die "$caddyfile has a Nebula site with a tls line this script does not know: set it by hand (\"tls internal\" or \"tls $TLS_DIR/fullchain.pem $TLS_DIR/privkey.pem\") and run again"
+  if [[ "$caddy_now" == none && -s "$caddyfile" ]] && ! grep -q '/usr/share/caddy' "$caddyfile"; then
+    # Only the package's demo site may be replaced; a Caddyfile with your
+    # own sites stays: add the Nebula site to it yourself, or --no-caddy.
+    die "$caddyfile has sites of its own; add this site to it and run again with --no-caddy:
+  $rp_id {
+      tls internal
+      reverse_proxy 127.0.0.1:8080
+  }"
+  fi
+  # A run without TLS options keeps your certificate (tls_want_mode).
+  tls_cert_given=0
+  if [[ -n "$tls_cert" ]]; then tls_cert_given=1; fi
+  tls_want=$(tls_want_mode "$caddy_now" "$tls_cert_given" "$tls_internal") \
+    || die "could not decide the TLS mode (current: $caddy_now)"
+  if [[ -n "$tls_cert" ]]; then
+    command -v openssl >/dev/null 2>&1 || die "openssl is needed to check --tls-cert (apt install openssl)"
+    tls_check_pair "$tls_cert" "$tls_key" "$rp_id" || exit 1
+  elif [[ "$tls_want" == operator && ( ! -s "$TLS_DIR/fullchain.pem" || ! -s "$TLS_DIR/privkey.pem" ) ]]; then
+    die "$caddyfile uses your certificate, but $TLS_DIR/fullchain.pem or privkey.pem is missing: give --tls-cert and --tls-key"
+  fi
 fi
 
 # --- 1. Sizing check (warnings only) ----------------------------------------
@@ -239,40 +294,46 @@ else
   sudo -u nebula-executor ssh-keygen -q -t ed25519 -C nebula-default -f "$keydir/nebula-default.key"
 fi
 
-# --- 8. Caddy with an internal CA -----------------------------------------------------
+# --- 8. Caddy: internal CA, or your own certificate ---------------------------------
 if [[ $with_caddy -eq 1 ]]; then
-  say "HTTPS with Caddy (internal CA)"
-  caddyfile=/etc/caddy/Caddyfile
-  marker="# nebula-operation-station (deploy/quickstart)"
-  if ! grep -qF "$marker" "$caddyfile" 2>/dev/null; then
-    # Only the package's demo site may be replaced; a Caddyfile with your
-    # own sites stays: add the Nebula site to it yourself, or --no-caddy.
-    if [[ -s "$caddyfile" ]] && ! grep -q '/usr/share/caddy' "$caddyfile"; then
-      die "$caddyfile has sites of its own; add this site to it and run again with --no-caddy:
-  $rp_id {
-      tls internal
-      reverse_proxy 127.0.0.1:8080
-  }"
-    fi
-    [[ -f "$caddyfile" ]] && cp -p "$caddyfile" "$caddyfile.before-nebula"
+  if [[ "$tls_want" == operator ]]; then
+    say "HTTPS with Caddy (your certificate)"
+  else
+    say "HTTPS with Caddy (internal CA)"
+  fi
+  if [[ -n "$tls_cert" ]]; then
+    # Replacing the copies is a renewal too: the same RP name, so the
+    # security keys keep working.
+    tls_install_pair "$tls_cert" "$tls_key" || die "could not copy the certificate to $TLS_DIR"
+    echo "  copied to $TLS_DIR (certificate 0644, key 0640, group $TLS_GROUP)"
+  elif [[ "$tls_want" == operator ]]; then
+    echo "  keeping your certificate in $TLS_DIR (replace it with --tls-cert and --tls-key, or switch with --tls-internal)"
+  fi
+  if [[ "$tls_want" == operator ]]; then
+    openssl x509 -in "$TLS_DIR/fullchain.pem" -noout -enddate 2>/dev/null | sed 's/^notAfter=/  valid until: /' || true
+  fi
+  if [[ "$caddy_now" == none ]]; then
     # The Debian package ships a demo site on :80; Nebula's site replaces it.
-    cat > "$caddyfile" <<EOF
-$marker
-$rp_id {
-	tls internal
-	reverse_proxy 127.0.0.1:8080
-}
-EOF
+    [[ -f "$caddyfile" ]] && cp -p "$caddyfile" "$caddyfile.before-nebula"
+    tls_caddy_write "$caddyfile" tls_caddy_site "$rp_id" "$tls_want" \
+      || die "could not write $caddyfile"
+  elif [[ "$caddy_now" != "$tls_want" ]]; then
+    tls_caddy_switch "$caddyfile" "$tls_want" || die "could not change the tls line in $caddyfile"
+    echo "  $caddyfile: tls line set to $tls_want"
+  else
+    echo "  $caddyfile already uses $tls_want"
   fi
   systemctl enable caddy >/dev/null 2>&1 || true
   systemctl restart caddy
-  root_ca=/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
-  for _ in $(seq 1 30); do [[ -s "$root_ca" ]] && break; sleep 1; done
-  if [[ -s "$root_ca" ]]; then
-    install -m 0644 -o "$first_admin" "$root_ca" "$admin_home/nebula-root-ca.crt"
-    ca_fp=$(openssl x509 -in "$root_ca" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 || true)
-  else
-    warn "Caddy has not created its root certificate yet: journalctl -u caddy"
+  if [[ "$tls_want" == internal ]]; then
+    root_ca=/var/lib/caddy/.local/share/caddy/pki/authorities/local/root.crt
+    for _ in $(seq 1 30); do [[ -s "$root_ca" ]] && break; sleep 1; done
+    if [[ -s "$root_ca" ]]; then
+      install -m 0644 -o "$first_admin" "$root_ca" "$admin_home/nebula-root-ca.crt"
+      ca_fp=$(openssl x509 -in "$root_ca" -noout -fingerprint -sha256 2>/dev/null | cut -d= -f2 || true)
+    else
+      warn "Caddy has not created its root certificate yet: journalctl -u caddy"
+    fi
   fi
 fi
 
@@ -307,11 +368,18 @@ if [[ $with_caddy -eq 1 ]]; then
      (DNS, or a hosts entry: "$ips $rp_id").
 EOF
   step=$((step+1))
-  cat <<EOF
+  if [[ "$tls_want" == operator ]]; then
+    cat <<EOF
+  $step. HTTPS uses your certificate: the computer must trust the CA that
+     issued it (nothing to import from this machine).
+EOF
+  else
+    cat <<EOF
   $step. Import $admin_home/nebula-root-ca.crt as a trusted root certificate
      (operating system or browser), after checking its SHA-256 fingerprint:
        ${ca_fp:-see: openssl x509 -in $admin_home/nebula-root-ca.crt -noout -fingerprint -sha256}
 EOF
+  fi
   step=$((step+1))
 fi
 cat <<EOF

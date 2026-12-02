@@ -667,6 +667,12 @@ func (p *PveImages) Prepare(ctx context.Context, req PveImagePrepareRequest) (Pv
 	if err != nil {
 		return PveTemplateRecord{}, ErrPveTemplateStore
 	}
+	// Defense in depth (spec 06 v23-06-03): the target must lie inside
+	// the remote's enabled image preparation scope before the first PVE
+	// write, whatever the action token could do.
+	if err := p.checkImageScope(req); err != nil {
+		return PveTemplateRecord{}, err
+	}
 	res, err := p.Mutations.Run(ctx, mr)
 	if err != nil {
 		return PveTemplateRecord{}, err
@@ -704,6 +710,31 @@ func (p *PveImages) Prepare(ctx context.Context, req PveImagePrepareRequest) (Pv
 		"image", rec.ImageID, "trust", string(rec.Trust), "vmid", rec.VMID, "generation", rec.Generation, "source_sha256", rec.SourceSHA256,
 		"execution", rec.ExecutionID)
 	return rec, nil
+}
+
+// checkImageScope refuses req unless the remote's current image
+// preparation scope is enabled and admits it: the target storage and the
+// import storage are enabled storage IDs and the VMID lies in the enabled
+// VMID range. A pool-only scope admits no preparation: the create call
+// names no pool, so PVE checks VM.Allocate on /vms/<vmid>, which only a
+// range covers. It reads the registry only; nothing is sent to PVE.
+func (p *PveImages) checkImageScope(req PveImagePrepareRequest) error {
+	rm, err := p.Mutations.activeRemote(req.RemoteID)
+	if err != nil {
+		return err
+	}
+	scope := pveImageScopeOf(rm.ImagePrepare)
+	switch {
+	case !scope.enabled():
+		return fmt.Errorf("%w: image preparation is not enabled for remote %s", ErrPveImageOutOfScope, req.RemoteID)
+	case !slices.Contains(scope.Storages, req.Storage):
+		return fmt.Errorf("%w: storage %q is not enabled", ErrPveImageOutOfScope, req.Storage)
+	case !slices.Contains(scope.Storages, req.ImportStorage):
+		return fmt.Errorf("%w: import storage %q is not enabled", ErrPveImageOutOfScope, req.ImportStorage)
+	case !scope.admitsVMID(req.VMID):
+		return fmt.Errorf("%w: VMID %d is outside the enabled VMID range", ErrPveImageOutOfScope, req.VMID)
+	}
+	return nil
 }
 
 // auditUnrecorded writes the operator-visible audit line of a template

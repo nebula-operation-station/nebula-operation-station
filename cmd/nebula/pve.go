@@ -29,10 +29,12 @@ import (
 const maxPveConfirmationBytes = 64
 
 const pveUsage = `usage: nebula pve remote add <id> --kind cluster|standalone --endpoint host:port [--endpoint host:port ...] [--name NAME] [--action-token] [--ca-file PATH]
+                 [--image-storage ID ... (--image-pool POOL | --image-vmids MIN-MAX)]
        nebula pve remote rotate-token <id> --purpose read|action
        nebula pve remote remove <id>
        nebula pve remote repin <id> [--ca-file PATH]
        nebula pve remote set-site <id> onsite|offsite
+       nebula pve remote image-prepare <id> (--storage ID ... [--pool POOL] [--vmids MIN-MAX] | --off)
        nebula pve remote list
        nebula pve image add <local-id> --os OS --release RELEASE --arch amd64|arm64 --url https://... --sha256 HEX --disk-format qcow2|raw
        nebula pve image remove <local-id>
@@ -50,6 +52,15 @@ own certificate, not the cluster CA. Copy /etc/pve/pve-root-ca.pem
 from a node out of band (scp over a trusted SSH session, or the
 console) and pass it here; every node's certificate must chain to it,
 and its fingerprint is the one to type back.
+
+Image preparation (pve.image.prepare) is off by default. Only the
+local admin enables it per remote, with the storage IDs and a VMID
+range (and/or a template pool) the action token may write to; the
+action token is then checked against exactly that scope. Preparation
+itself needs the VMID range: its create call names no pool.
+image-prepare changes it for an existing remote (typed 'yes'); a
+narrower scope or --off re-checks the action token, and a token with
+privileges outside the new scope is withdrawn: rotate in one that fits.
 
 If the executor reports the stored cluster CA as missing or unusable,
 restore it with repin --ca-file and type the unchanged current pin as
@@ -133,6 +144,60 @@ func (f *pveEndpointsFlag) Set(s string) error {
 	return nil
 }
 
+// pveStorageFlag is a repeatable storage ID flag (--image-storage,
+// --storage).
+type pveStorageFlag []string
+
+func (f *pveStorageFlag) String() string { return strings.Join(*f, ",") }
+func (f *pveStorageFlag) Set(s string) error {
+	if len(*f) >= executor.MaxPveImageScopeStorages {
+		return fmt.Errorf("at most %d storage IDs", executor.MaxPveImageScopeStorages)
+	}
+	*f = append(*f, s)
+	return nil
+}
+
+// parsePveImageScope builds the image preparation scope of the CLI flags:
+// storage IDs, a template pool and a VMID range "MIN-MAX". The executor
+// checks the same again; checking here refuses a malformed scope before
+// anything is probed or asked. No flags at all is nil (off).
+func parsePveImageScope(storages []string, pool, vmids string) (*pb.PVEImagePrepareScope, error) {
+	if len(storages) == 0 && pool == "" && vmids == "" {
+		return nil, nil
+	}
+	var lo, hi uint64
+	if vmids != "" {
+		a, b, ok := strings.Cut(vmids, "-")
+		var errA, errB error
+		lo, errA = strconv.ParseUint(a, 10, 64)
+		hi, errB = strconv.ParseUint(b, 10, 64)
+		if !ok || errA != nil || errB != nil {
+			return nil, fmt.Errorf("VMID range %q: want MIN-MAX, for example 9000-9099", vmids)
+		}
+	}
+	scope, err := executor.NewPveImagePrepareScope(storages, pool, lo, hi)
+	if err != nil {
+		return nil, fmt.Errorf("image preparation scope: %w (give 1 to %d distinct storage IDs and a pool and/or a VMID range with 100 <= MIN <= MAX <= 4294967295)", err, executor.MaxPveImageScopeStorages)
+	}
+	return &pb.PVEImagePrepareScope{Storages: scope.Storages, Pool: scope.Pool, MinVmid: uint64(scope.MinVMID), MaxVmid: uint64(scope.MaxVMID)}, nil
+}
+
+// pveImageScopeText is the list form of a scope: "off" or
+// "storages=... pool=... vmids=MIN-MAX".
+func pveImageScopeText(s *pb.PVEImagePrepareScope) string {
+	if s == nil || (len(s.GetStorages()) == 0 && s.GetPool() == "" && s.GetMinVmid() == 0 && s.GetMaxVmid() == 0) {
+		return "off"
+	}
+	out := "storages=" + strings.Join(s.GetStorages(), ",")
+	if s.GetPool() != "" {
+		out += " pool=" + s.GetPool()
+	}
+	if s.GetMinVmid() != 0 || s.GetMaxVmid() != 0 {
+		out += fmt.Sprintf(" vmids=%d-%d", s.GetMinVmid(), s.GetMaxVmid())
+	}
+	return out
+}
+
 // parsePveEndpoint parses one host:port endpoint.
 func parsePveEndpoint(s string) (pvecontract.Endpoint, error) {
 	host, portStr, err := splitHostPort(s)
@@ -206,6 +271,8 @@ func pveRemoteCmd(args []string, stdin io.Reader, ask prompter, w io.Writer) err
 		return pveRemoteRepin(args[1:], stdin, ask, w)
 	case "set-site":
 		return pveRemoteSetSite(args[1:], stdin, w)
+	case "image-prepare":
+		return pveRemoteImagePrepare(args[1:], stdin, w)
 	case "list":
 		return pveRemoteList(args[1:], w)
 	}
@@ -236,12 +303,20 @@ func pveRemoteAdd(args []string, stdin io.Reader, ask prompter, w io.Writer) err
 	withAction := fs.Bool("action-token", false, "also ask for the action-purpose token")
 	caFile := fs.String("ca-file", "", "cluster CA (PEM) copied out of band from /etc/pve/pve-root-ca.pem (cluster only)")
 	fs.Var(&endpoints, "endpoint", "endpoint host:port (repeatable)")
+	var imageStorages pveStorageFlag
+	fs.Var(&imageStorages, "image-storage", "storage ID enabled for image preparation (repeatable)")
+	imagePool := fs.String("image-pool", "", "template pool enabled for image preparation")
+	imageVMIDs := fs.String("image-vmids", "", "VMID range MIN-MAX enabled for image preparation")
 	id, flagArgs := pveSplitID(args)
 	if err := fs.Parse(flagArgs); err != nil {
 		return err
 	}
 	if id == "" || fs.NArg() != 0 || len(endpoints) == 0 {
 		return errors.New(strings.TrimSpace(pveUsage))
+	}
+	imageScope, err := parsePveImageScope(imageStorages, *imagePool, *imageVMIDs)
+	if err != nil {
+		return err
 	}
 	k := *kind
 	var kindVal pvecontract.Kind
@@ -317,13 +392,68 @@ func pveRemoteAdd(args []string, stdin io.Reader, ask prompter, w io.Writer) err
 	response, err := c.AddPVERemote(ctx, &pb.AddPVERemoteRequest{
 		RemoteId: id, Name: *name, Kind: string(kindVal), Endpoints: pveProtoEndpoints(eps),
 		ConfirmedPin: confirmed, ReadToken: readToken, ActionToken: actionToken, CaPem: caPEM,
+		ImagePrepare: imageScope,
 	})
 	if err != nil {
 		return err
 	}
 	rm := response.GetRemote()
-	fmt.Fprintf(w, "remote %s added: %s, pin generation %d, read credential %s@%d\n",
-		rm.RemoteId, rm.State, rm.TrustGeneration, rm.ReadRef, rm.ReadVersion)
+	fmt.Fprintf(w, "remote %s added: %s, pin generation %d, read credential %s@%d, image preparation %s\n",
+		rm.RemoteId, rm.State, rm.TrustGeneration, rm.ReadRef, rm.ReadVersion, pveImageScopeText(rm.GetImagePrepare()))
+	return nil
+}
+
+// pveRemoteImagePrepare implements `nebula pve remote image-prepare`: it
+// enables, changes or (with --off) disables the image preparation scope of
+// an existing remote. The executor re-checks the action token when the
+// scope is narrowed and withdraws it when it no longer fits.
+func pveRemoteImagePrepare(args []string, stdin io.Reader, w io.Writer) error {
+	fs := flag.NewFlagSet("pve remote image-prepare", flag.ContinueOnError)
+	var storages pveStorageFlag
+	fs.Var(&storages, "storage", "storage ID enabled for image preparation (repeatable)")
+	pool := fs.String("pool", "", "template pool")
+	vmids := fs.String("vmids", "", "VMID range MIN-MAX")
+	off := fs.Bool("off", false, "turn image preparation off")
+	id, flagArgs := pveSplitID(args)
+	if err := fs.Parse(flagArgs); err != nil {
+		return err
+	}
+	if id == "" || fs.NArg() != 0 {
+		return errors.New(strings.TrimSpace(pveUsage))
+	}
+	scope, err := parsePveImageScope(storages, *pool, *vmids)
+	if err != nil {
+		return err
+	}
+	switch {
+	case *off && scope != nil:
+		return errors.New("give either --off or a scope (--storage with --pool and/or --vmids), not both")
+	case !*off && scope == nil:
+		return errors.New("give a scope (--storage with --pool and/or --vmids) or --off")
+	case *off:
+		scope = &pb.PVEImagePrepareScope{}
+	}
+	conn, err := dialExecutor()
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	c := pb.NewExecutorServiceClient(conn)
+	line, err := pveAskLine(stdin, fmt.Sprintf("Type 'yes' to set image preparation of remote %s to %s: ", id, pveImageScopeText(scope)), "confirmation")
+	if err != nil {
+		return err
+	}
+	if line != "yes" {
+		return errors.New("image preparation not changed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	response, err := c.SetPVERemoteSite(ctx, &pb.SetPVERemoteSiteRequest{RemoteId: id, ImagePrepare: scope})
+	if err != nil {
+		return err
+	}
+	rm := response.GetRemote()
+	fmt.Fprintf(w, "remote %s image preparation: %s\n", rm.RemoteId, pveImageScopeText(rm.GetImagePrepare()))
 	return nil
 }
 
@@ -539,7 +669,7 @@ func pveRemoteList(args []string, w io.Writer) error {
 		return nil
 	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tKIND\tSITE\tSTATE\tPIN (GEN)\tENDPOINTS\tREAD CREDENTIAL\tUPDATED")
+	fmt.Fprintln(tw, "ID\tKIND\tSITE\tSTATE\tPIN (GEN)\tENDPOINTS\tREAD CREDENTIAL\tIMAGE PREPARATION\tUPDATED")
 	for _, r := range remotes {
 		eps := make([]string, 0, len(r.Endpoints))
 		for _, ep := range r.Endpoints {
@@ -550,9 +680,9 @@ func pveRemoteList(args []string, w io.Writer) error {
 		if site == "" {
 			site = "unset"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s (gen %d)\t%s\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s (gen %d)\t%s\t%s\t%s\t%s\n",
 			r.RemoteId, r.Kind, site, r.State, prefix64(r.TrustPin), r.TrustGeneration,
-			strings.Join(eps, " "), cred, time.Unix(r.UpdatedAtUnix, 0).Format(time.RFC3339))
+			strings.Join(eps, " "), cred, pveImageScopeText(r.GetImagePrepare()), time.Unix(r.UpdatedAtUnix, 0).Format(time.RFC3339))
 	}
 	return tw.Flush()
 }

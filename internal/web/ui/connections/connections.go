@@ -47,6 +47,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/flowagg"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/theme"
 	"github.com/nebula-operation-station/nebula-operation-station/web/templates"
 	conntpl "github.com/nebula-operation-station/nebula-operation-station/web/templates/connections"
 )
@@ -136,7 +137,8 @@ type Directory interface {
 
 // Chrome is the per-request data of the shared page layout.
 type Chrome struct {
-	// Theme is "system", "light" or "dark".
+	// Theme is "system", "light" or "dark"; anything else (including
+	// empty) renders as theme.Default (dark).
 	Theme string
 	// NavCollapsed, PVENav and DeployEnabled drive the navigation.
 	NavCollapsed bool
@@ -202,7 +204,7 @@ func New(o Options) (*Handler, error) {
 		h.now = time.Now
 	}
 	if h.chrome == nil {
-		h.chrome = func(*http.Request) Chrome { return Chrome{Theme: "system"} }
+		h.chrome = func(*http.Request) Chrome { return Chrome{Theme: theme.Default} }
 	}
 	if h.log == nil {
 		h.log = slog.New(slog.DiscardHandler)
@@ -858,7 +860,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, v *view, kind s
 	p := &page{
 		Title:            "Connections · " + v.SubjectName,
 		Active:           active,
-		Theme:            c.Theme,
+		Theme:            theme.Normalize(c.Theme),
 		NavCollapsed:     c.NavCollapsed,
 		PVENav:           c.PVENav,
 		NotificationsNav: c.NotificationsNav,

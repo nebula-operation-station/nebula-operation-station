@@ -1,17 +1,35 @@
-// Show <time datetime="RFC3339"> elements in the browser's local time, with a
-// relative "5 min ago" / "in 2 h" title. The server renders the UTC text as
-// the fallback, so without JavaScript the page still shows a correct time.
+// Show <time datetime="RFC3339"> elements in the browser's local time, in the
+// same short form the server renders ("30.11. 23:48", with the year when the
+// time is more than a year away). <time class="ago"> shows a relative age
+// ("5m ago") instead. The full UTC time stays in the title: the server puts
+// it on the inner <span class="ts">; a <time> without one gets it here.
+// Without JavaScript the server's UTC text stays.
 (function () {
   'use strict';
 
   var MIN = 60000, HOUR = 3600000, DAY = 86400000;
 
-  function relative(ms) {
+  function two(n) { return n < 10 ? '0' + n : String(n); }
+
+  function short(t, now) {
+    var far = new Date(now);
+    far.setFullYear(far.getFullYear() - 1);
+    var ahead = new Date(now);
+    ahead.setFullYear(ahead.getFullYear() + 1);
+    var withYear = t < far || t > ahead;
+    return two(t.getDate()) + '.' + two(t.getMonth() + 1) + '.' + (withYear ? t.getFullYear() : '') +
+      ' ' + two(t.getHours()) + ':' + two(t.getMinutes());
+  }
+
+  function ago(ms) {
     var abs = Math.abs(ms);
     if (abs < MIN) return 'just now';
-    if (abs < HOUR) return Math.round(abs / MIN) + ' min';
-    if (abs < DAY) return Math.round(abs / HOUR) + ' h';
-    return Math.round(abs / DAY) + ' d';
+    var n = abs < HOUR ? Math.floor(abs / MIN) + 'm' : abs < DAY ? Math.floor(abs / HOUR) + 'h' : Math.floor(abs / DAY) + 'd';
+    return ms < 0 ? 'in ' + n : n + ' ago';
+  }
+
+  function fullUTC(t) {
+    return t.toISOString().replace('T', ' ').replace(/\.\d+Z$/, ' UTC');
   }
 
   function render() {
@@ -21,11 +39,10 @@
       var el = els[i];
       var t = new Date(el.getAttribute('datetime'));
       if (isNaN(t.getTime())) continue;
-      el.textContent = t.toLocaleString(undefined, { dateStyle: 'short', timeStyle: 'short' });
+      var target = el.querySelector('span.ts') || el;
+      target.textContent = el.classList.contains('ago') ? ago(now - t.getTime()) : short(t, now);
       if (el.classList.contains('stale')) continue; // keep the server-set title "stale"
-      var diff = t.getTime() - now;
-      var rel = relative(diff);
-      el.title = rel === 'just now' ? rel : diff >= 0 ? 'in ' + rel : rel + ' ago';
+      if (!target.title) target.title = fullUTC(t);
     }
   }
 

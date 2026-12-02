@@ -1,6 +1,8 @@
 {{define "content"}}
 {{with .Network}}{{with .Network}}
-<h1>Network {{.Name}}</h1>
+<header class="page-head">
+  <h1>Network {{.Name}}</h1>
+</header>
 <section class="panel" aria-label="Network">
   <p>{{.Prefix}}{{if .VLAN}} · VLAN {{.VLAN}}{{end}}{{if .Gateway}} · gateway {{.Gateway}}{{end}} · <a href="/network">all networks</a></p>
   {{if .Notes}}<p class="output">{{.Notes}}</p>{{end}}

@@ -145,6 +145,13 @@ type Options struct {
 
 	// Now is the clock for certificate validity. Default time.Now.
 	Now func() time.Time
+
+	// Dial, if set, opens the TCP connection instead of a net.Dialer. It
+	// is called with the endpoint literal only after the address check of
+	// every dial has passed; the pinned TLS handshake runs over the
+	// connection it returns. The executor passes its transport dialer;
+	// tests map the endpoint to a loopback server. Nil uses net.Dialer.
+	Dial func(ctx context.Context, network, address string) (net.Conn, error)
 }
 
 // Response is a successful, limit-checked XML API response.
@@ -164,6 +171,7 @@ type Client struct {
 	http      *http.Client
 	transport *http.Transport
 	sem       chan struct{}
+	dial      func(ctx context.Context, network, address string) (net.Conn, error)
 
 	// Overridable only from tests in this package.
 	checkAddr      func(netip.Addr) error
@@ -214,6 +222,7 @@ func newClient(opts Options, checkAddr func(netip.Addr) error) (*Client, error) 
 		key:            opts.Key,
 		logger:         logger,
 		sem:            make(chan struct{}, 1),
+		dial:           opts.Dial,
 		checkAddr:      checkAddr,
 		dialTimeout:    DialTimeout,
 		requestTimeout: RequestTimeout,
@@ -251,8 +260,11 @@ func (c *Client) dialTLS(ctx context.Context, cfg *tls.Config) (net.Conn, error)
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.dialTimeout)
 	defer cancel()
-	dialer := &net.Dialer{}
-	raw, err := dialer.DialContext(ctx, "tcp", c.endpoint.String())
+	dial := c.dial
+	if dial == nil {
+		dial = (&net.Dialer{}).DialContext
+	}
+	raw, err := dial(ctx, "tcp", c.endpoint.String())
 	if err != nil {
 		return nil, fmt.Errorf("panapi: dial: %w", err)
 	}

@@ -207,6 +207,7 @@ type imagesEnv struct {
 func newImagesEnv(t *testing.T) *imagesEnv {
 	t.Helper()
 	me := newPveMutEnv(t, true)
+	enableImageScope(t, me.pe.db, testImageEnvScope)
 	ic := &imageClient{fakeMutClient: me.client, templateDigest: strings.Repeat("e1", 32)}
 	me.m.Client = ic
 	sk := newReleaseSK(t)
@@ -221,6 +222,23 @@ func newImagesEnv(t *testing.T) *imagesEnv {
 	store := &FilePveTemplateStore{Path: filepath.Join(t.TempDir(), "pve-templates.json")}
 	return &imagesEnv{pveMutEnv: me, sk: sk, client: ic, store: store,
 		imgs: &PveImages{Mutations: me.m, Catalog: cat, Templates: store, Artifact: imgArtifact, ModuleVersion: "1.0.0"}}
+}
+
+// testImageEnvScope is the image preparation scope newImagesEnv enables
+// on mutRemote: the storages and VMIDs of prepareReq and imageSpec.
+var testImageEnvScope = executordb.PveImagePrepare{Storages: []string{"local", "local-lvm"}, MinVMID: 9000, MaxVMID: 9099}
+
+// enableImageScope sets the image preparation scope of mutRemote, as the
+// local admin does with `nebula pve remote image-prepare`.
+func enableImageScope(t *testing.T, db *executordb.DB, s executordb.PveImagePrepare) {
+	t.Helper()
+	rm, ok, err := db.GetRemote(mutRemote)
+	if err != nil || !ok {
+		t.Fatalf("get %s: ok=%v err=%v", mutRemote, ok, err)
+	}
+	if _, err := db.SetRemoteImagePrepare(rm, s, false, "admin"); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func prepareReq(image string, vmid uint64) PveImagePrepareRequest {
@@ -268,6 +286,53 @@ func (e *imagesEnv) prepare(req PveImagePrepareRequest) PveTemplateRecord {
 
 func bindingOf(r PveTemplateRecord) PveTemplateBinding {
 	return PveTemplateBinding{PveTemplateKey: r.PveTemplateKey, VMID: r.VMID, Generation: r.Generation, SourceSHA256: r.SourceSHA256}
+}
+
+// TestImagePrepareOutsideScopeSendsNothing: an approved preparation whose
+// storage, import storage or VMID lies outside the remote's current image
+// preparation scope, or whose remote has the extension off or only a
+// pool, is refused before the first PVE write: nothing is dispatched and
+// no template is recorded.
+func TestImagePrepareOutsideScopeSendsNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		scope executordb.PveImagePrepare
+		req   PveImagePrepareRequest
+	}{
+		{"extension off", executordb.PveImagePrepare{}, prepareReq(imgUbuntuID, 9000)},
+		{"storage not enabled", executordb.PveImagePrepare{Storages: []string{"local"}, MinVMID: 9000, MaxVMID: 9099}, prepareReq(imgUbuntuID, 9000)},
+		{"import storage not enabled", executordb.PveImagePrepare{Storages: []string{"local-lvm"}, MinVMID: 9000, MaxVMID: 9099}, prepareReq(imgUbuntuID, 9000)},
+		{"vmid below range", executordb.PveImagePrepare{Storages: []string{"local", "local-lvm"}, MinVMID: 9001, MaxVMID: 9099}, prepareReq(imgUbuntuID, 9000)},
+		{"vmid above range", executordb.PveImagePrepare{Storages: []string{"local", "local-lvm"}, MinVMID: 8000, MaxVMID: 8999}, prepareReq(imgUbuntuID, 9000)},
+		{"pool only", executordb.PveImagePrepare{Storages: []string{"local", "local-lvm"}, Pool: "nos-templates"}, prepareReq(imgUbuntuID, 9000)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newImagesEnv(t)
+			req := e.approveImage(tc.req)
+			rm, _, err := e.pe.db.GetRemote(mutRemote)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := e.pe.db.SetRemoteImagePrepare(rm, tc.scope, false, "admin"); err != nil {
+				t.Fatal(err)
+			}
+			_, err = e.imgs.Prepare(context.Background(), req)
+			if !errors.Is(err, ErrPveImageOutOfScope) {
+				t.Fatalf("err = %v, want ErrPveImageOutOfScope", err)
+			}
+			if steps := e.client.dispatched(); len(steps) != 0 {
+				t.Fatalf("dispatched %d steps outside the scope", len(steps))
+			}
+			if _, ok, err := e.store.PveTemplate(req.PveTemplateKey); err != nil || ok {
+				t.Fatalf("template recorded: ok=%v err=%v", ok, err)
+			}
+		})
+	}
+	// Inside the scope, the same preparation runs.
+	e := newImagesEnv(t)
+	if rec := e.prepare(prepareReq(imgUbuntuID, 9099)); rec.VMID != 9099 {
+		t.Fatalf("record %+v", rec)
+	}
 }
 
 func TestImagePrepareDownloadsWithCatalogChecksumAndBuildsCloudInitTemplate(t *testing.T) {

@@ -5,10 +5,14 @@ package executions
 import (
 	"context"
 	"errors"
+	"slices"
+	"sort"
 	"testing"
 	"time"
 
+	"github.com/nebula-operation-station/nebula-operation-station/internal/canonical"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executions/actions"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/fimscan"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/permit"
 )
 
@@ -32,9 +36,115 @@ func TestFimScanIsLeaseableOnlyAsTheOneDurableException(t *testing.T) {
 	if checked == 0 {
 		t.Fatal("no durable or parameterised action besides fim.scan in the catalog; the check ran on nothing")
 	}
-	for _, id := range ReadGrantActionIDs() {
-		if id == permit.FimScanActionID {
-			t.Fatal("the page lists fim.scan without a mode choice")
+	listed := false
+	for _, o := range ReadGrantActions() {
+		if o.ID == permit.FimScanActionID {
+			listed = true
+			if !o.NeedsMode {
+				t.Fatal("the page lists fim.scan without a mode choice")
+			}
+		}
+	}
+	if !listed {
+		t.Fatal("the page does not list fim.scan")
+	}
+}
+
+// TestReadGrantActionsListFimScanOnlyWithAMode checks the page's action list:
+// fim.scan is the one action with a mode choice, and every other action is the
+// same leaseable, parameter-free read-only action as before.
+func TestReadGrantActionsListFimScanOnlyWithAMode(t *testing.T) {
+	var want []string
+	for _, id := range permit.ReadOnlyAllowlist {
+		if id != permit.FimScanActionID && leaseableAction(id) {
+			want = append(want, id)
+		}
+	}
+	sort.Strings(want)
+	var all, others []string
+	for _, o := range ReadGrantActions() {
+		all = append(all, o.ID)
+		if o.ID == permit.FimScanActionID {
+			continue
+		}
+		if o.NeedsMode {
+			t.Errorf("%s asks for a mode", o.ID)
+		}
+		a, ok := actions.Lookup(o.ID)
+		if !ok || !a.ReadOnly || a.Durable || len(a.Params) != 0 {
+			t.Errorf("%s is listed but is not a parameter-free read-only action", o.ID)
+		}
+		others = append(others, o.ID)
+	}
+	if !slices.Equal(others, want) {
+		t.Fatalf("other actions %v, want %v", others, want)
+	}
+	if !slices.IsSorted(all) {
+		t.Fatalf("actions not sorted: %v", all)
+	}
+}
+
+// TestFimScanModesAreExactlyIncrementalAndFull checks the mode choice the page
+// offers and that ValidFimScanMode accepts exactly those modes.
+func TestFimScanModesAreExactlyIncrementalAndFull(t *testing.T) {
+	want := []string{string(fimscan.ModeIncremental), string(fimscan.ModeFull)}
+	if got := FimScanModes(); !slices.Equal(got, want) {
+		t.Fatalf("modes %v, want %v", got, want)
+	}
+	for _, m := range want {
+		if !ValidFimScanMode(m) {
+			t.Errorf("%q rejected", m)
+		}
+	}
+	for _, m := range []string{"", "Full", "INCREMENTAL", "weekly", "full ", " incremental", "full\x00"} {
+		if ValidFimScanMode(m) {
+			t.Errorf("%q accepted", m)
+		}
+	}
+}
+
+// TestFimScanProposalWithoutModeNeverReachesTheExecutor checks that a
+// proposal with fim.scan and no or an invalid mode fails as an input error
+// before the executor is asked for anything.
+func TestFimScanProposalWithoutModeNeverReachesTheExecutor(t *testing.T) {
+	for _, mode := range []string{"", "weekly", "Full"} {
+		f := newProposeFake()
+		s, _ := proposeService(t, f, testInventory())
+		_, err := s.ProposeReadGrant(context.Background(), "alice", ReadGrantRequest{ScopeKind: ScopeAll,
+			Actions: []string{"core.facts", permit.FimScanActionID}, Days: ReadGrantShortDays, FimScanMode: mode})
+		var in *ReadGrantInputError
+		if !errors.As(err, &in) {
+			t.Errorf("mode %q: got %v, want an input error", mode, err)
+		}
+		if f.sent.ID != "" || len(f.keyCalls) != 0 {
+			t.Errorf("mode %q: the executor was asked (sent %+v, key calls %v)", mode, f.sent, f.keyCalls)
+		}
+	}
+}
+
+// TestFimScanModeLeavesOtherActionsUnbound checks that with fim.scan and a
+// mode, every other action still binds the hash of "{}".
+func TestFimScanModeLeavesOtherActionsUnbound(t *testing.T) {
+	empty, err := canonical.HashParameters([]byte(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := newProposeFake()
+	s, _ := proposeService(t, f, testInventory())
+	if _, err := s.ProposeReadGrant(context.Background(), "alice", ReadGrantRequest{ScopeKind: ScopeAll,
+		Actions: []string{"core.facts", permit.FimScanActionID}, Days: ReadGrantShortDays, FimScanMode: "full"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.sent.Actions) != 2 {
+		t.Fatalf("sent %+v", f.sent.Actions)
+	}
+	for _, a := range f.sent.Actions {
+		want := empty
+		if a.ActionID == permit.FimScanActionID {
+			want = permit.FimScanFullParametersHash
+		}
+		if a.ParametersHash != want {
+			t.Errorf("%s bound to %s, want %s", a.ActionID, a.ParametersHash, want)
 		}
 	}
 }

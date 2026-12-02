@@ -17,7 +17,7 @@
   <h2>Current icon</h2>
   {{if $v.Current}}
   <p><img class="sw-icon sw-icon--large" src="{{$v.Current}}" alt="Current icon" width="64" height="64"></p>
-  <p class="hint">{{if $v.CurrentFrom}}{{$v.CurrentFrom}}{{end}}{{if $v.CurrentBy}} by {{$v.CurrentBy}}{{end}}{{if not $v.CurrentAt.IsZero}}, <time datetime="{{iso $v.CurrentAt}}">{{when $v.CurrentAt}}</time>{{end}}</p>
+  <p class="hint">{{if $v.CurrentFrom}}{{$v.CurrentFrom}}{{end}}{{if $v.CurrentBy}} by {{$v.CurrentBy}}{{end}}{{if not $v.CurrentAt.IsZero}}, {{timeTag $v.CurrentAt}}{{end}}</p>
   {{else}}
   <p><span class="sw-icon sw-icon--generic sw-icon--large">·</span> Generic symbol{{if eq $v.Kind "asset"}} (no override){{end}}.</p>
   {{end}}
@@ -63,7 +63,7 @@
         <td><code>{{.Host}}</code></td>
         <td><code>{{.File}}</code></td>
         <td>{{.Source}}</td>
-        <td><time datetime="{{iso .Found}}">{{when .Found}}</time></td>
+        <td>{{if .Found.IsZero}}—{{else}}{{timeTag .Found}}{{end}}</td>
         <td>
           <form method="post" action="/software/icon/candidate" data-fetch>
             <input type="hidden" name="key" value="{{$v.ID}}">
@@ -97,7 +97,7 @@
         <td>{{if .PrevSrc}}<img class="sw-icon" src="{{.PrevSrc}}" alt="Previous icon" width="24" height="24">{{else}}generic{{end}}</td>
         <td>{{if .Src}}<img class="sw-icon" src="{{.Src}}" alt="New icon" width="24" height="24">{{else}}generic{{end}}</td>
         <td>{{.By}}</td>
-        <td><time datetime="{{iso .At}}">{{when .At}}</time></td>
+        <td>{{if .At.IsZero}}—{{else}}{{timeTag .At}}{{end}}</td>
         <td>
           {{if .CanRollback}}
           <form method="post" action="/software/icon/rollback" data-fetch>
