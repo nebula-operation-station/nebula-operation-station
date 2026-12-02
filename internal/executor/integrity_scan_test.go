@@ -20,10 +20,14 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executordb"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/fimscan"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/hostrun"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/permit"
+	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/vault"
 )
 
@@ -794,6 +798,61 @@ func TestFimScanCollectUnparsableRunIsClosedIncomplete(t *testing.T) {
 			}
 			if n := len(f.logs.find("reconcile_waits_for_vault", id)) + len(f.logs.find("reconcile_collect_failed", id)) + f.collectFails(id); n != 0 {
 				t.Fatalf("an unparsable run waited or counted a failed collect (%d)", n)
+			}
+		})
+	}
+}
+
+// The authority admits only the two pinned fim.scan parameter documents,
+// but dispatchDurableRead does not rely on it: a grant whose parameters are
+// not one of them is refused with InvalidArgument before CreateRun, so no
+// run is recorded, no job is sent and no host command runs.
+func TestFimScanDispatchWithUnpinnedParametersRecordsNoRun(t *testing.T) {
+	f := newFimLeaseEnv(t, false)
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	for _, params := range []string{
+		`{"mode":"full","profile":"fim-other-v1"}`,
+		`{"profile":"fim-default-v1","mode":"full"}`, // not canonical
+		`{"mode":"fast","profile":"fim-default-v1"}`,
+		``,
+	} {
+		t.Run(params, func(t *testing.T) {
+			eps, err := parseEndpoints([]string{f.ssh.addr})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, err := f.svc.connect(ctx, f.host, f.fp, eps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			before := len(f.ssh.commands())
+			id := newTestUUID()
+			req := &pb.RunScheduledRequest{GrantId: f.grantID, Run: f.request(40 * time.Minute).GetRun(), Endpoints: []string{f.ssh.addr}}
+			dispatched := false
+			dispatch := func(_ permit.Grant, fn func() error) error { dispatched = true; return fn() }
+			recheck := func(context.Context) error { return nil }
+			resp := &pb.RunAttachedResponse{}
+			out, err := f.svc.dispatchDurableRead(ctx, dispatch, permit.Grant{ExecutionID: id, Parameters: []byte(params)},
+				req, c, recheck, resp, time.Now(), "grant:"+f.grantID, 40*time.Minute)
+			if !dispatched || out != nil || status.Code(err) != codes.InvalidArgument {
+				t.Fatalf("dispatch with unpinned parameters: %v, %v (dispatched %v)", out, err, dispatched)
+			}
+			if resp.GetClass() != classNotExecuted {
+				t.Fatalf("response class %q", resp.GetClass())
+			}
+			if _, err := f.db.GetRun(id, f.host); !errors.Is(err, executordb.ErrNoRun) {
+				t.Fatalf("a run was recorded: %v", err)
+			}
+			if got := f.ssh.commands(); len(got) != before {
+				t.Fatalf("host commands for a refused dispatch: %q", got[before:])
+			}
+			if _, err := os.Stat(filepath.Join(f.jobs.JobRoot, id)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatalf("job directory for a refused dispatch: %v", err)
+			}
+			if n := len(f.logs.find("run_dispatching", id)); n != 0 {
+				t.Fatalf("%d run_dispatching audit records", n)
 			}
 		})
 	}
