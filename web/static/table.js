@@ -205,6 +205,26 @@
         if (cell.hidden !== hide) cell.hidden = hide;
       }
     }
+    syncSpans(st);
+  }
+
+  // syncSpans keeps full-width body cells (a row with one cell that spans
+  // the table, such as the operations group row) as wide as the columns
+  // that are shown, so a hidden column does not stay in their span.
+  function syncSpans(st) {
+    const head = st.table.tHead && st.table.tHead.rows[0];
+    if (!head) return;
+    let n = 0;
+    for (const th of head.cells) if (!th.hidden) n += th.colSpan;
+    if (n < 1) return;
+    for (const body of st.table.tBodies) {
+      for (const row of body.rows) {
+        if (row.cells.length !== 1) continue;
+        const cell = row.cells[0];
+        if (cell.hasAttribute('data-col') || !cell.hasAttribute('colspan')) continue;
+        if (cell.colSpan !== n) cell.colSpan = n;
+      }
+    }
   }
 
   function markSized(st, c) {
@@ -261,6 +281,7 @@
         if (st.table.offsetWidth <= room + 1) break;
         st.auto.add(c.id);
         for (const cell of cellsOf(st, c.id)) cell.hidden = true;
+        syncSpans(st);
       }
     }
     updateStates(st);
@@ -292,6 +313,9 @@
     }, SAVE_DELAY_MS);
   }
 
+  // save sends the layout when a change is pending. A failed save keeps
+  // the change pending (the next change, a width class switch or leaving
+  // the page tries again) and returns false.
   async function save(st, keepalive) {
     clearTimeout(st.timer);
     st.timer = 0;
@@ -307,6 +331,7 @@
         body: layoutDoc(st),
       });
       if (!res.ok) {
+        st.pending = true;
         notify(st, 'Column layout not saved (HTTP ' + res.status + ').');
         return false;
       }
@@ -314,6 +339,7 @@
       notify(st, '');
       return true;
     } catch (e) {
+      st.pending = true;
       notify(st, 'Column layout not saved: the server could not be reached.');
       return false;
     }
@@ -797,8 +823,10 @@
   // when it changed. Without a stored layout (data-stored, or a save in
   // this page view) both classes show the default layout: the table just
   // saves for the new class from now on. Otherwise pending saves go out
-  // first (they belong to the old class), then the page reloads. It waits
-  // while the user is busy with a menu, a resize or a form field.
+  // first (they belong to the old class), then the page reloads; when one
+  // of them fails, the page stays in the old class with the change still
+  // pending and its note shown, and the next resize or blur tries again.
+  // It waits while the user is busy with a menu, a resize or a form field.
   async function maybeSwitchClass() {
     const want = viewportClass();
     if (cookieClass() !== want) setCookieClass(want);
@@ -812,7 +840,8 @@
     const a = document.activeElement;
     if (a && a.matches && a.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select, [contenteditable]')) return;
     if (cookieClass() !== want) return; // cookies are off: stay
-    await Promise.all(states.map((s) => save(s, false)));
+    const saved = await Promise.all(states.map((s) => save(s, false)));
+    if (saved.includes(false)) return;
     reloadGuarded(want);
   }
 
