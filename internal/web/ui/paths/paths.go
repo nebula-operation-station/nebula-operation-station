@@ -55,6 +55,7 @@ import (
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/attackpath"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/attackpath/sources"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/theme"
 	"github.com/nebula-operation-station/nebula-operation-station/web/templates"
 	pathtpl "github.com/nebula-operation-station/nebula-operation-station/web/templates/paths"
 )
@@ -234,7 +235,7 @@ func New(o Options) (*Handler, error) {
 		o.MapNode = func(string) (string, bool) { return "", false }
 	}
 	if o.Chrome == nil {
-		o.Chrome = func(*http.Request) Chrome { return Chrome{Theme: "system"} }
+		o.Chrome = func(*http.Request) Chrome { return Chrome{Theme: theme.Default} }
 	}
 	if o.Log == nil {
 		o.Log = slog.New(slog.DiscardHandler)
@@ -513,7 +514,7 @@ func (h *Handler) fail(w http.ResponseWriter, r *http.Request, what string, err 
 func (h *Handler) render(w http.ResponseWriter, r *http.Request, t *template.Template, title string, scripts []string, v any) {
 	c := h.o.Chrome(r)
 	p := &page{
-		Title: title, Active: "vuln", Theme: c.Theme, NavCollapsed: c.NavCollapsed,
+		Title: title, Active: "vuln", Theme: theme.Normalize(c.Theme), NavCollapsed: c.NavCollapsed,
 		PVENav: c.PVENav, NotificationsNav: c.NotificationsNav, DeployEnabled: c.DeployEnabled, Scripts: scripts, Paths: v,
 	}
 	var b bytes.Buffer

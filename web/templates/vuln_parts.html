@@ -51,10 +51,10 @@
 
 {{define "vuln_filters"}}
 {{$f := .Filter}}
-<form class="filters vuln-filters" method="get">
+<form class="filterbar vuln-filters" method="get">
   {{if eq $f.View "subject"}}<input type="hidden" name="view" value="subject">{{end}}
   {{if $f.Digest}}<input type="hidden" name="digest" value="{{$f.Digest}}">{{end}}
-  <label>Tier
+  <label class="filterbar__field"><span class="filterbar__label">Tier</span>
     <select name="tier">
       <option value=""{{if eq $f.Tier ""}} selected{{end}}>any</option>
       <option value="critical"{{if eq $f.Tier "critical"}} selected{{end}}>critical</option>
@@ -64,7 +64,7 @@
       <option value="unknown"{{if eq $f.Tier "unknown"}} selected{{end}}>unknown</option>
     </select>
   </label>
-  <label>State
+  <label class="filterbar__field"><span class="filterbar__label">State</span>
     <select name="state">
       <option value="open"{{if eq $f.State "open"}} selected{{end}}>open</option>
       <option value="accepted_risk"{{if eq $f.State "accepted_risk"}} selected{{end}}>accepted risk</option>
@@ -74,7 +74,7 @@
       <option value="all"{{if eq $f.State "all"}} selected{{end}}>all</option>
     </select>
   </label>
-  <label>Subject kind
+  <label class="filterbar__field"><span class="filterbar__label">Subject kind</span>
     <select name="kind">
       <option value=""{{if eq $f.Kind ""}} selected{{end}}>any</option>
       <option value="host"{{if eq $f.Kind "host"}} selected{{end}}>host</option>
@@ -82,8 +82,13 @@
       <option value="device"{{if eq $f.Kind "device"}} selected{{end}}>device</option>
     </select>
   </label>
-  <label class="choice"><input type="checkbox" name="kev" value="yes"{{if eq $f.KEV "yes"}} checked{{end}}> KEV only</label>
-  <label class="choice"><input type="checkbox" name="stale" value="stale"{{if eq $f.Stale "stale"}} checked{{end}}> stale, not assessed or feed issue only</label>
+  <div class="filterbar__group">
+    <span class="filterbar__label" id="vuln-only-label">Only</span>
+    <div class="chips" role="group" aria-labelledby="vuln-only-label">
+      <label class="chip chip--toggle"><input type="checkbox" name="kev" value="yes"{{if eq $f.KEV "yes"}} checked{{end}}> KEV</label>
+      <label class="chip chip--toggle"><input type="checkbox" name="stale" value="stale"{{if eq $f.Stale "stale"}} checked{{end}}> stale, not assessed or feed issue</label>
+    </div>
+  </div>
   <button type="submit" class="button button--small">Filter</button>
 </form>
 {{end}}

@@ -1,5 +1,10 @@
+{{define "head-extra"}}{{if .TablesCSS}}
+  <link rel="stylesheet" href="{{.TablesCSS}}">{{end}}{{end}}
 {{define "content"}}
-<h1>Operations</h1>
+{{- $L := tableLayout $.Tables "operations"}}
+<header class="page-head">
+  <h1>Operations</h1>
+</header>
 <section class="panel" aria-label="Operations">
   <div class="actions">
     <a class="button" href="/operations/new">New operation</a>
@@ -42,26 +47,23 @@
   </form>
   {{end}}
   <div class="table-wrap">
-  <table class="inventory">
+  <table class="inventory" aria-label="Operations" data-table="operations"{{if $L.Compact}} data-density="compact"{{end}}>
     <thead>
       <tr>
-        <th>Operation</th>
-        <th>Action</th>
-        <th>Risk</th>
-        <th>State</th>
-        <th>Hosts</th>
-        <th>Not successful</th>
-        <th>By</th>
-        <th>Created</th>
-        <th>Finished</th>
-        <th><span class="hint">Abort / reject</span></th>
+        {{- range $L.Cols}}
+        {{- if eq .ID "abort"}}
+        <th {{template "table-col" .}}><span class="hint">{{.Label}}</span></th>
+        {{- else}}
+        <th {{template "table-col" .}}>{{.Label}}</th>
+        {{- end}}
+        {{- end}}
       </tr>
     </thead>
     <tbody>
-      {{range .Ops.Items}}
+      {{range $row := .Ops.Items}}
       {{if .Group}}
       <tr class="op-group-row" data-search="{{.Group.Search}}">
-        <td colspan="10">
+        <td colspan="{{len $L.Cols}}">
           <details class="op-group">
             <summary><strong>{{.Group.Label}}</strong> — {{.Group.Hosts}} host{{if ne .Group.Hosts 1}}s{{end}}, by {{.Group.CreatedBy}}, {{timeTag .Group.Created}}</summary>
             <ul class="op-group__list">
@@ -76,21 +78,35 @@
       </tr>
       {{else}}
       <tr data-search="{{.Row.Search}}">
-        <td>{{if .Row.CanAbort}}<input type="checkbox" name="id" value="{{.Row.ID}}" form="abort-select" aria-label="Select operation {{.Row.Short}} for abort"> {{else if .Row.CanReject}}<input type="checkbox" name="id" value="{{.Row.ID}}" form="reject-select" aria-label="Select operation {{.Row.Short}} for rejection"> {{end}}<a href="/operations/{{.Row.ID}}">{{.Row.Short}}</a></td>
-        <td>{{if .Row.Title}}<strong>{{.Row.Title}}</strong> <span class="hint mono">{{.Row.Action}}</span>{{else}}<code class="mono">{{.Row.Action}}</code>{{end}}</td>
-        <td>{{.Row.Risk}}</td>
-        <td><span class="badge {{.Row.StateClass}}">{{.Row.State}}</span></td>
-        <td>{{.Row.HostNames}}</td>
-        <td>{{.Row.Failed}}</td>
-        <td>{{.Row.CreatedBy}}</td>
-        <td>{{timeTag .Row.Created}}</td>
-        <td>{{if .Row.FinishedSet}}{{timeTag .Row.Finished}}{{else}}—{{end}}</td>
-        <td>{{if .Row.CanAbort}}<a class="button" href="/operations/abort/confirm?id={{.Row.ID}}">Abort…</a>{{end}}{{if .Row.CanReject}}<a class="button" href="/operations/reject/confirm?id={{.Row.ID}}">Reject…</a>{{end}}</td>
+        {{- range $c := $L.Cols}}
+        {{- if eq $c.ID "operation"}}
+        <td data-col="operation">{{if $row.Row.CanAbort}}<input type="checkbox" name="id" value="{{$row.Row.ID}}" form="abort-select" aria-label="Select operation {{$row.Row.Short}} for abort"> {{else if $row.Row.CanReject}}<input type="checkbox" name="id" value="{{$row.Row.ID}}" form="reject-select" aria-label="Select operation {{$row.Row.Short}} for rejection"> {{end}}<a href="/operations/{{$row.Row.ID}}">{{$row.Row.Short}}</a></td>
+        {{- else if eq $c.ID "action"}}
+        <td data-col="action">{{if $row.Row.Title}}<strong>{{$row.Row.Title}}</strong> <span class="hint mono">{{$row.Row.Action}}</span>{{else}}<code class="mono">{{$row.Row.Action}}</code>{{end}}</td>
+        {{- else if eq $c.ID "risk"}}
+        <td data-col="risk">{{$row.Row.Risk}}</td>
+        {{- else if eq $c.ID "state"}}
+        <td data-col="state"><span class="badge {{$row.Row.StateClass}}">{{$row.Row.State}}</span></td>
+        {{- else if eq $c.ID "hosts"}}
+        <td data-col="hosts">{{$row.Row.HostNames}}</td>
+        {{- else if eq $c.ID "failed"}}
+        <td data-col="failed">{{$row.Row.Failed}}</td>
+        {{- else if eq $c.ID "by"}}
+        <td data-col="by">{{$row.Row.CreatedBy}}</td>
+        {{- else if eq $c.ID "created"}}
+        <td data-col="created">{{timeTag $row.Row.Created}}</td>
+        {{- else if eq $c.ID "finished"}}
+        <td data-col="finished">{{if $row.Row.FinishedSet}}{{timeTag $row.Row.Finished}}{{else}}—{{end}}</td>
+        {{- else if eq $c.ID "abort"}}
+        <td data-col="abort">{{if $row.Row.CanAbort}}<a class="button" href="/operations/abort/confirm?id={{$row.Row.ID}}">Abort…</a>{{end}}{{if $row.Row.CanReject}}<a class="button" href="/operations/reject/confirm?id={{$row.Row.ID}}">Reject…</a>{{end}}</td>
+        {{- end}}
+        {{- end}}
       </tr>
       {{end}}
       {{end}}
     </tbody>
   </table>
+  {{template "table-meta" $L}}
   </div>
   {{else}}
   <p>No operations yet.</p>

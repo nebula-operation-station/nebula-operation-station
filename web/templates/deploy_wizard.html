@@ -1,5 +1,7 @@
 {{define "content"}}{{$d := .DeployWizard}}
-<h1>New deployment</h1>
+<header class="page-head">
+  <h1>New deployment</h1>
+</header>
 {{template "deploy_tabs" .}}
 {{range $d.Notes}}<p class="status status--warning">{{.}}</p>{{end}}
 <section class="panel" aria-label="Target and profile">

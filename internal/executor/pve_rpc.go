@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -500,6 +501,9 @@ func (s *Service) pveAdmin() *PveAdmin {
 
 func pveAdminProto(r executordb.PveRemote) *pb.PVEAdminRemote {
 	out := &pb.PVEAdminRemote{RemoteId: r.RemoteID, Name: r.Name, Kind: string(r.Kind), TrustPin: r.TrustPin, TrustGeneration: r.TrustGeneration, State: string(r.State), ReadRef: r.Credentials.ReadRef, ReadVersion: r.Credentials.ReadVersion, ActionRef: r.Credentials.ActionRef, ActionVersion: r.Credentials.ActionVersion, UpdatedAtUnix: r.UpdatedAt.Unix(), Site: r.Site}
+	if s := r.ImagePrepare; s.Enabled() {
+		out.ImagePrepare = &pb.PVEImagePrepareScope{Storages: slices.Clone(s.Storages), Pool: s.Pool, MinVmid: uint64(s.MinVMID), MaxVmid: uint64(s.MaxVMID)}
+	}
 	for _, ep := range r.Endpoints {
 		out.Endpoints = append(out.Endpoints, &pb.PVEEndpoint{Host: ep.Host, Port: uint32(ep.Port)})
 	}
@@ -520,8 +524,28 @@ func pveEndpointsFromProto(in []*pb.PVEEndpoint) ([]pvecontract.Endpoint, error)
 	return out, nil
 }
 
+// pveImageScopeFromProto checks an admin-supplied image preparation scope
+// (nil or empty: off). The count is checked before anything is copied;
+// NewPveImagePrepareScope refuses VMIDs above the 32-bit range and every
+// malformed shape with ErrPveImageScopeInvalid.
+func pveImageScopeFromProto(in *pb.PVEImagePrepareScope) (PveImagePrepareScope, error) {
+	if in == nil {
+		return PveImagePrepareScope{}, nil
+	}
+	if len(in.GetStorages()) > maxPveImageScopeStorages {
+		return PveImagePrepareScope{}, fmt.Errorf("%w: more than %d storage IDs", ErrPveImageScopeInvalid, maxPveImageScopeStorages)
+	}
+	return NewPveImagePrepareScope(in.GetStorages(), in.GetPool(), in.GetMinVmid(), in.GetMaxVmid())
+}
+
 func pveRPCError(err error) error {
 	switch {
+	case errors.Is(err, ErrPveActionTokenWithdrawn):
+		// Before the token and state cases: the cause it wraps is one of
+		// them, but the scope change itself was stored.
+		return status.Error(codes.FailedPrecondition, "image preparation scope stored; the existing action token has privileges outside the new scope or could not be checked again, and was withdrawn; rotate in an action token that fits (nebula pve remote rotate-token --purpose action)")
+	case errors.Is(err, ErrPveImageScopeInvalid):
+		return status.Error(codes.InvalidArgument, "invalid image preparation scope: give 1 to 16 distinct storage IDs and a template pool and/or a VMID range min-max with 100 <= min <= max <= 4294967295; nothing changed")
 	case errors.Is(err, errPveTrustFenced):
 		return status.Error(codes.FailedPrecondition, "pve remote failed trust verification and stays refused until its block is recorded or an admin re-pins it")
 	case errors.Is(err, errPveTrustBlockNotRecorded):
@@ -597,8 +621,12 @@ func (s *Service) AddPVERemote(ctx context.Context, in *pb.AddPVERemoteRequest) 
 	if err != nil {
 		return nil, err
 	}
+	image, err := pveImageScopeFromProto(in.GetImagePrepare())
+	if err != nil {
+		return nil, pveRPCError(err)
+	}
 	a := s.pveAdmin()
-	r, err := a.AddRemote(ctx, PveAddRemote{RemoteID: in.GetRemoteId(), Name: in.GetName(), Kind: pvecontract.Kind(in.GetKind()), Endpoints: eps, ConfirmedPin: in.GetConfirmedPin(), ReadToken: in.GetReadToken(), ActionToken: in.GetActionToken(), CAPEM: in.GetCaPem(), By: callerName(ctx)})
+	r, err := a.AddRemote(ctx, PveAddRemote{RemoteID: in.GetRemoteId(), Name: in.GetName(), Kind: pvecontract.Kind(in.GetKind()), Endpoints: eps, ConfirmedPin: in.GetConfirmedPin(), ReadToken: in.GetReadToken(), ActionToken: in.GetActionToken(), CAPEM: in.GetCaPem(), ImagePrepare: image, By: callerName(ctx)})
 	if err != nil {
 		return nil, pveRPCError(err)
 	}
@@ -667,10 +695,31 @@ func (s *Service) RemovePVERemote(ctx context.Context, in *pb.RemovePVERemoteReq
 	return &pb.RemovePVERemoteResponse{Remote: pveAdminProto(r)}, nil
 }
 
-// SetPVERemoteSite records the admin-set site marker of a remote.
+// SetPVERemoteSite records the admin-set site marker of a remote, or,
+// with image_prepare instead of a site, its image preparation scope
+// (both are admin-set remote metadata; role admin only).
 func (s *Service) SetPVERemoteSite(ctx context.Context, in *pb.SetPVERemoteSiteRequest) (*pb.SetPVERemoteSiteResponse, error) {
 	s.pveMu.Lock()
 	defer s.pveMu.Unlock()
+	if in.ImagePrepare != nil {
+		if in.GetSite() != "" {
+			return nil, status.Error(codes.InvalidArgument, "give either a site or an image preparation scope, not both")
+		}
+		image, err := pveImageScopeFromProto(in.GetImagePrepare())
+		if err != nil {
+			return nil, pveRPCError(err)
+		}
+		a := s.pveAdmin()
+		// A narrowing re-checks the action token against the remote with
+		// its pinned trust, like a rotation: through the trust fence, and
+		// a trust failure blocks the remote (s.pveMu is held).
+		a.TrustGate, a.TrustFailed = s.pveTrustFenceGateLocked, s.pveTrustFailedLocked
+		r, err := a.SetImagePrepare(ctx, PveSetImagePrepare{RemoteID: in.GetRemoteId(), Scope: image, By: callerName(ctx)})
+		if err != nil {
+			return nil, pveRPCError(err)
+		}
+		return &pb.SetPVERemoteSiteResponse{Remote: pveAdminProto(r)}, nil
+	}
 	r, err := s.pveAdmin().SetSite(ctx, PveSetSite{RemoteID: in.GetRemoteId(), Site: in.GetSite(), By: callerName(ctx)})
 	if err != nil {
 		return nil, pveRPCError(err)
@@ -1389,6 +1438,8 @@ func pveImagePrepareRPCError(err error) error {
 		return status.Error(codes.FailedPrecondition, "pve image prepare: the node, storage or remote changed; propose again")
 	case errors.Is(err, ErrPveReadOnly):
 		return status.Error(codes.FailedPrecondition, "pve image prepare: the remote has no action credential")
+	case errors.Is(err, ErrPveImageOutOfScope):
+		return status.Error(codes.FailedPrecondition, "pve image prepare: the storage, import storage or VMID is outside the remote's enabled image preparation scope (nebula pve remote image-prepare); nothing was sent")
 	case errors.Is(err, ErrPveTargetBusy):
 		return status.Error(codes.Unavailable, "pve image prepare: another mutation of the node is in progress")
 	case errors.Is(err, ErrPveMutationDenied), errors.Is(err, ErrPvePermitFinal), errors.Is(err, ErrPveMutationAlreadyRun):

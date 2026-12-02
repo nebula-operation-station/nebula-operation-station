@@ -51,6 +51,8 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/softwarecat"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/auth"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/icons"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/present"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/theme"
 	"github.com/nebula-operation-station/nebula-operation-station/web/templates"
 )
 
@@ -140,7 +142,8 @@ type ListFunc func(ctx context.Context, limit int) ([]Row, bool, error)
 
 // Chrome is the per-request data of the shared page layout.
 type Chrome struct {
-	// Theme is "system", "light" or "dark".
+	// Theme is "system", "light" or "dark"; anything else (including
+	// empty) renders as theme.Default (dark).
 	Theme string
 	// NavCollapsed, PVENav and DeployEnabled drive the navigation.
 	NavCollapsed bool
@@ -211,12 +214,12 @@ func New(o Options) (*Handler, error) {
 		h.actor = sessionActor
 	}
 	if h.chrome == nil {
-		h.chrome = func(*http.Request) Chrome { return Chrome{Theme: "system"} }
+		h.chrome = func(*http.Request) Chrome { return Chrome{Theme: theme.Default} }
 	}
 	if h.log == nil {
 		h.log = slog.New(slog.DiscardHandler)
 	}
-	funcs := template.FuncMap{"when": formatTime, "iso": isoTime}
+	funcs := present.Funcs(nil)
 	for name, file := range pageFiles {
 		t, err := template.New("").Funcs(funcs).ParseFS(templates.FS, "layout.html", file)
 		if err != nil {
@@ -388,11 +391,7 @@ var notices = map[string]string{
 
 func (h *Handler) newPage(r *http.Request, title string, scripts ...string) *page {
 	c := h.chrome(r)
-	theme := c.Theme
-	if theme != "light" && theme != "dark" {
-		theme = "system"
-	}
-	return &page{Title: title, Active: "software", Theme: theme, NavCollapsed: c.NavCollapsed,
+	return &page{Title: title, Active: "software", Theme: theme.Normalize(c.Theme), NavCollapsed: c.NavCollapsed,
 		PVENav: c.PVENav, NotificationsNav: c.NotificationsNav, DeployEnabled: c.DeployEnabled, Scripts: scripts,
 		Notice: notices[r.URL.Query().Get("done")]}
 }
@@ -422,21 +421,6 @@ func iconSrc(sha string) string {
 		}
 	}
 	return icons.PathPrefix + sha + ".png"
-}
-
-func formatTime(t time.Time) string {
-	if t.IsZero() {
-		return "—"
-	}
-	return t.UTC().Format("2006-01-02 15:04 UTC")
-}
-
-// isoTime is the machine-readable form for a datetime attribute.
-func isoTime(t time.Time) string {
-	if t.IsZero() {
-		return ""
-	}
-	return t.UTC().Format(time.RFC3339)
 }
 
 // --- pages ---------------------------------------------------------------

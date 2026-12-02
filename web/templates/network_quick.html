@@ -1,5 +1,7 @@
 {{define "content"}}
-<h1>Network</h1>
+<header class="page-head">
+  <h1>Network</h1>
+</header>
 <nav class="seg" aria-label="Network view">
   <a class="seg-item{{if eq .NetworkMode "quick"}} seg-item--active{{end}}" href="/network?mode=quick">Quick</a>
   <a class="seg-item{{if eq .NetworkMode "expert"}} seg-item--active{{end}}" href="/network?mode=expert">Expert</a>

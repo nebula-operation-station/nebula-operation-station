@@ -165,9 +165,11 @@ func drWaitPage(t *testing.T, s *vrServer, path, token, want string) string {
 
 // drRow matches a staged row of the job page: the address, then its class
 // (label as shown, key as the template writes it: spaces become underscores).
+// Both cells must be adjacent in one row, in the default column order of the
+// discovery-staging table layout (address, then class).
 func drRow(addr, label string) *regexp.Regexp {
 	key := strings.ReplaceAll(label, " ", "_")
-	return regexp.MustCompile(`(?s)<td>` + regexp.QuoteMeta(addr) + `</td>\s*<td class="class--` + regexp.QuoteMeta(key) + `">` + regexp.QuoteMeta(label) + `</td>`)
+	return regexp.MustCompile(`<td data-col="address">` + regexp.QuoteMeta(addr) + `</td>\s*<td class="class--` + regexp.QuoteMeta(key) + `" data-col="class">` + regexp.QuoteMeta(label) + `</td>`)
 }
 
 // drTable returns the staged-hosts table of a job page, for failure output.

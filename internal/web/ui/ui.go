@@ -36,6 +36,7 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/clientaddr"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/middleware"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/invsort"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/tablelayout"
 	"github.com/nebula-operation-station/nebula-operation-station/web/static"
 	"github.com/nebula-operation-station/nebula-operation-station/web/templates"
 )
@@ -241,6 +242,10 @@ type Options struct {
 	// AssistantOps configures the Ops tab of the Assistant panel (ADR 0016
 	// D11, assistant_ops.go). Nil hides the tab and answers its routes 404.
 	AssistantOps *AssistantOps
+	// TableLayouts stores each user's table layouts (columns, order,
+	// widths, density; tables.go). Nil renders every table in its default
+	// layout and answers the /ui/tables routes 404.
+	TableLayouts TableLayoutStore
 	// Log receives executor status errors (the page itself only shows
 	// "Executor unavailable"). Nil means slog.Default().
 	Log *slog.Logger
@@ -276,6 +281,7 @@ type Handler struct {
 	events         EventSource
 	auditLog       AuditStore
 	log            *slog.Logger
+	tableLayouts   TableLayoutStore
 	repin          Repinner
 	enroll         Enroller
 	onestep        *onestep
@@ -341,7 +347,7 @@ func New(o Options) (*Handler, error) {
 	}
 	pages := make(map[string]*template.Template, len(pageFiles))
 	for name, file := range pageFiles {
-		set, err := template.New("").Funcs(template.FuncMap{"timeTag": timeTag}).ParseFS(templates.FS, append([]string{"layout.html", file}, pagePartials[name]...)...)
+		set, err := template.New("").Funcs(pageFuncs(o.Now)).ParseFS(templates.FS, append([]string{"layout.html", file}, pagePartials[name]...)...)
 		if err != nil {
 			return nil, fmt.Errorf("ui: parse template %s: %w", name, err)
 		}
@@ -386,6 +392,7 @@ func New(o Options) (*Handler, error) {
 	}
 	h := &Handler{
 		publicOrigin:         o.PublicOrigin,
+		tableLayouts:         o.TableLayouts,
 		pages:                pages,
 		staticFS:             staticFS,
 		status:               o.Status,
@@ -697,6 +704,7 @@ func (h *Handler) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/ops-agent/begin", h.handleOpsAgentBegin)
 	mux.HandleFunc("POST /settings/ops-agent/commit", h.handleOpsAgentCommit)
 	mux.HandleFunc("POST /ui/nav", h.handleNav)
+	h.registerTables(mux)
 	// Network: assets and IPAM-light (M9-1).
 	mux.HandleFunc("GET /network", h.handleNetworkPage)
 	mux.HandleFunc("GET /network/n/{id}", h.handleNetworkDetail)
@@ -751,7 +759,7 @@ func (h *Handler) Handler() http.Handler {
 		path := p.path
 		mux.HandleFunc(path, h.handleEmpty(path))
 	}
-	mux.Handle("/static/", http.StripPrefix("/static/", http.FileServer(http.FS(h.staticFS))))
+	mux.Handle("/static/", staticHandler(h.staticFS))
 	return mux
 }
 
@@ -775,7 +783,7 @@ type pageData struct {
 	Title string
 	// Active marks the current navigation item.
 	Active string
-	// Theme is "system" (default), "light" or "dark"; it is set on the
+	// Theme is "system", "light" or "dark" (default); it is set on the
 	// <html> data-theme attribute. render fills it from the nebula_theme
 	// cookie when a handler leaves it empty.
 	Theme string
@@ -799,6 +807,18 @@ type pageData struct {
 	// Inventory is the table of managed hosts, in natural IP-aware
 	// order (invsort).
 	Inventory []hostView
+	// InventoryLayout is the user's layout of the inventory table
+	// (tables.go): visible columns in order and the density. Without a
+	// stored layout it is tablelayout.Default.
+	InventoryLayout tablelayout.Layout
+	// Tables are the layouts of the page's other customisable tables,
+	// keyed by table ID (pageTables in tables.go); templates read them
+	// with the tableLayout function.
+	Tables map[string]tablelayout.Layout
+	// TablesCSS is the URL of the per-user table width stylesheet; empty
+	// when no table on the page has a stored width, so the page then
+	// loads exactly the stylesheets it loaded before layouts existed.
+	TablesCSS string
 	// Chart is the data of the inventory org chart page.
 	Chart *chartData
 	// GuestPower are the Power sections of the chart's guests, keyed by
@@ -843,6 +863,9 @@ type pageData struct {
 	Blocked []blockedView
 	// BlockedUnknown is true when the executor could not be asked.
 	BlockedUnknown bool
+	// LeaseNotices lists the read leases whose scheduled runs the executor
+	// refuses (artifact_mismatch, vault_locked) on the dashboard.
+	LeaseNotices []dashboardLeaseNotice
 	// RepinEnabled shows the re-pin controls for blocked hosts.
 	RepinEnabled bool
 	// Enroll lists inventory hosts without a pinned key.
@@ -972,6 +995,9 @@ func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		data.Hosts = h.hostNames(r.Context())
 	}
 	data.Blocked, data.BlockedUnknown = h.blockedHosts(r.Context())
+	if h.leases != nil {
+		data.LeaseNotices = h.dashboardLeaseNotices(r.Context())
+	}
 	if h.hosts != nil && h.inventory != nil {
 		data.DashboardTiles = h.dashboardTiles(r.Context())
 	}
@@ -1064,6 +1090,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, data pageData) 
 		data.Theme = themeFromRequest(r)
 	}
 	data.NavCollapsed = navStateFromRequest(r) == navCollapsed
+	h.pageTableLayouts(r, &data)
 	data.PVENav = h.pve != nil
 	data.NotificationsNav = h.navVisible(r)
 	data.DeployEnabled = h.deploy != nil && h.pve != nil && h.pveRemotes != nil

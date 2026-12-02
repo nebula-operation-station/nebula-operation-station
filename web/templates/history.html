@@ -1,15 +1,35 @@
+{{define "head-extra"}}{{if .TablesCSS}}
+  <link rel="stylesheet" href="{{.TablesCSS}}">{{end}}{{end}}
 {{define "content"}}
-<h1>History</h1>
+{{- $L := tableLayout $.Tables "history-events"}}
+<header class="page-head">
+  <h1>History</h1>
+  <p class="page-head__lede hint">Signed executor events and the server's audit lines, newest first.</p>
+</header>
 {{with .History}}
-<form action="/history" method="get" class="form" role="search">
-  <label>Only events of kind (for example <code>unlocked</code>, <code>run_finished</code>, <code>host_created</code>)
-    <input type="text" name="kind" value="{{.Kind}}" maxlength="64" pattern="[a-z0-9_]{1,64}" autocomplete="off"></label>
-  <div class="actions"><button type="submit" class="button">Filter</button>{{if .Kind}} <a href="/history">all</a>{{end}}</div>
-</form>
+{{$kind := .Kind}}
+<div class="filterbar" role="search" aria-label="Filter history">
+  <div class="filterbar__group">
+    <span class="filterbar__label" id="history-kind-label">Event kind</span>
+    <div class="chips" role="group" aria-labelledby="history-kind-label">
+      <a class="chip{{if not $kind}} chip--active{{end}}" href="/history"{{if not $kind}} aria-current="true"{{end}}>All</a>
+      {{range .Kinds}}<a class="chip{{if eq . $kind}} chip--active{{end}}" href="/history?kind={{.}}"{{if eq . $kind}} aria-current="true"{{end}}>{{.}}</a>
+      {{end}}
+    </div>
+  </div>
+  <form action="/history" method="get" class="filterbar__more">
+    <label class="filterbar__field"><span class="filterbar__label">Other kind</span>
+      <input type="text" name="kind" value="{{.Kind}}" maxlength="64" pattern="[a-z0-9_]{1,64}" autocomplete="off" placeholder="e.g. run_finished"></label>
+    <button type="submit" class="button button--secondary button--small">Filter</button>
+  </form>
+</div>
 <section class="panel" aria-label="Executor events">
   <h2>Executor events</h2>
-  <p class="hint">Signed by the executor and chained: a changed, reordered or missing event fails the check. Compare the key with the
-    output of <code>nebula events key</code> on the Nebula machine; <code>nebula events verify</code> checks the whole chain there.</p>
+  <details class="howto">
+    <summary>How this works</summary>
+    <p>Signed by the executor and chained: a changed, reordered or missing event fails the check. Compare the key with the
+      output of <code>nebula events key</code> on the Nebula machine; <code>nebula events verify</code> checks the whole chain there.</p>
+  </details>
   {{if .EventsUnavailable}}
   <p class="status status--error">Executor unavailable</p>
   {{else if .Fingerprint}}
@@ -17,12 +37,20 @@
     {{if .KeyChanges}}the key changed {{.KeyChanges}} time(s) (a restore onto a new machine; <code>nebula events key</code> lists them) · {{end}}{{if .EventsVerified}}the newest page verified{{else}}<span class="status--error">verification failed: {{.EventsError}}</span>{{end}}</p>
   {{if .Events}}
   <div class="table-wrap">
-  <table class="inventory">
-    <thead><tr><th>#</th><th>Time (UTC)</th><th>Event</th><th>Details</th></tr></thead>
+  <table class="inventory" aria-label="Executor events" data-table="history-events"{{if $L.Compact}} data-density="compact"{{end}}>
+    <thead><tr>
+      {{- range $L.Cols}}<th {{template "table-col" .}}>{{.Label}}</th>{{end}}</tr></thead>
     <tbody>
-      {{range .Events}}<tr><td>{{.Seq}}</td><td>{{.Time}}</td><td>{{.Kind}}</td><td>{{.Text}}</td></tr>{{end}}
+      {{range .Events}}{{$e := .}}<tr>
+        {{- range $c := $L.Cols}}{{with $e}}
+        {{- if eq $c.ID "seq"}}<td class="num" data-col="seq">{{.Seq}}</td>
+        {{- else if eq $c.ID "time"}}<td data-col="time">{{if .At.IsZero}}{{.RawTime}}{{else}}{{timeTag .At}}{{end}}</td>
+        {{- else if eq $c.ID "event"}}<td data-col="event">{{.Kind}}</td>
+        {{- else if eq $c.ID "details"}}<td data-col="details">{{.Text}}</td>
+        {{- end}}{{end}}{{end}}</tr>{{end}}
     </tbody>
   </table>
+  {{template "table-meta" $L}}
   </div>
   {{else}}
   <p>No events{{if .Kind}} of this kind among the newest ones{{end}}.</p>
@@ -38,7 +66,7 @@
   <table class="inventory">
     <thead><tr><th>#</th><th>Time</th><th>Event</th><th>User</th><th>Details</th></tr></thead>
     <tbody>
-      {{range .Audit}}<tr><td>{{.Seq}}</td><td>{{.Time}}</td><td>{{.Kind}}</td><td>{{.User}}</td><td>{{.Text}}</td></tr>{{end}}
+      {{range .Audit}}<tr><td class="num">{{.Seq}}</td><td>{{timeTag .At}}</td><td>{{.Kind}}</td><td>{{.User}}</td><td>{{.Text}}</td></tr>{{end}}
     </tbody>
   </table>
   </div>

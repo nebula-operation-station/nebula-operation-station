@@ -80,7 +80,7 @@
         <td class="mono">{{if .VulnURL}}<a href="{{.VulnURL}}">{{.VulnID}}</a>{{else}}{{.VulnID}}{{end}}</td>
         <td>{{with .Fix}}<span class="vuln-fix">{{.Text}}{{if .Detail}} <span class="hint mono">{{.Detail}}</span>{{end}}{{if .URL}} · <a class="vuln-fix-link" href="{{.URL}}"{{if .External}} rel="noopener noreferrer external"{{end}}>{{.LinkText}}</a>{{end}}</span>{{else}}none{{end}}</td>
         <td>{{.Tier}}</td>
-        <td>{{.State}}</td>
+        <td>{{pill .State}}</td>
       </tr>
       {{end}}
     </tbody>

@@ -36,6 +36,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"net/url"
@@ -76,6 +77,21 @@ var (
 	ErrPveApprovalRequired = errors.New("executor: pve re-pin requires a bound HIGH approval")
 	// ErrPveResponse is a sanitized failure of an authenticated request.
 	ErrPveResponse = errors.New("executor: pve authenticated request failed")
+	// ErrPveImageScopeInvalid is returned for a misconfigured image
+	// preparation scope (no or too many storage IDs, a malformed or
+	// repeated ID, neither pool nor VMID range, an inverted or out-of-range
+	// VMID range). It is about the admin's input, not the token: it is
+	// never ErrPveTokenRejected.
+	ErrPveImageScopeInvalid = errors.New("executor: pve image preparation scope is invalid")
+	// ErrPveActionTokenWithdrawn is returned when a narrowed image
+	// preparation scope was stored but the existing action token did not
+	// pass the new check (too many privileges, or the check could not be
+	// done): the token was withdrawn like a failed rotation, never kept.
+	ErrPveActionTokenWithdrawn = errors.New("executor: pve action token withdrawn: it does not fit the narrowed image preparation scope")
+	// ErrPveImageOutOfScope is returned by image preparation when the
+	// storage or VMID lies outside the remote's enabled scope; nothing is
+	// sent to PVE.
+	ErrPveImageOutOfScope = errors.New("executor: pve image preparation target is outside the enabled scope")
 )
 
 // Credential purposes of a PVE remote.
@@ -243,10 +259,13 @@ type PveTokenValidateFunc func(ctx context.Context, endpoints []pvecontract.Endp
 // token metadata and complete effective permission tree through pinned TLS.
 // Unverifiable, expired, non-separated or excessive profiles are refused.
 func DefaultPveTokenValidate(ctx context.Context, endpoints []pvecontract.Endpoint, trust pvetransport.Trust, token []byte) error {
-	return defaultPveTokenValidate(ctx, endpoints, trust, token, PvePurposeRead, time.Now, token)
+	return defaultPveTokenValidate(ctx, endpoints, trust, token, PvePurposeRead, time.Now, token, PveImagePrepareScope{})
 }
 
-func defaultPveTokenValidate(ctx context.Context, endpoints []pvecontract.Endpoint, trust pvetransport.Trust, token []byte, purpose string, now func() time.Time, metadataToken []byte) error {
+// defaultPveTokenValidate validates token for purpose; image is the
+// remote's enabled image preparation scope (zero: off), passed to the
+// permission check of an action token.
+func defaultPveTokenValidate(ctx context.Context, endpoints []pvecontract.Endpoint, trust pvetransport.Trust, token []byte, purpose string, now func() time.Time, metadataToken []byte, image PveImagePrepareScope) error {
 	if err := validatePveTokenFormat(token); err != nil {
 		return err
 	}
@@ -284,9 +303,9 @@ func defaultPveTokenValidate(ctx context.Context, endpoints []pvecontract.Endpoi
 	if err := pveProfileGET(ctx, client, "/api2/json/access/permissions", &permissions); err != nil {
 		return err
 	}
-	// The image preparation extension stays off until per-remote enabling
-	// with storage exists (pi14t); the zero scope keeps the baseline.
-	if err := validatePvePermissions(permissions, purpose, PveImagePrepareScope{}); err != nil {
+	// image is the remote's admin-enabled scope (pi14t); the zero scope
+	// keeps the baseline.
+	if err := validatePvePermissions(permissions, purpose, image); err != nil {
 		return err
 	}
 	if err := validatePveTokenFormat(metadataToken); err != nil {
@@ -402,12 +421,15 @@ func isPveVMIDPath(path string) bool {
 	return err == nil && id != 0 && strconv.FormatUint(id, 10) == vmid
 }
 
-// Limits of a PveImagePrepareScope.
+// Limits of a PveImagePrepareScope (the same as the registry's).
 const (
+	// MaxPveImageScopeStorages bounds the enabled storage IDs (for the
+	// CLI's early check).
+	MaxPveImageScopeStorages = maxPveImageScopeStorages
 	// maxPveImageScopeStorages bounds the enabled storage IDs.
-	maxPveImageScopeStorages = 16
+	maxPveImageScopeStorages = executordb.MaxPveImageStorages
 	// maxPveImageScopeIDBytes bounds one storage ID or pool ID.
-	maxPveImageScopeIDBytes = 64
+	maxPveImageScopeIDBytes = executordb.MaxPveImageIDBytes
 )
 
 // pveImageScopeIDPattern allowlists a storage or pool ID: one ACL path
@@ -435,7 +457,9 @@ var pveImageVMPrivileges = []string{"VM.Allocate", "VM.Config.CPU", "VM.Config.D
 // image preparation extension (spec 06 v23-06-03). The zero value means
 // disabled: the action token check is then exactly the baseline. When
 // enabled, Storages must be non-empty and at least one of Pool or the VMID
-// range [MinVMID, MaxVMID] must be set; any other shape refuses the token.
+// range [MinVMID, MaxVMID] must be set; any other shape is
+// ErrPveImageScopeInvalid. The VMID range is 32-bit, the same range as
+// the /vms/<vmid> path check (isPveVMIDPath).
 type PveImagePrepareScope struct {
 	// Storages are the storage IDs whose /storage/<id> may carry the
 	// extension's datastore privileges.
@@ -445,7 +469,45 @@ type PveImagePrepareScope struct {
 	Pool string
 	// MinVMID and MaxVMID bound the /vms/<vmid> paths that may carry the
 	// extension's VM privileges (inclusive); both zero means none.
-	MinVMID, MaxVMID uint64
+	MinVMID, MaxVMID uint32
+}
+
+// NewPveImagePrepareScope builds a scope from admin input (CLI, RPC). The
+// VMID bounds arrive as 64-bit values and are refused with
+// ErrPveImageScopeInvalid above the 32-bit range of the /vms/<vmid> path
+// check; an enabled scope must also pass the shape check. All-empty input
+// is the "off" scope.
+func NewPveImagePrepareScope(storages []string, pool string, minVMID, maxVMID uint64) (PveImagePrepareScope, error) {
+	if minVMID > math.MaxUint32 || maxVMID > math.MaxUint32 {
+		return PveImagePrepareScope{}, fmt.Errorf("%w: VMID range %d-%d exceeds %d", ErrPveImageScopeInvalid, minVMID, maxVMID, uint64(math.MaxUint32))
+	}
+	s := PveImagePrepareScope{Storages: slices.Clone(storages), Pool: pool, MinVMID: uint32(minVMID), MaxVMID: uint32(maxVMID)}
+	if !s.enabled() {
+		return PveImagePrepareScope{}, nil
+	}
+	if err := s.validate(); err != nil {
+		return PveImagePrepareScope{}, err
+	}
+	slices.Sort(s.Storages)
+	return s, nil
+}
+
+// pveImageScopeOf is the executor form of a stored scope.
+func pveImageScopeOf(s executordb.PveImagePrepare) PveImagePrepareScope {
+	return PveImagePrepareScope{Storages: slices.Clone(s.Storages), Pool: s.Pool, MinVMID: s.MinVMID, MaxVMID: s.MaxVMID}
+}
+
+// registryScope is the registry form of s, storage IDs sorted; its
+// String is the nonsecret audit form. (No String method on the executor
+// type: test/security's read-path guard resolves calls by name inside
+// this package, and a new String would capture the read path's calls.)
+func (s PveImagePrepareScope) registryScope() executordb.PveImagePrepare {
+	if !s.enabled() {
+		return executordb.PveImagePrepare{}
+	}
+	storages := slices.Clone(s.Storages)
+	slices.Sort(storages)
+	return executordb.PveImagePrepare{Storages: storages, Pool: s.Pool, MinVMID: s.MinVMID, MaxVMID: s.MaxVMID}
 }
 
 // enabled reports whether any field of s is set.
@@ -453,30 +515,66 @@ func (s PveImagePrepareScope) enabled() bool {
 	return len(s.Storages) != 0 || s.Pool != "" || s.MinVMID != 0 || s.MaxVMID != 0
 }
 
-// validate checks an enabled scope's shape.
+// hasRange reports whether s has a VMID range.
+func (s PveImagePrepareScope) hasRange() bool { return s.MinVMID != 0 || s.MaxVMID != 0 }
+
+// validate checks an enabled scope's shape. A misconfigured scope is
+// ErrPveImageScopeInvalid, never ErrPveTokenRejected: it says nothing
+// about the token.
 func (s PveImagePrepareScope) validate() error {
 	if len(s.Storages) == 0 || len(s.Storages) > maxPveImageScopeStorages {
-		return ErrPveTokenRejected
+		return fmt.Errorf("%w: 1 to %d storage IDs required, got %d", ErrPveImageScopeInvalid, maxPveImageScopeStorages, len(s.Storages))
 	}
 	validID := func(id string) bool {
 		return len(id) <= maxPveImageScopeIDBytes && pveImageScopeIDPattern.MatchString(id)
 	}
+	seen := make(map[string]bool, len(s.Storages))
 	for _, id := range s.Storages {
-		if !validID(id) {
-			return ErrPveTokenRejected
+		if !validID(id) || seen[id] {
+			return fmt.Errorf("%w: storage ID %q is malformed or repeated", ErrPveImageScopeInvalid, id)
 		}
+		seen[id] = true
 	}
 	if s.Pool != "" && !validID(s.Pool) {
-		return ErrPveTokenRejected
+		return fmt.Errorf("%w: pool ID %q is malformed", ErrPveImageScopeInvalid, s.Pool)
 	}
-	hasRange := s.MinVMID != 0 || s.MaxVMID != 0
-	if hasRange && (s.MinVMID < pvecontract.MinVMID || s.MaxVMID > pvecontract.MaxVMID || s.MinVMID > s.MaxVMID) {
-		return ErrPveTokenRejected
+	if s.hasRange() && (s.MinVMID < pvecontract.MinVMID || s.MinVMID > s.MaxVMID) {
+		return fmt.Errorf("%w: VMID range %d-%d (need %d <= min <= max)", ErrPveImageScopeInvalid, s.MinVMID, s.MaxVMID, pvecontract.MinVMID)
 	}
-	if s.Pool == "" && !hasRange {
-		return ErrPveTokenRejected
+	if s.Pool == "" && !s.hasRange() {
+		return fmt.Errorf("%w: a template pool or a VMID range is required", ErrPveImageScopeInvalid)
 	}
 	return nil
+}
+
+// covers reports whether s admits everything old admits: every storage,
+// the pool and the whole VMID range of old. A scope that does not cover
+// the previous one narrows it, and the existing action token is checked
+// again (PveAdmin.SetImagePrepare).
+func (s PveImagePrepareScope) covers(old PveImagePrepareScope) bool {
+	if !old.enabled() {
+		return true
+	}
+	if !s.enabled() {
+		return false
+	}
+	for _, id := range old.Storages {
+		if !slices.Contains(s.Storages, id) {
+			return false
+		}
+	}
+	if old.Pool != "" && s.Pool != old.Pool {
+		return false
+	}
+	if old.hasRange() && (!s.hasRange() || s.MinVMID > old.MinVMID || s.MaxVMID < old.MaxVMID) {
+		return false
+	}
+	return true
+}
+
+// admitsVMID reports whether vmid lies in the enabled VMID range of s.
+func (s PveImagePrepareScope) admitsVMID(vmid uint64) bool {
+	return s.hasRange() && vmid >= uint64(s.MinVMID) && vmid <= uint64(s.MaxVMID)
 }
 
 // allows reports whether the enabled scope s admits privilege on path.
@@ -491,15 +589,16 @@ func (s PveImagePrepareScope) allows(path, privilege string) bool {
 	if s.Pool != "" && path == "/pool/"+s.Pool {
 		return true
 	}
-	if s.MinVMID == 0 && s.MaxVMID == 0 {
+	// A /vms/<vmid> path is admitted only inside the VMID range, with the
+	// same 32-bit parse as isPveVMIDPath. Members of the enabled pool are
+	// not admitted by membership: PVE's effective permission listing
+	// names /pool/<pool> and ACL paths, not the pool's members, and a
+	// member outside the range stays refused (fail closed).
+	if !isPveVMIDPath(path) {
 		return false
 	}
-	vmid, ok := strings.CutPrefix(path, "/vms/")
-	if !ok {
-		return false
-	}
-	id, err := strconv.ParseUint(vmid, 10, 64)
-	return err == nil && strconv.FormatUint(id, 10) == vmid && id >= s.MinVMID && id <= s.MaxVMID
+	id, _ := strconv.ParseUint(strings.TrimPrefix(path, "/vms/"), 10, 32)
+	return s.admitsVMID(id)
 }
 
 // validatePvePermissions checks a token's effective permission tree
@@ -603,6 +702,13 @@ type PveAdmin struct {
 	// ValidateToken validates a token against the pinned endpoint.
 	// Default: DefaultPveTokenValidate.
 	ValidateToken PveTokenValidateFunc
+	// TokenPermissions, if set together with ValidateToken (tests),
+	// supplies a token's effective permission tree in place of PVE's
+	// /access/permissions; the tree is then checked with
+	// validatePvePermissions and the remote's image preparation scope,
+	// exactly as the default validation does. Nil: ValidateToken alone
+	// decides.
+	TokenPermissions func(token []byte) (map[string]map[string]int, error)
 	// AuthorizeRepin consumes an approval bound to the current remote,
 	// old/new fingerprints, endpoints and generations. Nil refuses re-pin.
 	AuthorizeRepin func(context.Context, executordb.PveRemote, PveRepin) error
@@ -667,19 +773,31 @@ func (a *PveAdmin) probeFn() PveProbeFunc {
 	return a.Probe
 }
 
-func (a *PveAdmin) validateTokenFn(purpose string, metadataToken []byte) PveTokenValidateFunc {
+// validateTokenFn validates a token for purpose; image is the remote's
+// image preparation scope, which only an action token's check uses.
+func (a *PveAdmin) validateTokenFn(purpose string, metadataToken []byte, image PveImagePrepareScope) PveTokenValidateFunc {
 	return func(ctx context.Context, eps []pvecontract.Endpoint, trust pvetransport.Trust, token []byte) error {
 		if err := a.checkDeps(); err != nil {
 			return err
 		}
 		if a.ValidateToken != nil {
-			return a.ValidateToken(ctx, eps, trust, token)
+			if err := a.ValidateToken(ctx, eps, trust, token); err != nil {
+				return err
+			}
+			if a.TokenPermissions == nil {
+				return nil
+			}
+			perms, err := a.TokenPermissions(token)
+			if err != nil {
+				return err
+			}
+			return validatePvePermissions(perms, purpose, image)
 		}
 		now := a.Now
 		if now == nil {
 			now = time.Now
 		}
-		return defaultPveTokenValidate(ctx, eps, trust, token, purpose, now, metadataToken)
+		return defaultPveTokenValidate(ctx, eps, trust, token, purpose, now, metadataToken, image)
 	}
 }
 
@@ -734,6 +852,9 @@ type PveAddRemote struct {
 	// band from /etc/pve/pve-root-ca.pem. Cluster only. Its fingerprint
 	// is the trust identity the admin confirms; it is kept in the vault.
 	CAPEM []byte
+	// ImagePrepare is the optional image preparation scope of the action
+	// token (spec 06 v23-06-03); the zero value keeps it off.
+	ImagePrepare PveImagePrepareScope
 	// By is the authenticated admin identity. The RPC layer sets it from
 	// peercred and ignores any client-supplied value.
 	By string
@@ -749,6 +870,12 @@ func (a *PveAdmin) AddRemote(ctx context.Context, in PveAddRemote) (executordb.P
 	}
 	if len(in.ReadToken) == 0 {
 		return executordb.PveRemote{}, errors.New("executor: pve add remote: the read token is required")
+	}
+	// A misconfigured scope is refused before anything else happens.
+	if in.ImagePrepare.enabled() {
+		if err := in.ImagePrepare.validate(); err != nil {
+			return executordb.PveRemote{}, err
+		}
 	}
 	remote, err := pvecontract.ValidateRemote(pvecontract.Remote{
 		RemoteID:        in.RemoteID,
@@ -794,7 +921,7 @@ func (a *PveAdmin) AddRemote(ctx context.Context, in PveAddRemote) (executordb.P
 	if pin != remote.TrustPin {
 		return executordb.PveRemote{}, fmt.Errorf("%w: presented %s, confirmed %s", ErrPvePinMismatch, pin, remote.TrustPin)
 	}
-	if err := a.validateTokenFn(PvePurposeRead, in.ReadToken)(ctx, remote.Endpoints, trust, in.ReadToken); err != nil {
+	if err := a.validateTokenFn(PvePurposeRead, in.ReadToken, PveImagePrepareScope{})(ctx, remote.Endpoints, trust, in.ReadToken); err != nil {
 		return executordb.PveRemote{}, err
 	}
 	// The supplied CA is the pinned trust of every later connection: keep
@@ -820,7 +947,7 @@ func (a *PveAdmin) AddRemote(ctx context.Context, in PveAddRemote) (executordb.P
 			compensateCA()
 			return executordb.PveRemote{}, err
 		}
-		if err := a.validateTokenFn(PvePurposeAction, in.ReadToken)(ctx, remote.Endpoints, trust, in.ActionToken); err != nil {
+		if err := a.validateTokenFn(PvePurposeAction, in.ReadToken, in.ImagePrepare)(ctx, remote.Endpoints, trust, in.ActionToken); err != nil {
 			a.compensateVault(readID, readVersion)
 			compensateCA()
 			return executordb.PveRemote{}, err
@@ -834,7 +961,7 @@ func (a *PveAdmin) AddRemote(ctx context.Context, in PveAddRemote) (executordb.P
 		}
 		creds.ActionRef, creds.ActionVersion = actionID, actionVersion
 	}
-	rm, err := a.DB.AddRemote(remote, creds, in.By)
+	rm, err := a.DB.AddRemoteWithImagePrepare(remote, creds, in.ImagePrepare.registryScope(), in.By)
 	if err != nil {
 		a.compensateVault(readID, readVersion)
 		if creds.ActionRef != "" {
@@ -846,6 +973,9 @@ func (a *PveAdmin) AddRemote(ctx context.Context, in PveAddRemote) (executordb.P
 	a.log().Info("pve remote added",
 		"remote", rm.RemoteID, "pin", pin, "gen", rm.TrustGeneration,
 		"read", fmt.Sprintf("%s@%d", readID, readVersion))
+	if rm.ImagePrepare.Enabled() {
+		a.auditImagePrepare(rm.RemoteID, in.By, executordb.PveImagePrepare{}, rm.ImagePrepare, actionTokenState(rm, "checked"))
+	}
 	return rm, nil
 }
 
@@ -912,42 +1042,17 @@ func (a *PveAdmin) RotateToken(ctx context.Context, in PveRotateToken) (executor
 			metadataToken = other
 		}
 	}
-	res, err := a.probeFn()(ctx, rm.Endpoints)
+	trust, err := a.pinnedTrust(ctx, rm, in.By, "pve rotate token")
 	if err != nil {
-		if errors.Is(err, pvetransport.ErrTrustMismatch) {
-			return executordb.PveRemote{}, a.rotateTrustFailure(rm, in.By, err)
-		}
 		return executordb.PveRemote{}, err
 	}
-	pin, trust, err := res.TrustIdentity(rm.Kind)
-	if errors.Is(err, ErrPveClusterNoCA) {
-		// A cluster added with a CA file: its leaf-only endpoints are
-		// verified against that stored CA; nothing is sent when it cannot
-		// be loaded. A missing or unusable stored CA is a local failure,
-		// not a trust failure (as for read and mutation, errPveStoredCA):
-		// the endpoints presented nothing different, so the remote is not
-		// blocked and keeps its grants, and the admin restores the CA by
-		// a re-pin to the unchanged pin, which needs it active. The cause
-		// is not wrapped, so that it is not reported as a pin or CA-file
-		// error.
-		ca, caErr := a.StoredClusterCA(rm)
-		switch {
-		case errors.Is(caErr, vault.ErrLocked):
-			return executordb.PveRemote{}, fmt.Errorf("executor: pve rotate token: load stored cluster CA: %w", caErr)
-		case caErr != nil:
-			return executordb.PveRemote{}, fmt.Errorf("executor: pve rotate token: %s: %w: %v", rm.RemoteID, errPveStoredCA, caErr)
-		case ca == nil:
-			return executordb.PveRemote{}, fmt.Errorf("executor: pve rotate token: %s: %w: none stored for the pin", rm.RemoteID, errPveStoredCA)
-		}
-		pin, trust, err = res.TrustIdentityWithCA(rm.Kind, ca, a.now())
+	// The action token is checked against the remote's enabled image
+	// preparation scope (zero: off); a read token ignores it.
+	image := PveImagePrepareScope{}
+	if in.Purpose == PvePurposeAction {
+		image = pveImageScopeOf(rm.ImagePrepare)
 	}
-	if err != nil {
-		return executordb.PveRemote{}, a.rotateTrustFailure(rm, in.By, ErrPvePinMismatch)
-	}
-	if pin != rm.TrustPin {
-		return executordb.PveRemote{}, a.rotateTrustFailure(rm, in.By, ErrPvePinMismatch)
-	}
-	if err := a.validateTokenFn(in.Purpose, metadataToken)(ctx, rm.Endpoints, trust, in.Token); err != nil {
+	if err := a.validateTokenFn(in.Purpose, metadataToken, image)(ctx, rm.Endpoints, trust, in.Token); err != nil {
 		if errors.Is(err, pvetransport.ErrTrustMismatch) {
 			return executordb.PveRemote{}, a.rotateTrustFailure(rm, in.By, pvetransport.ErrTrustMismatch)
 		}
@@ -969,6 +1074,50 @@ func (a *PveAdmin) RotateToken(ctx context.Context, in PveRotateToken) (executor
 	}
 	a.log().Info("pve token rotated", "remote", in.RemoteID, "purpose", in.Purpose, "ref", id, "version", version)
 	return rm, nil
+}
+
+// pinnedTrust probes rm's endpoints credential-free and returns the trust
+// of its current pin, for a connection that sends a token (rotation, the
+// re-check of a narrowed image preparation scope). op names the operation
+// in errors. A trust failure blocks the remote through rotateTrustFailure,
+// in the name of by.
+func (a *PveAdmin) pinnedTrust(ctx context.Context, rm executordb.PveRemote, by, op string) (pvetransport.Trust, error) {
+	res, err := a.probeFn()(ctx, rm.Endpoints)
+	if err != nil {
+		if errors.Is(err, pvetransport.ErrTrustMismatch) {
+			return pvetransport.Trust{}, a.rotateTrustFailure(rm, by, err)
+		}
+		return pvetransport.Trust{}, err
+	}
+	pin, trust, err := res.TrustIdentity(rm.Kind)
+	if errors.Is(err, ErrPveClusterNoCA) {
+		// A cluster added with a CA file: its leaf-only endpoints are
+		// verified against that stored CA; nothing is sent when it cannot
+		// be loaded. A missing or unusable stored CA is a local failure,
+		// not a trust failure (as for read and mutation, errPveStoredCA):
+		// the endpoints presented nothing different, so the remote is not
+		// blocked and keeps its grants, and the admin restores the CA by
+		// a re-pin to the unchanged pin, which needs it active. The cause
+		// is not wrapped, so that it is not reported as a pin or CA-file
+		// error.
+		ca, caErr := a.StoredClusterCA(rm)
+		switch {
+		case errors.Is(caErr, vault.ErrLocked):
+			return pvetransport.Trust{}, fmt.Errorf("executor: %s: load stored cluster CA: %w", op, caErr)
+		case caErr != nil:
+			return pvetransport.Trust{}, fmt.Errorf("executor: %s: %s: %w: %v", op, rm.RemoteID, errPveStoredCA, caErr)
+		case ca == nil:
+			return pvetransport.Trust{}, fmt.Errorf("executor: %s: %s: %w: none stored for the pin", op, rm.RemoteID, errPveStoredCA)
+		}
+		pin, trust, err = res.TrustIdentityWithCA(rm.Kind, ca, a.now())
+	}
+	if err != nil {
+		return pvetransport.Trust{}, a.rotateTrustFailure(rm, by, ErrPvePinMismatch)
+	}
+	if pin != rm.TrustPin {
+		return pvetransport.Trust{}, a.rotateTrustFailure(rm, by, ErrPvePinMismatch)
+	}
+	return trust, nil
 }
 
 // rotateTrustFailure handles a trust failure (cause) that token rotation
@@ -1020,6 +1169,155 @@ func (a *PveAdmin) SetSite(ctx context.Context, in PveSetSite) (executordb.PveRe
 	}
 	a.log().Info("audit", "kind", "pve_remote_site", "remote", in.RemoteID, "site", in.Site, "by", in.By)
 	return rm, nil
+}
+
+// PveSetImagePrepare carries one `pve remote image-prepare` request.
+type PveSetImagePrepare struct {
+	// RemoteID is the remote to change.
+	RemoteID string
+	// Scope is the new image preparation scope; the zero value turns the
+	// extension off.
+	Scope PveImagePrepareScope
+	// By is the authenticated admin identity.
+	By string
+}
+
+// SetImagePrepare changes the image preparation scope of a remote that
+// is not removed (spec 06 v23-06-03; only the local admin reaches it).
+// Every change is audited with the admin, the remote and the old and new
+// scope, never a token value.
+//
+// A scope that does not cover the previous one (narrowed or off) checks
+// the existing action token again against the new scope. If it passes,
+// the token stays. If it fails, for too many privileges or because the
+// check cannot be done (remote not active, trust failure, PVE
+// unreachable), the new scope is stored and the token is withdrawn like
+// a failed rotation: its vault secret is removed, its registry reference
+// cleared and the remote's grants revoked; the error wraps
+// ErrPveActionTokenWithdrawn. It is never kept silently. A locked vault
+// refuses the narrowing before anything changes.
+func (a *PveAdmin) SetImagePrepare(ctx context.Context, in PveSetImagePrepare) (executordb.PveRemote, error) {
+	if err := a.checkDB(); err != nil {
+		return executordb.PveRemote{}, err
+	}
+	if in.Scope.enabled() {
+		if err := in.Scope.validate(); err != nil {
+			return executordb.PveRemote{}, err
+		}
+	}
+	rm, ok, err := a.DB.GetRemote(in.RemoteID)
+	if err != nil {
+		return executordb.PveRemote{}, fmt.Errorf("executor: pve image prepare: %w", err)
+	}
+	if !ok {
+		return executordb.PveRemote{}, fmt.Errorf("executor: pve image prepare: %w: %s", executordb.ErrRemoteNotFound, in.RemoteID)
+	}
+	if rm.State == executordb.StateRemoved {
+		return executordb.PveRemote{}, fmt.Errorf("executor: pve image prepare: %w: %s is removed", executordb.ErrRemoteState, in.RemoteID)
+	}
+	old := rm.ImagePrepare
+	next := in.Scope.registryScope()
+	if in.Scope.covers(pveImageScopeOf(old)) || rm.Credentials.ActionRef == "" {
+		// Widened, unchanged or without an action token: nothing to check.
+		out, err := a.DB.SetRemoteImagePrepare(rm, next, false, in.By)
+		if err != nil {
+			return executordb.PveRemote{}, fmt.Errorf("executor: pve image prepare: %w", err)
+		}
+		if !old.Equal(out.ImagePrepare) {
+			a.auditImagePrepare(rm.RemoteID, in.By, old, out.ImagePrepare, actionTokenState(out, "kept"))
+		}
+		return out, nil
+	}
+	if err := a.checkDeps(); err != nil {
+		return executordb.PveRemote{}, fmt.Errorf("executor: pve image prepare: %w", err)
+	}
+	cause := a.recheckActionToken(ctx, rm, in.Scope, in.By)
+	if cause == nil {
+		out, err := a.DB.SetRemoteImagePrepare(rm, next, false, in.By)
+		if err != nil {
+			return executordb.PveRemote{}, fmt.Errorf("executor: pve image prepare: %w", err)
+		}
+		a.auditImagePrepare(rm.RemoteID, in.By, old, out.ImagePrepare, "rechecked")
+		return out, nil
+	}
+	if errors.Is(cause, vault.ErrLocked) {
+		return executordb.PveRemote{}, fmt.Errorf("executor: pve image prepare: %w", cause)
+	}
+	// The token does not fit the narrowed scope, or that cannot be shown:
+	// withdraw it. The secret goes first, so a failed registry write
+	// leaves a reference that fails closed and a retry withdraws again.
+	if err := a.Vault.Delete(rm.Credentials.ActionRef); err != nil && !errors.Is(err, vault.ErrNotFound) {
+		return executordb.PveRemote{}, fmt.Errorf("executor: pve image prepare: withdraw action token: %w", err)
+	}
+	// The trust check may have blocked the remote meanwhile; that changes
+	// neither pin, credentials nor scope, so rm is still the expected
+	// state.
+	out, err := a.DB.SetRemoteImagePrepare(rm, next, true, in.By)
+	if err != nil {
+		return executordb.PveRemote{}, fmt.Errorf("executor: pve image prepare: withdraw action token: %w", err)
+	}
+	a.auditImagePrepare(rm.RemoteID, in.By, old, out.ImagePrepare, "withdrawn")
+	if err := a.revoke(rm.RemoteID, "pve image prepare scope narrowed: action token withdrawn"); err != nil {
+		return executordb.PveRemote{}, fmt.Errorf("executor: pve image prepare: revoke grants: %w", errors.Join(ErrPveActionTokenWithdrawn, err))
+	}
+	return out, fmt.Errorf("executor: pve image prepare: scope stored: %w: %w", ErrPveActionTokenWithdrawn, cause)
+}
+
+// recheckActionToken validates rm's stored action token against scope
+// through the pinned trust, as a rotation validates a new one. Any
+// failure, including a remote that is not active, is returned.
+func (a *PveAdmin) recheckActionToken(ctx context.Context, rm executordb.PveRemote, scope PveImagePrepareScope, by string) error {
+	if rm.State != executordb.StateActive {
+		return fmt.Errorf("%w: %s is %s", executordb.ErrRemoteState, rm.RemoteID, rm.State)
+	}
+	if a.TrustGate != nil {
+		if err := a.TrustGate(rm); err != nil {
+			return err
+		}
+	}
+	action, err := a.Vault.Open(rm.Credentials.ActionRef)
+	if err != nil {
+		return err
+	}
+	defer clear(action)
+	metadataToken := action
+	if rm.Credentials.ReadRef != "" {
+		read, err := a.Vault.Open(rm.Credentials.ReadRef)
+		if err != nil {
+			return err
+		}
+		defer clear(read)
+		metadataToken = read
+	}
+	trust, err := a.pinnedTrust(ctx, rm, by, "pve image prepare")
+	if err != nil {
+		return err
+	}
+	if err := a.validateTokenFn(PvePurposeAction, metadataToken, scope)(ctx, rm.Endpoints, trust, action); err != nil {
+		if errors.Is(err, pvetransport.ErrTrustMismatch) {
+			return a.rotateTrustFailure(rm, by, pvetransport.ErrTrustMismatch)
+		}
+		return err
+	}
+	return nil
+}
+
+// actionTokenState is the audit word for rm's action token: none when it
+// has none, else state.
+func actionTokenState(rm executordb.PveRemote, state string) string {
+	if rm.Credentials.ActionRef == "" {
+		return "none"
+	}
+	return state
+}
+
+// auditImagePrepare writes the audit line of an image preparation scope
+// change: admin, remote, old and new scope and what happened to the
+// action token (none, checked, kept, rechecked, withdrawn). Never a token
+// value.
+func (a *PveAdmin) auditImagePrepare(remoteID, by string, old, next executordb.PveImagePrepare, actionToken string) {
+	a.log().Info("audit", "kind", "pve_image_prepare_scope", "remote", remoteID, "by", by,
+		"old", old.String(), "new", next.String(), "action_token", actionToken)
 }
 
 // PveRemove carries one `pve remote remove` request.

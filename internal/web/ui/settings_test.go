@@ -84,7 +84,8 @@ func TestSettingsAppearanceRejectsInvalidTheme(t *testing.T) {
 }
 
 // TestSettingsPageRendersThemeAttribute checks the <html> data-theme attribute
-// follows the cookie: absent or invalid -> system, valid -> the value.
+// follows the cookie: absent or invalid -> dark (the default since nl01,
+// before: system), valid -> the value.
 func TestSettingsPageRendersThemeAttribute(t *testing.T) {
 	h := newTestHandler(t, ui.Options{PublicOrigin: "https://nebula.example.org"})
 	for _, tc := range []struct {
@@ -92,10 +93,11 @@ func TestSettingsPageRendersThemeAttribute(t *testing.T) {
 		cookie string
 		want   string
 	}{
-		{name: "no cookie", cookie: "", want: `data-theme="system"`},
+		{name: "no cookie", cookie: "", want: `data-theme="dark"`},
+		{name: "system cookie", cookie: "system", want: `data-theme="system"`},
 		{name: "dark cookie", cookie: "dark", want: `data-theme="dark"`},
 		{name: "light cookie", cookie: "light", want: `data-theme="light"`},
-		{name: "invalid cookie", cookie: "bogus", want: `data-theme="system"`},
+		{name: "invalid cookie", cookie: "bogus", want: `data-theme="dark"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(http.MethodGet, "/settings", nil)

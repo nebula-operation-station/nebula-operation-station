@@ -1,5 +1,7 @@
 {{define "content"}}
-<h1>Discovery</h1>
+<header class="page-head">
+  <h1>Discovery</h1>
+</header>
 {{with .Discovery}}
 <section class="panel" aria-label="New scan">
   <p class="hint">Nmap runs in <code>nebula-discovery</code>, a separate service with raw-socket rights only; it has no credentials
@@ -56,7 +58,7 @@
     <tbody>
       {{range .Jobs}}
       <tr><td><a href="/network/discovery/{{.ID}}">{{timeTag .Created}}</a></td><td>{{.Targets}}</td><td>{{.Description}}</td>
-        <td>{{.State}}{{if .Error}}: {{.Error}}{{end}}</td><td>{{if .Done}}{{.Hosts}}{{end}}</td><td>{{.CreatedBy}}</td></tr>
+        <td>{{pill .State}}{{if .Error}} {{.Error}}{{end}}</td><td>{{if .Done}}{{.Hosts}}{{end}}</td><td>{{.CreatedBy}}</td></tr>
       {{end}}
     </tbody>
   </table>

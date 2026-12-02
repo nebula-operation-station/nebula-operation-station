@@ -1,6 +1,10 @@
+{{define "head-extra"}}{{if .TablesCSS}}
+  <link rel="stylesheet" href="{{.TablesCSS}}">{{end}}{{end}}
 {{define "content"}}
 {{with .Discovery}}{{with .Job}}
-<h1>Discovery scan</h1>
+<header class="page-head">
+  <h1>Discovery scan</h1>
+</header>
 <section class="panel" aria-label="Scan">
   <p>{{.Description}} of {{.Targets}} · queued {{timeTag .Created}} by {{.CreatedBy}} · <a href="/network/discovery">all scans</a></p>
   <p>State: {{.State}}{{if not .Finished.IsZero}} ({{timeTag .Finished}}){{end}}{{if .Error}}: <span class="status--error">{{.Error}}</span>{{end}}</p>
@@ -18,20 +22,35 @@
     address, MAC or hostname an existing asset lacks. Conflicts are never imported: fix the asset first.</p>
   {{if .Rows}}
   <div class="table-wrap">
-  <table class="inventory" id="staging" data-id="{{.Job.ID}}">
-    <thead><tr><th></th><th>Address</th><th>Class</th><th>Why</th><th>MAC</th><th>Hostname</th><th>Open ports</th><th>OS</th></tr></thead>
+  {{- $L := tableLayout $.Tables "discovery-staging"}}
+  <table class="inventory" id="staging" data-id="{{.Job.ID}}" aria-label="Staged hosts" data-table="discovery-staging"{{if $L.Compact}} data-density="compact"{{end}}>
+    <thead><tr><th class="select"></th>
+      {{- range $L.Cols}}<th {{template "table-col" .}}>{{.Label}}</th>{{end}}</tr></thead>
     <tbody>
-      {{range .Rows}}
+      {{range .Rows}}{{$r := .}}
       <tr>
-        <td>{{if .Importable}}<input type="checkbox" class="stage-pick" value="{{.Address}}" aria-label="Import {{.Address}}">{{end}}</td>
-        <td>{{.Address}}</td>
-        <td class="class--{{.ClassKey}}">{{.Class}}</td>
-        <td>{{if .Imported}}imported as <a href="/network/a/{{.Imported}}">{{.Imported}}</a>{{else}}{{.Reason}}{{if .MatchAsset}} (<a href="/network/a/{{.MatchAsset}}">{{.MatchAsset}}</a>){{end}}{{end}}</td>
-        <td>{{.MAC}}{{if .Vendor}} ({{.Vendor}}){{end}}</td><td>{{.Hostname}}</td><td>{{.Ports}}</td><td>{{.OS}}</td>
+        <td class="select">{{if .Importable}}<input type="checkbox" class="stage-pick" value="{{.Address}}" aria-label="Import {{.Address}}">{{end}}</td>
+        {{- range $c := $L.Cols}}{{with $r}}
+        {{- if eq $c.ID "address"}}
+        <td data-col="address">{{.Address}}</td>
+        {{- else if eq $c.ID "class"}}
+        <td class="class--{{.ClassKey}}" data-col="class">{{.Class}}</td>
+        {{- else if eq $c.ID "why"}}
+        <td data-col="why">{{if .Imported}}imported as <a href="/network/a/{{.Imported}}">{{.Imported}}</a>{{else}}{{.Reason}}{{if .MatchAsset}} (<a href="/network/a/{{.MatchAsset}}">{{.MatchAsset}}</a>){{end}}{{end}}</td>
+        {{- else if eq $c.ID "mac"}}
+        <td data-col="mac">{{.MAC}}{{if .Vendor}} ({{.Vendor}}){{end}}</td>
+        {{- else if eq $c.ID "hostname"}}
+        <td data-col="hostname">{{.Hostname}}</td>
+        {{- else if eq $c.ID "ports"}}
+        <td data-col="ports">{{.Ports}}</td>
+        {{- else if eq $c.ID "os"}}
+        <td data-col="os">{{.OS}}</td>
+        {{- end}}{{end}}{{end}}
       </tr>
       {{end}}
     </tbody>
   </table>
+  {{template "table-meta" $L}}
   </div>
   <div class="actions">
     <button type="button" id="import-selected" class="button">Import selected</button>

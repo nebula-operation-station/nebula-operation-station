@@ -41,6 +41,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/theme"
 	"github.com/nebula-operation-station/nebula-operation-station/web/static"
 	"github.com/nebula-operation-station/nebula-operation-station/web/templates"
 	tmtemplates "github.com/nebula-operation-station/nebula-operation-station/web/templates/trafficmap"
@@ -84,7 +85,8 @@ var moduleRE = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*\.js$`)
 
 // Chrome is the per-request data of the shared page layout.
 type Chrome struct {
-	// Theme is "system", "light" or "dark".
+	// Theme is "system", "light" or "dark"; anything else (including
+	// empty) renders as theme.Default (dark).
 	Theme string
 	// NavCollapsed, PVENav and DeployEnabled drive the navigation.
 	NavCollapsed bool
@@ -134,7 +136,7 @@ func New(o Options) (*Handler, error) {
 	}
 	h := &Handler{windows: o.Windows, chrome: o.Chrome, log: o.Log}
 	if h.chrome == nil {
-		h.chrome = func(*http.Request) Chrome { return Chrome{Theme: "system"} }
+		h.chrome = func(*http.Request) Chrome { return Chrome{Theme: theme.Default} }
 	}
 	if h.log == nil {
 		h.log = slog.New(slog.DiscardHandler)
@@ -349,7 +351,7 @@ func (h *Handler) handlePage(w http.ResponseWriter, r *http.Request) {
 	}
 	c := h.chrome(r)
 	data := page{
-		Title: "Traffic map", Active: "traffic", Theme: c.Theme, NavCollapsed: c.NavCollapsed,
+		Title: "Traffic map", Active: "traffic", Theme: theme.Normalize(c.Theme), NavCollapsed: c.NavCollapsed,
 		PVENav: c.PVENav, NotificationsNav: c.NotificationsNav, DeployEnabled: c.DeployEnabled, Scripts: []string{bridgeScript}, Traffic: v,
 	}
 	var buf bytes.Buffer

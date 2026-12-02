@@ -1,6 +1,16 @@
+{{define "head-extra"}}{{if .TablesCSS}}
+  <link rel="stylesheet" href="{{.TablesCSS}}">{{end}}{{end}}
 {{define "content"}}
-<h1>Vulnerabilities</h1>
-<p class="hint">Findings from Hermes, prioritised by NOS. Advisory only: nothing here proposes, approves or runs a change.</p>
+{{- $LS := tableLayout $.Tables "vuln-subjects"}}{{$LC := tableLayout $.Tables "vuln-cves"}}
+<header class="page-head">
+  <h1>Vulnerabilities</h1>
+  <p class="page-head__lede hint">Findings from Hermes, prioritised by NOS; advisory only.</p>
+</header>
+<details class="howto">
+  <summary>How this works</summary>
+  <p>Hermes reports findings; NOS ranks them by tier. Nothing here proposes, approves or runs a change.</p>
+  <p>Filters narrow the list only: a subject that is stale or not assessed is never shown as clean; see "By subject".</p>
+</details>
 {{if .Vuln.NotConfigured}}
 <p class="status status--unknown vuln-not-configured">Vulnerability management is not set up on this server: nothing is assessed.</p>
 {{else}}
@@ -15,20 +25,29 @@
 {{if eq .Filter.View "subject"}}
 {{if .Subjects}}
 <div class="table-wrap">
-<table class="inventory vuln-subjects" aria-label="Subjects">
-  <thead><tr><th>Subject</th><th>Kind</th><th>Status</th><th>Run age</th><th>Matching findings</th></tr></thead>
+<table class="inventory vuln-subjects" aria-label="Subjects" data-table="vuln-subjects"{{if $LS.Compact}} data-density="compact"{{end}}>
+  <thead><tr>
+    {{- range $LS.Cols}}<th {{template "table-col" .}}>{{.Label}}</th>{{end}}</tr></thead>
   <tbody>
-  {{range .Subjects}}
+  {{range .Subjects}}{{$s := .}}
   <tr class="vuln-subject">
-    <td><a href="{{.URL}}">{{.Name}}</a> <span class="hint mono">{{.ID}}</span></td>
-    <td>{{.Kind}}</td>
-    <td><span class="badge {{.Status.Class}} vuln-status">{{.Status.Text}}</span></td>
-    <td>{{template "vuln_labels" .Labels}}</td>
-    <td class="mono">{{.Shown}}</td>
+    {{- range $c := $LS.Cols}}{{with $s}}
+    {{- if eq $c.ID "subject"}}
+    <td data-col="subject"><a href="{{.URL}}">{{.Name}}</a> <span class="hint mono">{{.ID}}</span></td>
+    {{- else if eq $c.ID "kind"}}
+    <td data-col="kind">{{.Kind}}</td>
+    {{- else if eq $c.ID "status"}}
+    <td data-col="status"><span class="badge {{.Status.Class}} vuln-status">{{.Status.Text}}</span></td>
+    {{- else if eq $c.ID "runage"}}
+    <td data-col="runage">{{template "vuln_labels" .Labels}}</td>
+    {{- else if eq $c.ID "findings"}}
+    <td class="mono" data-col="findings">{{.Shown}}</td>
+    {{- end}}{{end}}{{end}}
   </tr>
   {{end}}
   </tbody>
 </table>
+{{template "table-meta" $LS}}
 </div>
 {{else}}
 <p class="hint">No subject in scope is known to NOS's vulnerability store.</p>
@@ -36,20 +55,29 @@
 {{else}}
 {{if .CVEs}}
 <div class="table-wrap">
-<table class="inventory vuln-cves" aria-label="Vulnerabilities">
-  <thead><tr><th>Vulnerability</th><th>Highest tier</th><th>Subjects</th><th>States</th><th>Notes</th></tr></thead>
+<table class="inventory vuln-cves" aria-label="Vulnerabilities" data-table="vuln-cves"{{if $LC.Compact}} data-density="compact"{{end}}>
+  <thead><tr>
+    {{- range $LC.Cols}}<th {{template "table-col" .}}>{{.Label}}</th>{{end}}</tr></thead>
   <tbody>
-  {{range .CVEs}}
+  {{range .CVEs}}{{$v := .}}
   <tr class="vuln-cve">
-    <td class="mono">{{if .URL}}<a href="{{.URL}}">{{.VulnID}}</a>{{else}}{{.VulnID}}{{end}}{{if .KEV}} <span class="badge badge--critical">KEV</span>{{end}}</td>
-    <td><span class="badge {{.Tier.Class}}">{{.Tier.Text}}</span></td>
-    <td class="mono">{{.Subjects}}</td>
-    <td>{{template "vuln_labels" .States}}</td>
-    <td>{{if .Stale}}<span class="badge badge--warning vuln-label">stale, not assessed or feed issue</span>{{end}}</td>
+    {{- range $c := $LC.Cols}}{{with $v}}
+    {{- if eq $c.ID "vuln"}}
+    <td class="mono" data-col="vuln">{{if .URL}}<a href="{{.URL}}">{{.VulnID}}</a>{{else}}{{.VulnID}}{{end}}{{if .KEV}} <span class="badge badge--critical">KEV</span>{{end}}</td>
+    {{- else if eq $c.ID "tier"}}
+    <td data-col="tier"><span class="badge {{.Tier.Class}}">{{.Tier.Text}}</span></td>
+    {{- else if eq $c.ID "subjects"}}
+    <td class="mono" data-col="subjects">{{.Subjects}}</td>
+    {{- else if eq $c.ID "states"}}
+    <td data-col="states">{{template "vuln_labels" .States}}</td>
+    {{- else if eq $c.ID "notes"}}
+    <td data-col="notes">{{if .Stale}}<span class="badge badge--warning vuln-label">stale, not assessed or feed issue</span>{{end}}</td>
+    {{- end}}{{end}}{{end}}
   </tr>
   {{end}}
   </tbody>
 </table>
+{{template "table-meta" $LC}}
 </div>
 {{else}}
 <p class="hint">No finding matches this filter. This says nothing about subjects that are stale or not assessed; see "By subject".</p>

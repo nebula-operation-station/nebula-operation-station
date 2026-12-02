@@ -154,7 +154,7 @@ var loadHelpBook = sync.OnceValues(func() (*helpBook, error) {
 
 // helpTemplate is the layout plus the help page template.
 var helpTemplate = sync.OnceValues(func() (*template.Template, error) {
-	t, err := template.New("").Funcs(template.FuncMap{"timeTag": timeTag}).ParseFS(templates.FS, "layout.html", "help.html")
+	t, err := template.New("").Funcs(pageFuncs(nil)).ParseFS(templates.FS, "layout.html", "help.html")
 	if err != nil {
 		return nil, fmt.Errorf("ui: parse template help: %w", err)
 	}
