@@ -654,6 +654,151 @@ func TestFimScanLeaseCompleteRunIsRetained(t *testing.T) {
 	}
 }
 
+// collectOnce drives collectFimScan once for the finished run as a
+// reconcile pass does (connect, check, hand over the connection) and
+// returns the host commands the collect itself ran.
+func (f *fimLeaseEnv) collectOnce(ctx context.Context, run executordb.Run) []string {
+	f.t.Helper()
+	eps, err := parseEndpoints(run.Endpoints)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	c, err := f.svc.connect(ctx, run.HostID, run.Fingerprint, eps)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer c.Close()
+	st, err := hostrun.Check(ctx, c.Client, f.svc.jobs, run.ExecutionID)
+	if err != nil || st.Phase != "finished" {
+		f.t.Fatalf("check: phase %q, %v", st.Phase, err)
+	}
+	fin := executordb.Run{ExecutionID: run.ExecutionID, HostID: run.HostID, ExitCode: -1, Endpoint: run.Endpoint}
+	before := len(f.ssh.commands())
+	f.svc.collectFimScan(ctx, c, run, fin, st.ExitCode, c.Endpoint.String())
+	return f.ssh.commands()[before:]
+}
+
+// collectFails is the number of failed collects counted for the run.
+func (f *fimLeaseEnv) collectFails(id string) int {
+	f.svc.reconcileBackoffMu.Lock()
+	defer f.svc.reconcileBackoffMu.Unlock()
+	if st, ok := f.svc.reconcileBackoff[id+"/"+f.host]; ok {
+		return st.collectFails
+	}
+	return 0
+}
+
+// A locked vault while the keyring is unlocked: k_host cannot be derived,
+// so the collect waits. It touches no host, counts no failed attempt and
+// leaves the run open, however often it is tried - more often than
+// maxFimCollectAttempts, so a wait counted as a failure would close the
+// run as collect_failed. Once the vault is unlocked the run is collected
+// and retained normally.
+func TestFimScanCollectWaitsForVaultWithoutCountingAnAttempt(t *testing.T) {
+	t.Setenv("NEBULA_FIM_TEST_RACY_SECONDS", "-1")
+	f := newFimLeaseEnv(t, false)
+	buildFimHostTree(t, os.Getenv("NEBULA_FIM_TEST_ROOT"))
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	id := f.finishedScan(ctx)
+	f.svc.vault.Lock()
+	if !f.svc.keys.Unlocked() {
+		t.Fatal("keyring locked: the test needs only the vault locked")
+	}
+	for i := 1; i <= maxFimCollectAttempts+1; i++ {
+		if cmds := f.collectOnce(ctx, f.getRun(id)); len(cmds) != 0 {
+			t.Fatalf("pass %d: a collect waiting for the vault ran host commands %q", i, cmds)
+		}
+		f.requireOpen(id)
+		if n := len(f.logs.find("reconcile_waits_for_vault", id)); n != i {
+			t.Fatalf("pass %d: %d reconcile_waits_for_vault audit records", i, n)
+		}
+		if n := f.collectFails(id); n != 0 {
+			t.Fatalf("pass %d: the vault wait counted %d failed collects", i, n)
+		}
+	}
+	// The wired path waits the same way.
+	f.svc.ReconcileOnce(ctx)
+	f.waitLogs("reconcile_waits_for_vault", id, maxFimCollectAttempts+2)
+	f.waitCollectEnded(id)
+	f.requireOpen(id)
+	for _, kind := range []string{"reconcile_collect_started", "reconcile_collect_failed", "reconcile_collect_gave_up", "fim_scan_incomplete"} {
+		if n := len(f.logs.find(kind, id)); n != 0 {
+			t.Fatalf("%d %s audit records while the vault was locked", n, kind)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(f.jobs.JobRoot, id)); err != nil {
+		t.Fatalf("job directory gone while waiting for the vault: %v", err)
+	}
+
+	if err := f.svc.vault.Unlock([]byte(fimTestPass)); err != nil {
+		t.Fatal(err)
+	}
+	run := f.reconcileUntilFinished(id)
+	f.requireScanCollected(ctx, run)
+	if !strings.Contains(run.Detail, "run complete") {
+		t.Fatalf("detail %q", run.Detail)
+	}
+	if set, err := f.db.FIMRetainedSetOf(f.host); err != nil || set.ExecutionID != id {
+		t.Fatalf("retained set %+v %v", set, err)
+	}
+}
+
+// A run that can never be parsed - no frozen mode and profile (recorded
+// before migration 0031), or an installation key the executor did not
+// write - is still collected: its job is removed and the run is closed,
+// reported incomplete with the fixed reason, at the first collect and
+// without a failed attempt. It does not stay open and replaces nothing.
+func TestFimScanCollectUnparsableRunIsClosedIncomplete(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		prep   func(t *testing.T, f *fimLeaseEnv, run *executordb.Run)
+		reason fimIntakeReason
+	}{
+		{"no frozen options", func(_ *testing.T, _ *fimLeaseEnv, run *executordb.Run) {
+			// What GetRun returns for a run stored before the columns.
+			run.FimMode, run.FimProfile = "", ""
+		}, fimReasonNoOptions},
+		{"fim key invalid", func(t *testing.T, f *fimLeaseEnv, _ *executordb.Run) {
+			if _, err := f.svc.vault.Put(fimInstallationKeyID, bytes.Repeat([]byte{7}, fimInstallationKeySize), "admin:uid0"); err != nil {
+				t.Fatal(err)
+			}
+		}, fimReasonKeyInvalid},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Setenv("NEBULA_FIM_TEST_RACY_SECONDS", "-1")
+			f := newFimLeaseEnv(t, false)
+			buildFimHostTree(t, os.Getenv("NEBULA_FIM_TEST_ROOT"))
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+			defer cancel()
+			id := f.finishedScan(ctx)
+			run := f.getRun(id)
+			c.prep(t, f, &run)
+			if cmds := f.collectOnce(ctx, run); len(cmds) == 0 {
+				t.Fatal("an unparsable run was not collected")
+			}
+			got := f.getRun(id)
+			if got.State != executordb.RunFinished {
+				t.Fatalf("an unparsable run stayed open: %+v", got)
+			}
+			f.requireScanCollected(ctx, got)
+			want := fmt.Sprintf("fim-scan run incomplete (%s)", c.reason)
+			if !strings.HasPrefix(got.Detail, want) || !strings.Contains(got.Detail, "retained records unchanged") {
+				t.Fatalf("detail %q, want %q", got.Detail, want)
+			}
+			if _, err := f.db.FIMRetainedSetOf(f.host); !errors.Is(err, executordb.ErrNoFIMRetainedSet) {
+				t.Fatalf("an unparsable run was retained: %v", err)
+			}
+			if n := len(f.logs.find("fim_scan_incomplete", id)); n != 1 {
+				t.Fatalf("%d fim_scan_incomplete audit records", n)
+			}
+			if n := len(f.logs.find("reconcile_waits_for_vault", id)) + len(f.logs.find("reconcile_collect_failed", id)) + f.collectFails(id); n != 0 {
+				t.Fatalf("an unparsable run waited or counted a failed collect (%d)", n)
+			}
+		})
+	}
+}
+
 func hmacSHA256(key, msg []byte) [32]byte {
 	m := hmac.New(sha256.New, key)
 	m.Write(msg)
