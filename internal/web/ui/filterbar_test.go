@@ -131,9 +131,11 @@ func TestHistoryKindFilterSemanticsUnchanged(t *testing.T) {
 		rows   []string
 		absent []string
 	}{
-		{"login_failed", []string{"<td>login_failed</td>"}, []string{"<td>unlocked</td>", "<td>host_created</td>"}},
-		{"unlocked", []string{"<td>unlocked</td>"}, []string{"<td>login_failed</td>", "<td>host_created</td>"}},
-		{"host_created", []string{"<td>host_created</td>"}, []string{"<td>unlocked</td>", "<td>login_failed</td>"}},
+		// Executor event cells carry data-col (table layouts, nl05b); the
+		// absent lists keep the plain form for the audit table as well.
+		{"login_failed", []string{`<td data-col="event">login_failed</td>`}, []string{"<td>unlocked</td>", "<td>host_created</td>", `<td data-col="event">unlocked</td>`, `<td data-col="event">host_created</td>`}},
+		{"unlocked", []string{`<td data-col="event">unlocked</td>`}, []string{"<td>login_failed</td>", "<td>host_created</td>", `<td data-col="event">login_failed</td>`, `<td data-col="event">host_created</td>`}},
+		{"host_created", []string{"<td>host_created</td>"}, []string{"<td>unlocked</td>", "<td>login_failed</td>", `<td data-col="event">unlocked</td>`, `<td data-col="event">login_failed</td>`}},
 	}
 	for _, c := range cases {
 		page := getBody(t, h, "/history?kind="+c.kind)
@@ -169,7 +171,7 @@ func TestHistoryKindFilterSemanticsUnchanged(t *testing.T) {
 		t.Error("the selected unknown kind has no active chip")
 	}
 	// A kind that fails the rule is ignored as before.
-	if page := getBody(t, h, "/history?kind=Bad%20Kind"); !strings.Contains(page, "<td>unlocked</td>") || !strings.Contains(page, "<td>login_failed</td>") {
+	if page := getBody(t, h, "/history?kind=Bad%20Kind"); !strings.Contains(page, `<td data-col="event">unlocked</td>`) || !strings.Contains(page, `<td data-col="event">login_failed</td>`) {
 		t.Error("an invalid kind filtered the page")
 	}
 }

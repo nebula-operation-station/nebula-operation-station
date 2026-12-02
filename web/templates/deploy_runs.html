@@ -1,4 +1,7 @@
+{{define "head-extra"}}{{if .TablesCSS}}
+  <link rel="stylesheet" href="{{.TablesCSS}}">{{end}}{{end}}
 {{define "content"}}
+{{- $L := tableLayout $.Tables "deploy-runs"}}
 <header class="page-head">
   <h1>Deployment runs</h1>
 </header>
@@ -8,21 +11,31 @@
   <div class="actions"><a class="button" href="/deployments/new">New deployment</a></div>
   {{if .DeployRuns}}
   <div class="table-wrap">
-  <table class="inventory">
-    <thead><tr><th>Guest</th><th>Target</th><th>VMID</th><th>Risk</th><th>State</th><th>Proposed</th></tr></thead>
+  <table class="inventory" aria-label="Deployment runs" data-table="deploy-runs"{{if $L.Compact}} data-density="compact"{{end}}>
+    <thead><tr>
+      {{- range $L.Cols}}<th {{template "table-col" .}}>{{.Label}}</th>{{end}}</tr></thead>
     <tbody>
-      {{range .DeployRuns}}
+      {{range .DeployRuns}}{{$r := .}}
       <tr>
-        <td><a href="/deployments/{{.ID}}">{{.Name}}</a></td>
-        <td><span class="mono">{{.Remote}}</span> / <span class="mono">{{.Node}}</span></td>
-        <td class="mono">{{.VMID}}</td>
-        <td>{{.Risk}}</td>
-        <td><span class="badge {{.StateClass}}">{{.State}}</span></td>
-        <td>{{timeTag .Created}}</td>
+        {{- range $c := $L.Cols}}{{with $r}}
+        {{- if eq $c.ID "guest"}}
+        <td data-col="guest"><a href="/deployments/{{.ID}}">{{.Name}}</a></td>
+        {{- else if eq $c.ID "target"}}
+        <td data-col="target"><span class="mono">{{.Remote}}</span> / <span class="mono">{{.Node}}</span></td>
+        {{- else if eq $c.ID "vmid"}}
+        <td class="mono" data-col="vmid">{{.VMID}}</td>
+        {{- else if eq $c.ID "risk"}}
+        <td data-col="risk">{{.Risk}}</td>
+        {{- else if eq $c.ID "state"}}
+        <td data-col="state"><span class="badge {{.StateClass}}">{{.State}}</span></td>
+        {{- else if eq $c.ID "proposed"}}
+        <td data-col="proposed">{{timeTag .Created}}</td>
+        {{- end}}{{end}}{{end}}
       </tr>
       {{end}}
     </tbody>
   </table>
+  {{template "table-meta" $L}}
   </div>
   {{else}}
   <p>No deployments yet.</p>

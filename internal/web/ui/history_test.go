@@ -70,7 +70,10 @@ func TestHistoryPage(t *testing.T) {
 	if strings.Contains(page, "<script>alert") || strings.Contains(page, "<b>web</b>") {
 		t.Fatal("markup rendered")
 	}
-	if p := getBody(t, h, "/history?kind=unlocked"); strings.Contains(p, "<td>login_failed</td>") || strings.Contains(p, "<td>host_created</td>") || !strings.Contains(p, "<td>unlocked</td>") {
+	// Executor event cells carry data-col (table layouts, nl05b); audit
+	// cells do not, so both forms are checked for absence.
+	if p := getBody(t, h, "/history?kind=unlocked"); strings.Contains(p, "<td>login_failed</td>") || strings.Contains(p, "<td>host_created</td>") ||
+		strings.Contains(p, `<td data-col="event">login_failed</td>`) || strings.Contains(p, `<td data-col="event">host_created</td>`) || !strings.Contains(p, `<td data-col="event">unlocked</td>`) {
 		t.Fatal("kind filter")
 	}
 	// A changed event is reported.

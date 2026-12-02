@@ -1,4 +1,7 @@
+{{define "head-extra"}}{{if .TablesCSS}}
+  <link rel="stylesheet" href="{{.TablesCSS}}">{{end}}{{end}}
 {{define "content"}}
+{{- $L := tableLayout $.Tables "settings-keys"}}
 <div class="toolbar">
   <h1>Settings</h1>
 </div>
@@ -27,28 +30,34 @@
   <p class="message message--error">{{.Settings.KeysError}}</p>
   {{else if .Settings.Keys}}
   <div class="table-wrap">
-    <table class="inventory" id="key-table">
+    <table class="inventory" id="key-table" aria-label="Security keys" data-table="settings-keys"{{if $L.Compact}} data-density="compact"{{end}}>
       <thead>
         <tr>
-          <th>Label</th>
-          <th>Authenticator</th>
-          <th>Registered</th>
-          <th>Credential</th>
-          <th>Remove (CLI)</th>
+          {{- range $L.Cols}}
+          <th {{template "table-col" .}}>{{.Label}}</th>
+          {{- end}}
         </tr>
       </thead>
       <tbody>
-        {{range .Settings.Keys}}
+        {{range .Settings.Keys}}{{$k := .}}
         <tr>
-          <td>{{.Label}}{{if .Current}} <span class="hint">(this session)</span>{{end}}</td>
-          <td class="mono">{{if .AAGUID}}{{.AAGUID}}{{else}}—{{end}}</td>
-          <td>{{.Registered}}</td>
-          <td class="mono">{{.ShortID}}</td>
-          <td><input type="text" readonly class="mono" value="{{.RemoveCmd}}" aria-label="Remove command for this key"></td>
+          {{- range $c := $L.Cols}}{{with $k}}
+          {{- if eq $c.ID "label"}}
+          <td data-col="label">{{.Label}}{{if .Current}} <span class="hint">(this session)</span>{{end}}</td>
+          {{- else if eq $c.ID "authenticator"}}
+          <td class="mono" data-col="authenticator">{{if .AAGUID}}{{.AAGUID}}{{else}}—{{end}}</td>
+          {{- else if eq $c.ID "registered"}}
+          <td data-col="registered">{{.Registered}}</td>
+          {{- else if eq $c.ID "credential"}}
+          <td class="mono" data-col="credential">{{.ShortID}}</td>
+          {{- else if eq $c.ID "remove"}}
+          <td data-col="remove"><input type="text" readonly class="mono" value="{{.RemoveCmd}}" aria-label="Remove command for this key"></td>
+          {{- end}}{{end}}{{end}}
         </tr>
         {{end}}
       </tbody>
     </table>
+    {{template "table-meta" $L}}
   </div>
   {{else}}
   <p class="hint">No security keys are registered yet. Add one below.</p>

@@ -188,3 +188,7 @@
 {{/* table-col renders the column attributes of a header cell from a
    tablelayout.Col (markup contract: docs/ui/tables.md). */}}
 {{define "table-col"}}data-col="{{.ID}}"{{if .Required}} data-required{{end}} data-priority="{{.Priority}}" data-min="{{.Min}}"{{end}}
+{{/* table-meta renders, from a tablelayout.Layout, the inert list of all
+   columns (hidden ones included) that table.js builds its column menu
+   from; without script it has no effect. */}}
+{{define "table-meta"}}<template data-table-meta="{{.Table}}" data-w="{{.Class}}">{{range .All}}<span data-col="{{.ID}}"{{if .Required}} data-required{{end}} data-priority="{{.Priority}}" data-min="{{.Min}}"{{if .Width}} data-width="{{.Width}}"{{end}}{{if .Hidden}} data-hidden{{end}}>{{.Label}}</span>{{end}}</template>{{end}}

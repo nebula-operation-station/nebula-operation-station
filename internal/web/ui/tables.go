@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -214,7 +215,9 @@ func (h *Handler) tableLayout(r *http.Request, table string) (tablelayout.Layout
 		h.log.Error("table layout for unregistered table", "table", table)
 		return tablelayout.Layout{Table: table}, ""
 	}
+	wc := tableWidthClass(r)
 	def := tablelayout.Default(t)
+	def.Class = wc
 	if h.tableLayouts == nil {
 		return def, ""
 	}
@@ -222,7 +225,6 @@ func (h *Handler) tableLayout(r *http.Request, table string) (tablelayout.Layout
 	if !ok || s.UserName == "" {
 		return def, ""
 	}
-	wc := tableWidthClass(r)
 	ctx, cancel := context.WithTimeout(r.Context(), tableCallTimeout)
 	defer cancel()
 	p, ok, err := h.tableLayouts.Get(ctx, s.UserName, t.ID, wc)
@@ -234,8 +236,63 @@ func (h *Handler) tableLayout(r *http.Request, table string) (tablelayout.Layout
 		return def, ""
 	}
 	l := tablelayout.Resolve(t, p)
+	l.Class = wc
 	if !l.HasWidths() {
 		return l, ""
 	}
 	return l, "/ui/tables.css?w=" + string(wc)
+}
+
+// pageTables lists the customisable tables a page (pageData.Content)
+// renders besides the inventory, whose handler resolves its own layout.
+var pageTables = map[string][]string{
+	"vuln":          {"vuln-cves", "vuln-subjects"},
+	"history":       {"history-events"},
+	"settings":      {"settings-keys"},
+	"operations":    {"operations"},
+	"leases":        {"leases"},
+	"lease":         {"leases"},
+	"deploy_runs":   {"deploy-runs"},
+	"discovery_job": {"discovery-staging"},
+}
+
+// tableScript is the client side of the layouts (column menu, resize,
+// reorder, auto-hide); only pages with a customisable table load it.
+const tableScript = "table.js"
+
+// pageTableLayouts fills data.Tables with the layouts of the page's
+// tables, links the width stylesheet when one of them has a width and
+// adds the table script.
+func (h *Handler) pageTableLayouts(r *http.Request, data *pageData) {
+	ids := pageTables[data.Content]
+	if (len(ids) > 0 || data.Content == "inventory") && !slices.Contains(data.Scripts, tableScript) {
+		data.Scripts = append(slices.Clone(data.Scripts), tableScript)
+	}
+	if len(ids) == 0 || data.Tables != nil {
+		return
+	}
+	data.Tables = make(map[string]tablelayout.Layout, len(ids))
+	for _, id := range ids {
+		l, css := h.tableLayout(r, id)
+		data.Tables[id] = l
+		if css != "" {
+			data.TablesCSS = css
+		}
+	}
+}
+
+// layoutFor is the template function tableLayout: the layout of table id
+// from a page's Tables, or the default layout when the page has none
+// (a template must never render a table without columns).
+func layoutFor(tables map[string]tablelayout.Layout, id string) tablelayout.Layout {
+	if l, ok := tables[id]; ok {
+		return l
+	}
+	t, err := tablelayout.Register(id)
+	if err != nil {
+		return tablelayout.Layout{Table: id}
+	}
+	l := tablelayout.Default(t)
+	l.Class = tablelayout.Wide
+	return l
 }

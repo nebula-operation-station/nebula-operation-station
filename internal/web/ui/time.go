@@ -10,10 +10,12 @@ import (
 )
 
 // pageFuncs are the template functions every page shares (package present):
-// timeTag, agoTag, pill and shortID. now is the page clock; nil uses
-// time.Now.
+// timeTag, agoTag, pill and shortID, plus tableLayout (tables.go). now is
+// the page clock; nil uses time.Now.
 func pageFuncs(now func() time.Time) template.FuncMap {
-	return present.Funcs(now)
+	f := present.Funcs(now)
+	f["tableLayout"] = layoutFor
+	return f
 }
 
 // timeTag renders a timestamp for Go code that builds a view field: the
