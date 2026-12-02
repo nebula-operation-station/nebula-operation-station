@@ -236,6 +236,14 @@
     else st.table.removeAttribute('data-density');
   }
 
+  // contentWidth is the width a table can use inside box (its content
+  // box); 0 when box is not displayed.
+  function contentWidth(box) {
+    if (!box || box.clientWidth === 0) return 0;
+    const cs = getComputedStyle(box);
+    return box.clientWidth - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0);
+  }
+
   // fit hides optional columns, highest data-priority first (and the
   // rightmost of equal priority), until the table fits its card. Required
   // columns are never hidden; if they alone do not fit, the card scrolls.
@@ -243,14 +251,14 @@
     if (st.resizing) return;
     st.auto.clear();
     applyVisibility(st);
-    const box = st.box;
-    if (box && box.clientWidth > 0) {
+    const room = contentWidth(st.box);
+    if (room > 0) {
       const order = st.cols.slice();
       const cands = order
         .filter((c) => c.inPage && c.visible && !c.required)
         .sort((a, b) => b.priority - a.priority || order.indexOf(b) - order.indexOf(a));
       for (const c of cands) {
-        if (st.table.offsetWidth <= box.clientWidth + 1) break;
+        if (st.table.offsetWidth <= room + 1) break;
         st.auto.add(c.id);
         for (const cell of cellsOf(st, c.id)) cell.hidden = true;
       }
@@ -339,8 +347,9 @@
       if (await save(st, false)) location.reload();
       return;
     }
+    // fit updates the state texts; the list itself stays (the checkbox
+    // keeps focus).
     fit(st);
-    renderList(st);
     scheduleSave(st);
   }
 
@@ -437,16 +446,19 @@
         if (!st.resizing || !h.hasPointerCapture(e.pointerId)) return;
         setWidth(st, c, startW + e.clientX - startX);
       });
-      const end = (e) => {
-        if (!h.hasPointerCapture(e.pointerId)) return;
-        h.releasePointerCapture(e.pointerId);
+      // Releasing the capture (or losing it) ends the resize exactly once.
+      const release = (e) => {
+        if (h.hasPointerCapture(e.pointerId)) h.releasePointerCapture(e.pointerId);
+      };
+      h.addEventListener('pointerup', release);
+      h.addEventListener('pointercancel', release);
+      h.addEventListener('lostpointercapture', () => {
+        if (!st.resizing) return;
         h.classList.remove('table-resize--active');
         st.resizing = false;
         fit(st);
         scheduleSave(st);
-      };
-      h.addEventListener('pointerup', end);
-      h.addEventListener('pointercancel', end);
+      });
       h.addEventListener('click', (e) => e.stopPropagation());
       h.addEventListener('dblclick', (e) => {
         e.preventDefault();
@@ -456,7 +468,9 @@
         scheduleSave(st);
       });
       h.addEventListener('keydown', (e) => {
-        const cur = c.width || th.getBoundingClientRect().width;
+        // Steps start from the shown width: a stored width can be smaller
+        // than what the table gives the column.
+        const cur = th.getBoundingClientRect().width;
         let w = null;
         if (e.key === 'ArrowLeft') w = cur - STEP;
         else if (e.key === 'ArrowRight') w = cur + STEP;

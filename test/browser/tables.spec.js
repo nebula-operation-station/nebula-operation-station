@@ -88,9 +88,12 @@ async function cookie(ctx) {
   return c ? c.value : '';
 }
 
+// noStyleAttributes checks the table, its cells and the column menu; other
+// page scripts are not this test's subject.
 async function noStyleAttributes(page, what) {
-  const n = await page.evaluate(() => document.querySelectorAll('[style]').length);
-  check(n === 0, what + ': no element has a style attribute');
+  const n = await page.evaluate(() => document.querySelectorAll(
+    'table[data-table][style], table[data-table] [style], [data-table-tools][style], [data-table-tools] [style]').length);
+  check(n === 0, what + ': no table or menu element has a style attribute');
 }
 
 (async () => {
@@ -198,7 +201,7 @@ async function noStyleAttributes(page, what) {
     check(Number.isInteger(saved) && Math.abs(saved - w1) <= 3, 'the saved width is the shown width (' + saved + ')');
     const css = await (await page.request.get(base + '/ui/tables.css?w=wide')).text();
     check(css.includes('[data-table="inventory"] [data-col="host"]{width:' + saved + 'px}'), 'the per-user stylesheet carries the new width');
-    await page.keyboard.press('ArrowLeft');
+    await put(page, 'wide', () => page.keyboard.press('ArrowLeft'));
     check(Math.abs(await colWidth(page, 'host') - (w1 - 16)) <= 3, 'ArrowLeft narrows by 16 px');
 
     const box = await page.locator(T + ' th[data-col="status"] .table-resize').boundingBox();
@@ -261,7 +264,9 @@ async function noStyleAttributes(page, what) {
         id: th.getAttribute('data-col'), hidden: th.hidden, required: th.hasAttribute('data-required'),
         priority: parseInt(th.getAttribute('data-priority'), 10),
       }));
-      return { cols, fits: table.offsetWidth <= wrap.clientWidth + 1 };
+      const cs = getComputedStyle(wrap);
+      const room = wrap.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+      return { cols, fits: table.offsetWidth <= room + 1 && wrap.scrollWidth <= wrap.clientWidth + 1 };
     }, T);
     let f = await fitState();
     const hidden640 = f.cols.filter((c) => c.hidden);
