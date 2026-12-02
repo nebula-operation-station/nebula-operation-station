@@ -454,10 +454,20 @@ var panosRuleActions = map[netdevcontract.RuleAction]pb.NetDevRuleAction{
 	netdevcontract.ActionResetBoth:   pb.NetDevRuleAction_NET_DEV_RULE_ACTION_RESET_BOTH,
 }
 
-// parsePANOSSecurityRules maps the security rules in device order. The
-// reply format has no negation flag: a rule that negates its source or
-// destination is kept in place, and the read is marked incomplete, so it
-// is never taken as the complete policy.
+// panosRuleExpressible reports whether the reply format (pb and
+// netdevcontract) carries the full match of r. Neither has a negation flag
+// nor a rule type: a negated rule, and every rule type other than
+// universal, matches traffic other than its from/to/source/destination
+// lists say (an interzone rule from [a,b] to [a,b] does not match a→a, an
+// intrazone rule only matches within one zone). An unknown or empty type
+// is never taken as universal.
+func panosRuleExpressible(r panapi.Rule) bool {
+	return r.Type == panapi.RuleTypeUniversal && !r.NegateSource && !r.NegateDestination
+}
+
+// parsePANOSSecurityRules maps the security rules in device order. A rule
+// the reply cannot express (panosRuleExpressible) is kept in place, and the
+// read is marked incomplete, so it is never taken as the complete policy.
 func parsePANOSSecurityRules(body []byte) (panosResult, error) {
 	set, err := panapi.ParseSecurityRules(body)
 	if err != nil {
@@ -471,7 +481,7 @@ func parsePANOSSecurityRules(body []byte) (panosResult, error) {
 		if !ok {
 			return panosResult{}, errors.New("security rule with unknown action")
 		}
-		if r.NegateSource || r.NegateDestination {
+		if !panosRuleExpressible(r) {
 			incomplete = true
 		}
 		policy.SecurityRules = append(policy.SecurityRules, netdevcontract.SecurityRule{Name: r.Name, UUID: r.UUID,

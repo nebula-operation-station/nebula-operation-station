@@ -542,6 +542,89 @@ func TestReadNetDevicePANOSRedactsBeforeReturn(t *testing.T) {
 	}
 }
 
+// panosRuleReply is a security rulebase reply with one rule of the given
+// rule-type element ("" leaves it out) and zone lists.
+func panosRuleReply(ruleType, from, to string) string {
+	rt := ""
+	if ruleType != "" {
+		rt = "<rule-type>" + ruleType + "</rule-type>"
+	}
+	zones := func(s string) string {
+		var b strings.Builder
+		for z := range strings.SplitSeq(s, ",") {
+			b.WriteString("<member>" + z + "</member>")
+		}
+		return b.String()
+	}
+	return `<response status="success"><result><rules><entry name="r1" uuid="00000000-0000-4000-8000-000000000001">` + rt +
+		`<from>` + zones(from) + `</from><to>` + zones(to) + `</to><source><member>any</member></source>` +
+		`<destination><member>any</member></destination><application><member>any</member></application>` +
+		`<service><member>any</member></service><action>allow</action></entry></rules></result></response>`
+}
+
+// TestReadNetDevicePANOSRuleTypeMarksIncomplete: the reply has no rule-type
+// field, so only a universal rule (explicit or by default) is a complete
+// read; an intrazone rule and an interzone rule (also one whose from and to
+// zones overlap, which does not match traffic within one zone) mark the
+// read incomplete. An unknown rule-type is refused, never taken as
+// universal.
+func TestReadNetDevicePANOSRuleTypeMarksIncomplete(t *testing.T) {
+	for _, tc := range []struct {
+		name, ruleType, from, to string
+		wantIncomplete           bool
+		wantErr                  bool
+	}{
+		{"default universal", "", "trust", "untrust", false, false},
+		{"universal", "universal", "trust,dmz", "trust,dmz", false, false},
+		{"intrazone", "intrazone", "trust", "trust", true, false},
+		{"interzone", "interzone", "trust", "untrust", true, false},
+		{"interzone overlapping zones", "interzone", "trust,dmz", "trust,dmz", true, false},
+		{"unknown type", "crosszone", "trust", "untrust", false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
+			body := panosRuleReply(tc.ruleType, tc.from, tc.to)
+			e.srv.setReply(func(w http.ResponseWriter, _ panosRequest) { _, _ = io.WriteString(w, body) })
+			got, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_SECURITY_RULES)
+			if tc.wantErr {
+				if status.Code(err) != codes.FailedPrecondition || got != nil {
+					t.Fatalf("got %v, %v; want a refused read", got, err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Incomplete != tc.wantIncomplete || len(got.GetPanosSecurityRules().GetRules()) != 1 {
+				t.Fatalf("incomplete %v, rules %v; want incomplete %v and the rule kept", got.Incomplete,
+					got.GetPanosSecurityRules().GetRules(), tc.wantIncomplete)
+			}
+		})
+	}
+}
+
+// TestPANOSRuleExpressibleRefusesUnknownType: a rule type outside the known
+// set (including the zero value) is never taken as universal, and negation
+// is never expressible.
+func TestPANOSRuleExpressibleRefusesUnknownType(t *testing.T) {
+	for _, tc := range []struct {
+		rule panapi.Rule
+		want bool
+	}{
+		{panapi.Rule{Type: panapi.RuleTypeUniversal}, true},
+		{panapi.Rule{Type: panapi.RuleTypeIntrazone}, false},
+		{panapi.Rule{Type: panapi.RuleTypeInterzone}, false},
+		{panapi.Rule{Type: ""}, false},
+		{panapi.Rule{Type: "crosszone"}, false},
+		{panapi.Rule{Type: panapi.RuleTypeUniversal, NegateSource: true}, false},
+		{panapi.Rule{Type: panapi.RuleTypeUniversal, NegateDestination: true}, false},
+	} {
+		if got := panosRuleExpressible(tc.rule); got != tc.want {
+			t.Errorf("%+v: expressible %v, want %v", tc.rule, got, tc.want)
+		}
+	}
+}
+
 // TestReadNetDevicePANOSOneReadPerDevice: while one read of a device is in
 // flight a second one is refused as Unavailable before its lease is spent.
 func TestReadNetDevicePANOSOneReadPerDevice(t *testing.T) {
