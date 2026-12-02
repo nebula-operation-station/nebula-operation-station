@@ -201,6 +201,38 @@ func TestFIMRetainRefusesConflictStaleAndLimits(t *testing.T) {
 	}
 }
 
+// Run times are stored in whole seconds. Another run created in the same
+// second as the run behind the current set - earlier or later within that
+// second - replaces nothing; the current run itself may be retained again
+// (a collect repeated after a crash), and a run of a later second may
+// replace it.
+func TestFIMRetainSameSecondRunIsStale(t *testing.T) {
+	db := openT(t, privateDir(t))
+	t0 := time.Unix(1_800_000_000, 0)
+	want := fimRecs(3, 1)
+	writeFIMSet(t, db, fimSet(fimID(1), t0.Add(500*time.Millisecond), FIMModeFull), 0, want)
+
+	for _, at := range []time.Time{t0, t0.Add(999 * time.Millisecond)} {
+		if _, err := db.BeginFIMRetain(fimSet(fimID(2), at, FIMModeFull), 1); !errors.Is(err, ErrFIMRetainStale) {
+			t.Fatalf("other run in the same second (%s): %v, want ErrFIMRetainStale", at.Format(time.StampMilli), err)
+		}
+	}
+	set, got, err := db.FIMRetainedRecords(fimHost)
+	if err != nil || set.ExecutionID != fimID(1) || set.Generation != 1 {
+		t.Fatalf("set after refused runs: %+v %v", set, err)
+	}
+	sameFIMRecords(t, got, want)
+
+	again := writeFIMSet(t, db, fimSet(fimID(1), t0, FIMModeFull), 1, fimRecs(3, 2))
+	if again.ExecutionID != fimID(1) || again.Generation != 2 {
+		t.Fatalf("same run retained again: %+v", again)
+	}
+	later := writeFIMSet(t, db, fimSet(fimID(2), t0.Add(time.Second), FIMModeFull), 2, fimRecs(2, 3))
+	if later.ExecutionID != fimID(2) || later.Generation != 3 {
+		t.Fatalf("run of the next second: %+v", later)
+	}
+}
+
 func TestFIMRetainRefusesInvalidRecordsWithoutQuotingThem(t *testing.T) {
 	db := openT(t, privateDir(t))
 	secret := "/etc/\x1b[31mHOSTSECRET"

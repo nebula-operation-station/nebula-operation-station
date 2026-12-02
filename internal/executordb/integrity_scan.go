@@ -12,7 +12,7 @@ import (
 )
 
 // Retained fim.scan records (ADR 0015 D7 "The executor alone decides what
-// goes into a baseline"; migration 0030; IG-05 intake).
+// goes into a baseline"; migration 0031; IG-05 intake).
 //
 // The executor keeps, per host, the validated records of the latest
 // complete fim.scan run. A new set is written in batches under a fresh
@@ -270,8 +270,9 @@ type FIMRetainWriter struct {
 // BeginFIMRetain starts writing a new retained set for set.HostID. base is
 // the generation of the set the caller merged against (0 if the host had
 // none); if the current generation differs, it fails with
-// ErrFIMRetainConflict. A run older than the one the current set came from
-// fails with ErrFIMRetainStale. Rows of an earlier write that never became
+// ErrFIMRetainConflict. A run older than the one the current set came from,
+// or another run created in the same second, fails with ErrFIMRetainStale
+// (fimRunNotNewer). Rows of an earlier write that never became
 // current are removed first.
 func (db *DB) BeginFIMRetain(set FIMRetainedSet, base int64) (*FIMRetainWriter, error) {
 	if err := set.validateNew(); err != nil {
@@ -282,14 +283,14 @@ func (db *DB) BeginFIMRetain(set FIMRetainedSet, base int64) (*FIMRetainWriter, 
 		return nil, fmt.Errorf("executordb: begin retained set of %s: %w", set.HostID, err)
 	}
 	defer tx.Rollback()
-	cur, created, err := fimCurrent(tx, set.HostID)
+	cur, created, curExec, err := fimCurrent(tx, set.HostID)
 	if err != nil {
 		return nil, err
 	}
 	if cur != base {
 		return nil, fmt.Errorf("%w: host %s", ErrFIMRetainConflict, set.HostID)
 	}
-	if cur != 0 && set.RunCreatedAt.Unix() < created {
+	if cur != 0 && fimRunNotNewer(set.RunCreatedAt.Unix(), set.ExecutionID, created, curExec) {
 		return nil, fmt.Errorf("%w: host %s", ErrFIMRetainStale, set.HostID)
 	}
 	if _, err := tx.Exec(`DELETE FROM fim_retained_records WHERE host_id = ? AND generation != ?`, set.HostID, cur); err != nil {
@@ -302,17 +303,30 @@ func (db *DB) BeginFIMRetain(set FIMRetainedSet, base int64) (*FIMRetainWriter, 
 	return &FIMRetainWriter{db: db, set: set, base: base}, nil
 }
 
+// fimRunNotNewer reports whether a run (created at the Unix second
+// created, execution exec) may not replace the set of the current run
+// (curCreated, curExec). Run times are stored in whole seconds, so their
+// order inside one second is unknown: a different run created in the same
+// second as the current one is refused, not guessed newer. The current run
+// itself may be retained again (a collect repeated after a crash).
+func fimRunNotNewer(created int64, exec string, curCreated int64, curExec string) bool {
+	if created != curCreated {
+		return created < curCreated
+	}
+	return exec != curExec
+}
+
 // fimCurrent returns the host's current generation (0 if none) and the
-// creation time of its run.
-func fimCurrent(tx *sql.Tx, hostID string) (gen, runCreated int64, err error) {
-	err = tx.QueryRow(`SELECT generation, run_created_at FROM fim_retained_sets WHERE host_id = ?`, hostID).Scan(&gen, &runCreated)
+// creation time and execution ID of its run.
+func fimCurrent(tx *sql.Tx, hostID string) (gen, runCreated int64, execID string, err error) {
+	err = tx.QueryRow(`SELECT generation, run_created_at, execution_id FROM fim_retained_sets WHERE host_id = ?`, hostID).Scan(&gen, &runCreated, &execID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, 0, nil
+		return 0, 0, "", nil
 	}
 	if err != nil {
-		return 0, 0, fmt.Errorf("executordb: read retained set of %s: %w", hostID, err)
+		return 0, 0, "", fmt.Errorf("executordb: read retained set of %s: %w", hostID, err)
 	}
-	return gen, runCreated, nil
+	return gen, runCreated, execID, nil
 }
 
 // Add writes one batch of at most MaxFIMRetainBatch records in one
@@ -377,7 +391,7 @@ func (w *FIMRetainWriter) Commit() (FIMRetainedSet, error) {
 		return FIMRetainedSet{}, fmt.Errorf("executordb: commit retained set of %s: %w", host, err)
 	}
 	defer tx.Rollback()
-	cur, _, err := fimCurrent(tx, host)
+	cur, _, _, err := fimCurrent(tx, host)
 	if err != nil {
 		return FIMRetainedSet{}, err
 	}
