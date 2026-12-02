@@ -621,6 +621,12 @@ func panosDestinationTranslation(dt panapi.DestinationTranslation) (string, bool
 	return panosTranslationText(kind, "address "+dt.TranslatedAddress, port)
 }
 
+// parsePANOSNATRules maps the NAT rules in device order. A rule whose match
+// or translation the reply cannot express (r.Unmapped: to-interface,
+// nat-type, target, active-active binding, dns-rewrite, or any unreviewed
+// element, the redaction marker included) is kept in place and the read
+// is marked incomplete with the labels as reasons, as for security rules
+// (panosRuleUnexpressed), so it is never taken as the complete NAT policy.
 func parsePANOSNATRules(body []byte) (panosResult, error) {
 	set, err := panapi.ParseNATRules(body)
 	if err != nil {
@@ -629,11 +635,18 @@ func parsePANOSNATRules(body []byte) (panosResult, error) {
 	var policy netdevcontract.FirewallPolicy
 	msg := &pb.NetDevNATRules{}
 	incomplete := set.Incomplete
+	var reasons []string
 	for _, r := range set.Rules {
 		src, ok1 := panosSourceTranslation(r.SourceTranslation)
 		dst, ok2 := panosDestinationTranslation(r.DestinationTranslation)
 		if !ok1 || !ok2 {
 			incomplete = true
+		}
+		for _, why := range r.Unmapped {
+			incomplete = true
+			if !slices.Contains(reasons, why) {
+				reasons = append(reasons, why)
+			}
 		}
 		policy.NATRules = append(policy.NATRules, netdevcontract.NATRule{Name: r.Name, UUID: r.UUID, From: r.From, To: r.To,
 			Source: r.Source, Destination: r.Destination, Service: r.Service, SourceTranslation: src,
@@ -642,7 +655,8 @@ func parsePANOSNATRules(body []byte) (panosResult, error) {
 			Source: r.Source, Destination: r.Destination, Service: r.Service, SourceTranslation: src,
 			DestinationTranslation: dst, Disabled: r.Disabled, Description: r.Description, Tags: r.Tags})
 	}
-	return panosResult{policy: &policy, incomplete: incomplete,
+	slices.Sort(reasons)
+	return panosResult{policy: &policy, incomplete: incomplete, reasons: reasons,
 		set: func(r *pb.ReadNetDeviceResponse) {
 			r.Payload = &pb.ReadNetDeviceResponse_PanosNatRules{PanosNatRules: msg}
 		}}, nil
