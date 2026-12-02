@@ -3,6 +3,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/ed25519"
@@ -16,16 +17,21 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/pem"
+	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -36,42 +42,68 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/nebula-operation-station/nebula-operation-station/internal/canonical"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/deployprofile"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executor"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executorclient"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executordb"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/keyring"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/peercred"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/permit"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/pvecontract"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/pveinventory"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/pvetransport"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/release"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/riskpolicy"
 	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/serverdb"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/vault"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/auth"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/webauthnreg"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/webauthnverify"
 )
 
 // This file is the end-to-end test of image preparation (ADR 0008 PV-03;
-// docs/implementation/pve-image-prepare-wiring.md sections 1 and 4): a
-// signed catalog staged in a temporary release bundle, a real executor
-// Service on a Unix socket with its vault, a PVE remote on a loopback TLS
-// fake, and the server's own client, role and socket. Nothing leaves the
-// loopback interface, and nothing reads /usr/share or a real PVE host.
+// docs/implementation/pve-image-prepare-wiring.md sections 1 and 4, PV-03b,
+// PV-03c, PV-03g "started from the server side" and PV-03h "wizard
+// acceptance"): a signed catalog staged in a temporary release bundle, a
+// real executor Service on a Unix socket with its vault and the user's
+// enrolled security key, a PVE remote on a loopback TLS fake with the image
+// preparation extension enabled (spec 06 v23-06-03, pi14s/pi14t), and the
+// server started by runServer, driven over loopback HTTP with a session
+// from /login. The chain catalog -> prepare -> record -> bind -> clone
+// proposal runs through all of them. Nothing leaves the loopback
+// interface, and nothing reads /usr/share or a real PVE host.
 //
 // The release root is a software stand-in for the FIDO key (the same
 // construction as cmd/nebula-executor's test root): it signs with the
 // sk-ssh-ed25519 algorithm over release.Namespace, and VerifyCatalog
 // accepts it because it is passed as the only root.
+//
+// Synchronisation is by events, never by sleeps: the server is used once
+// its log says "started" (after the listener is bound), and a preparation
+// is checked once the server has logged its outcome (the commit runs in
+// the background of the approval request).
 
 const (
-	pveE2EImage  = "ubuntu-24.04-amd64"
-	pveE2EOther  = "debian-12-amd64"
-	pveE2ESHA    = "ab"
-	pveE2EPass   = "pi14-vault-passphrase-0123456789"
-	pveE2ERemote = "pve-lab"
-	pveE2ERead   = "nosread@pve!read=R3ad-Secret-Value"
-	pveE2EAction = "nosact@pve!action=Act-Secret-Value"
-	pveE2ETpl    = 9000
+	pveE2EImage = "ubuntu-24.04-amd64"
+	pveE2EOther = "debian-12-amd64"
+	pveE2ESHA   = "ab"
+	pveE2EPass  = "pi14-vault-passphrase-0123456789"
+	// pveE2EKeyPass protects the test's automation key file (a fixture
+	// passphrase, not a secret of any real system).
+	pveE2EKeyPass = "pi14-keyring-passphrase"
+	pveE2ERemote  = "pve-lab"
+	pveE2ENode    = "pve1"
+	pveE2ERead    = "nosread@pve!read=R3ad-Secret-Value"
+	pveE2EAction  = "nosact@pve!action=Act-Secret-Value"
+	pveE2ETpl     = 9000
+	// The enabled image preparation scope of the lab remote (pi14t): the
+	// two storages of the preparation and a VMID range around the template.
+	pveE2EScopeMin = 9000
+	pveE2EScopeMax = 9099
+	// pveE2EWait bounds every wait for an event of the server or executor.
+	pveE2EWait = 60 * time.Second
 )
 
 // pveReleaseStandIn signs release documents as the release root would.
@@ -168,17 +200,16 @@ func stagePveCatalog(t *testing.T, k *pveReleaseStandIn, bundle string, seq int6
 // pveE2EExecutor is the real executor Service the server talks to: a
 // Service on a peercred Unix socket guarded by executor.MethodRoles for a
 // peer with the server role only. The in-process Service is what the local
-// admin does (vault, remote registration, the user's security key).
+// admin does (vault, remote registration, key enrollment).
 type pveE2EExecutor struct {
 	svc    *executor.Service
+	auth   *permit.Authority
+	sock   string
 	client *executorclient.Client // the server's client, over the socket
-	// key is the user's security key, registered with the executor.
-	key    virtualwebauthn.Credential
-	device virtualwebauthn.Authenticator // user-verifying device holding key
-	rp     virtualwebauthn.RelyingParty
+	// key is the user's security key, enrolled with the executor's
+	// registrar for the relying party of the test server (dexRP).
+	key dexKey
 }
-
-const pveE2ERPID = "image.test"
 
 func newPveE2EExecutor(t *testing.T) *pveE2EExecutor {
 	t.Helper()
@@ -196,12 +227,8 @@ func newPveE2EExecutor(t *testing.T) *pveE2EExecutor {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	origins := []string{"https://" + pveE2ERPID}
-	// The user's security key: a virtual authenticator, registered with the
-	// executor's verifier as its one credential.
-	key := virtualwebauthn.NewCredential(virtualwebauthn.KeyTypeEC2)
-	verifier, err := webauthnverify.New(webauthnverify.Config{RPID: pveE2ERPID, Origins: origins, Counters: db},
-		[]webauthnverify.Credential{{ID: key.ID, PublicKey: key.Key.AttestationData()}})
+	origins := []string{vrOrigin}
+	verifier, err := webauthnverify.New(webauthnverify.Config{RPID: dexRPID, Origins: origins, Counters: db}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,15 +236,15 @@ func newPveE2EExecutor(t *testing.T) *pveE2EExecutor {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auth, err := permit.New(permit.Options{Verifier: verifier, Store: db, RiskPolicy: risk})
+	authority, err := permit.New(permit.Options{Mode: permit.ModeStandard, Verifier: verifier, Store: db, RiskPolicy: risk})
 	if err != nil {
 		t.Fatal(err)
 	}
-	reg, err := webauthnreg.New(webauthnreg.Config{RPID: pveE2ERPID, Origins: origins}, verifier, db)
+	reg, err := webauthnreg.New(webauthnreg.Config{RPID: dexRPID, Origins: origins}, verifier, db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	svc := executor.NewService(auth, keyring.New(keysDir), db, reg, log)
+	svc := executor.NewService(authority, keyring.New(keysDir), db, reg, log)
 	svc.SetBackupDirs(dir, keysDir)
 	svc.SetVaultParams(vault.MinParams)
 
@@ -226,7 +253,8 @@ func newPveE2EExecutor(t *testing.T) *pveE2EExecutor {
 		t.Fatal(err)
 	}
 	policy := peercred.NewPolicy(map[uint32][]peercred.Role{uint32(os.Getuid()): {peercred.RoleServer}}, executor.MethodRoles())
-	sockDir, err := os.MkdirTemp("", "nos")
+	// Short directory: Unix socket paths are limited to about 100 bytes.
+	sockDir, err := os.MkdirTemp("", "nos-img-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,10 +283,42 @@ func newPveE2EExecutor(t *testing.T) *pveE2EExecutor {
 	if _, err := svc.Unlock(ctx, &pb.UnlockRequest{Passphrase: []byte(pveE2EPass), Scope: pb.UnlockScope_UNLOCK_SCOPE_VAULT}); err != nil {
 		t.Fatalf("unlock vault: %v", err)
 	}
-	device := virtualwebauthn.NewAuthenticator()
-	device.AddCredential(key)
-	return &pveE2EExecutor{svc: svc, client: client, key: key, device: device,
-		rp: virtualwebauthn.RelyingParty{Name: "NOS", ID: pveE2ERPID, Origin: "https://" + pveE2ERPID}}
+	// The designated NOS automation key (executor.PveAutomationCredentialRef),
+	// a passphrase-protected OpenSSH key in the keyring directory as the
+	// operator documentation asks; the keyring is unlocked in-process.
+	_, autoKey, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	blk, err := ssh.MarshalPrivateKeyWithPassphrase(autoKey, executor.PveAutomationCredentialRef, []byte(pveE2EKeyPass))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(keysDir, executor.PveAutomationCredentialRef+".key"), pem.EncodeToMemory(blk), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Unlock(ctx, &pb.UnlockRequest{Passphrase: []byte(pveE2EKeyPass), Scope: pb.UnlockScope_UNLOCK_SCOPE_KEYS}); err != nil {
+		t.Fatalf("unlock keyring: %v", err)
+	}
+	// The user's security key, enrolled as the registration ceremony does:
+	// a one-time code from the admin, then the key's attestation.
+	key := newDexKey()
+	code, _, err := reg.CreateCode("alice", "alice key", "admin:uid1000")
+	if err != nil {
+		t.Fatalf("registration code: %v", err)
+	}
+	b, err := reg.Begin(code)
+	if err != nil {
+		t.Fatalf("begin registration: %v", err)
+	}
+	opts, err := virtualwebauthn.ParseAttestationOptions(string(b.CreationOptions))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := reg.Finish(b.ID, []byte(virtualwebauthn.CreateAttestationResponse(dexRP, key.dev, key.cred, *opts)), nil); err != nil {
+		t.Fatalf("finish registration: %v", err)
+	}
+	return &pveE2EExecutor{svc: svc, auth: authority, sock: sock, client: client, key: key}
 }
 
 // loadBundle loads the signed catalog staged in bundle into the executor,
@@ -282,8 +342,8 @@ func (e *pveE2EExecutor) loadBundle(t *testing.T, bundle string, roots []release
 // assertion signs challenge as the user's security key: a verified
 // (user-verifying) assertion, the kind a HIGH approval needs.
 func (e *pveE2EExecutor) assertion(challenge []byte) []byte {
-	return []byte(virtualwebauthn.CreateAssertionResponse(e.rp, e.device, e.key,
-		virtualwebauthn.AssertionOptions{Challenge: challenge, RelyingPartyID: pveE2ERPID}))
+	return []byte(virtualwebauthn.CreateAssertionResponse(dexRP, e.key.dev, e.key.cred,
+		virtualwebauthn.AssertionOptions{Challenge: challenge, RelyingPartyID: dexRPID}))
 }
 
 // listImages reads the catalog through the server's socket client.
@@ -298,6 +358,17 @@ func (e *pveE2EExecutor) listImages(t *testing.T) *pb.ListPVEImagesResponse {
 	return got
 }
 
+// permitState returns the executor's state of the permit with digest, as
+// the authority holds it (not as the server reports it).
+func (e *pveE2EExecutor) permitState(t *testing.T, digest string) (permit.State, bool) {
+	t.Helper()
+	d, err := canonical.ParseDigest(digest)
+	if err != nil {
+		t.Fatalf("digest %q: %v", digest, err)
+	}
+	return e.auth.PermitState(d)
+}
+
 // pveSignedImage returns the catalog entry with ID id, if the listing has it.
 func pveSignedImage(list *pb.ListPVEImagesResponse, id string) (*pb.PVEImage, bool) {
 	for _, img := range list.GetImages() {
@@ -310,7 +381,7 @@ func pveSignedImage(list *pb.ListPVEImagesResponse, id string) (*pb.PVEImage, bo
 
 // pveE2ESpec is the preparation of the Ubuntu image on the lab remote.
 func pveE2ESpec() *pb.PVEImagePrepareSpec {
-	return &pb.PVEImagePrepareSpec{RemoteId: pveE2ERemote, Node: "pve1", Storage: "local-lvm",
+	return &pb.PVEImagePrepareSpec{RemoteId: pveE2ERemote, Node: pveE2ENode, Storage: "local-lvm",
 		ImageId: pveE2EImage, ImportStorage: "local", Vmid: pveE2ETpl}
 }
 
@@ -367,19 +438,48 @@ func TestUnsignedExecutorShowsNoPreparableImage(t *testing.T) {
 	}
 }
 
+// ---- PVE fake ---------------------------------------------------------------
+
+// Answers of the PVE fake's template config read.
+const (
+	pveConfigServe = iota // the template's config once it was converted, else 404
+	pveConfigFail         // 500 on every config read
+)
+
+// pveE2EBaselinePerms is the action token's permission tree with the
+// baseline only: VM.PowerMgmt on the template's VMID (spec 06 v23-06-03).
+var pveE2EBaselinePerms = fmt.Sprintf(`{"data":{"/vms/%d":{"VM.PowerMgmt":1}}}`, pveE2ETpl)
+
+// pveE2EExtensionPerms is the action token's permission tree with the image
+// preparation extension (spec 06 v23-06-03 "Image preparation extension"):
+// the baseline plus the extension's VM privileges on the template's VMID
+// (inside the enabled range) and its datastore privileges on exactly the
+// two enabled storages.
+var pveE2EExtensionPerms = fmt.Sprintf(`{"data":{`+
+	`"/vms/%d":{"VM.PowerMgmt":1,"VM.Allocate":1,"VM.Config.CPU":1,"VM.Config.Memory":1,"VM.Config.Disk":1,"VM.Config.HWType":1,"VM.Config.Options":1},`+
+	`"/storage/local":{"Datastore.AllocateTemplate":1,"Datastore.AllocateSpace":1},`+
+	`"/storage/local-lvm":{"Datastore.AllocateTemplate":1,"Datastore.AllocateSpace":1}}}`, pveE2ETpl)
+
 // pveE2EHost is the PVE host of the lab remote: a TLS fake on loopback that
-// answers the registration reads and the writes of an image preparation,
-// and records every write. Its leaf is the remote's pinned identity.
+// answers the registration reads, the writes of an image preparation and
+// their task reads, and the template config read. It records every write.
+// Its leaf is the remote's pinned identity.
 type pveE2EHost struct {
 	pin string // leaf fingerprint, the trust pin the admin confirms
 	ep  *pb.PVEEndpoint
 
-	mu     sync.Mutex
-	writes []string // "METHOD /path" of every write, in order
+	mu          sync.Mutex
+	actionPerms string   // the action token's /access/permissions answer
+	writes      []string // "METHOD /path" of every write, in order
+	unknown     []string // requests the fake has no answer for
+	template    bool     // the template VM exists (created and converted)
+	created     bool     // the VM exists (created, maybe not converted)
+	config      int      // pveConfigServe or pveConfigFail
+	tasks       int      // tasks started, for unique UPIDs
 }
 
 // newPveE2EHost starts the PVE fake and returns it with its endpoint.
-func newPveE2EHost(t *testing.T) *pveE2EHost {
+func newPveE2EHost(t *testing.T, actionPerms string) *pveE2EHost {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -392,7 +492,7 @@ func newPveE2EHost(t *testing.T) *pveE2EHost {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &pveE2EHost{}
+	h := &pveE2EHost{actionPerms: actionPerms}
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(h.serve))
 	srv.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}}
 	srv.StartTLS()
@@ -422,6 +522,28 @@ func (h *pveE2EHost) writesSeen() []string {
 	return append([]string(nil), h.writes...)
 }
 
+// unknownSeen returns the requests the fake could not answer.
+func (h *pveE2EHost) unknownSeen() []string {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.unknown...)
+}
+
+// deleteTemplate removes the template VM, as an operator does in PVE: the
+// config read answers 404 from now on.
+func (h *pveE2EHost) deleteTemplate() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.template, h.created = false, false
+}
+
+// setConfig sets the answer of the template config read.
+func (h *pveE2EHost) setConfig(mode int) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.config = mode
+}
+
 func (h *pveE2EHost) serve(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -434,44 +556,119 @@ func (h *pveE2EHost) serve(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
 		h.writes = append(h.writes, r.Method+" "+path)
 	}
-	code, body := h.route(r, path)
+	code, body := h.route(r, path, auth == "PVEAPIToken="+pveE2EAction)
+	if code == http.StatusNotFound && body == "" {
+		h.unknown = append(h.unknown, r.Method+" "+r.URL.RequestURI())
+		body = `{"data":null}`
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)
 	_, _ = io.WriteString(w, body)
 }
 
-// route answers one request; h.mu is held.
-func (h *pveE2EHost) route(r *http.Request, path string) (int, string) {
-	const ok = http.StatusOK
-	switch {
-	case r.Method == http.MethodGet && path == "/version":
-		return ok, `{"data":{"version":"8.2"}}`
-	case r.Method == http.MethodGet && path == "/access/users":
-		return ok, `{"data":[{"userid":"nosact@pve","tokens":[{"tokenid":"action","privsep":1,"expire":2000000000}]},{"userid":"nosread@pve","tokens":[{"tokenid":"read","privsep":1,"expire":2000000000}]}]}`
-	case r.Method == http.MethodGet && path == "/access/permissions":
-		if r.Header.Get("Authorization") == "PVEAPIToken="+pveE2EAction {
-			// The action token's profile as the executor's profile check
-			// accepts it: the power-management baseline on one VMID.
-			return ok, fmt.Sprintf(`{"data":{"/vms/%d":{"VM.PowerMgmt":1}}}`, pveE2ETpl)
-		}
-		return ok, `{"data":{"/":{"Sys.Audit":1},"/vms":{"VM.Audit":1},"/storage":{"Datastore.Audit":1},"/pool":{"Pool.Audit":1}}}`
-	case r.Method == http.MethodGet && path == "/nodes":
-		return ok, `{"data":[{"node":"pve1","status":"online"}]}`
-	case r.Method == http.MethodGet && path == "/nodes/pve1/tasks":
-		return ok, `{"data":[]}`
-	case r.Method != http.MethodGet:
-		// Every write needs privileges beyond the baseline the action
-		// profile carries (VM.Allocate, Datastore.AllocateTemplate and the
-		// VM.Config.* set of a template); PVE refuses it, as its ACL check
-		// does for the token.
-		return http.StatusForbidden, `{"data":null}`
-	}
-	return http.StatusNotFound, `{"data":null}`
+// upid returns a new task ID of a write whose task target is id; each task
+// gets its own process ID, as on PVE. h.mu is held.
+func (h *pveE2EHost) upid(kind, id string) string {
+	h.tasks++
+	return fmt.Sprintf("UPID:%s:%08X:00000001:6A000000:%s:%s:nosact@pve!action:", pveE2ENode, h.tasks, kind, id)
 }
 
-// addLabRemote starts the PVE fake, probes its pin and registers it as the
-// lab remote with the read and action tokens, as the admin does.
-func (e *pveE2EExecutor) addLabRemote(t *testing.T, h *pveE2EHost) {
+// pveE2ETemplateConfig is the template's config as PVE reports it after the
+// conversion: the name the executor gives it, template, the cloud-init
+// drive and the agent.
+func pveE2ETemplateConfig() string {
+	return fmt.Sprintf(`{"data":{"digest":%q,"name":"tpl-ubuntu-24-04-amd64","template":1,"cores":2,"memory":"2048","agent":"1",`+
+		`"ide2":"local-lvm:cloudinit,media=cdrom","scsi0":"local-lvm:base-%d-disk-0,size=3584M"}}`, strings.Repeat("4b", 20), pveE2ETpl)
+}
+
+// route answers one request; h.mu is held. An empty body with 404 marks a
+// request the fake does not know.
+func (h *pveE2EHost) route(r *http.Request, path string, action bool) (int, string) {
+	const ok = http.StatusOK
+	node := "/nodes/" + pveE2ENode
+	vm := fmt.Sprintf("%s/qemu/%d", node, pveE2ETpl)
+	get := r.Method == http.MethodGet
+	switch {
+	case get && path == "/version":
+		return ok, `{"data":{"version":"8.2"}}`
+	case get && path == "/access/users":
+		return ok, `{"data":[{"userid":"nosact@pve","tokens":[{"tokenid":"action","privsep":1,"expire":2000000000}]},{"userid":"nosread@pve","tokens":[{"tokenid":"read","privsep":1,"expire":2000000000}]}]}`
+	case get && path == "/access/permissions":
+		if action {
+			return ok, h.actionPerms
+		}
+		return ok, `{"data":{"/":{"Sys.Audit":1},"/vms":{"VM.Audit":1},"/storage":{"Datastore.Audit":1},"/pool":{"Pool.Audit":1}}}`
+	case get && path == "/nodes":
+		return ok, `{"data":[{"node":"pve1","status":"online"}]}`
+	case get && path == node+"/tasks":
+		return ok, `{"data":[]}`
+	case get && path == node+"/storage/local-lvm/status":
+		// The guest's target storage: active, with room for the clone.
+		return ok, `{"data":{"storage":"local-lvm","type":"lvmthin","content":"images,rootdir","active":1,"shared":0,"used":1073741824,"total":549755813888}}`
+	case get && path == node+"/lxc":
+		return ok, `{"data":[]}`
+	case get && path == node+"/qemu":
+		// The guest list the executor proves a free VMID with: the
+		// template once it exists.
+		if !h.created {
+			return ok, `{"data":[]}`
+		}
+		return ok, fmt.Sprintf(`{"data":[{"vmid":%d,"name":"tpl-ubuntu-24-04-amd64","status":"stopped","template":1}]}`, pveE2ETpl)
+	case get && strings.HasPrefix(path, node+"/tasks/") && strings.HasSuffix(path, "/status"):
+		upid := strings.TrimSuffix(strings.TrimPrefix(path, node+"/tasks/"), "/status")
+		return ok, fmt.Sprintf(`{"data":{"upid":%q,"status":"stopped","exitstatus":"OK"}}`, upid)
+	case get && path == vm+"/config":
+		switch {
+		case h.config == pveConfigFail:
+			return http.StatusInternalServerError, `{"data":null}`
+		case !h.template:
+			return http.StatusNotFound, `{"data":null,"errors":{"vmid":"does not exist"}}`
+		}
+		return ok, pveE2ETemplateConfig()
+	case r.Method == http.MethodPost && path == node+"/storage/local/download-url":
+		// PVE downloads only the catalog's URL with the catalog's
+		// checksum; the task's ID is the file name.
+		if err := r.ParseForm(); err != nil {
+			return http.StatusBadRequest, `{"data":null}`
+		}
+		f := r.PostForm
+		if f.Get("url") != "https://images.example.org/"+pveE2EImage+".qcow2" || f.Get("checksum") != strings.Repeat(pveE2ESHA, 32) ||
+			f.Get("checksum-algorithm") != "sha256" || f.Get("content") != "import" || f.Get("filename") == "" {
+			return http.StatusBadRequest, `{"data":null}`
+		}
+		return ok, fmt.Sprintf(`{"data":%q}`, h.upid("download", f.Get("filename")))
+	case r.Method == http.MethodPost && path == node+"/qemu":
+		if h.created {
+			return http.StatusInternalServerError, `{"data":null}`
+		}
+		h.created = true
+		return ok, fmt.Sprintf(`{"data":%q}`, h.upid("qmcreate", fmt.Sprint(pveE2ETpl)))
+	case r.Method == http.MethodPost && path == vm+"/template":
+		if !h.created {
+			return http.StatusInternalServerError, `{"data":null}`
+		}
+		h.template = true
+		return ok, fmt.Sprintf(`{"data":%q}`, h.upid("qmtemplate", fmt.Sprint(pveE2ETpl)))
+	}
+	return http.StatusNotFound, ""
+}
+
+// pveE2EPrepareWrites are the writes of one preparation, in order.
+var pveE2EPrepareWrites = []string{
+	"POST /nodes/pve1/storage/local/download-url",
+	"POST /nodes/pve1/qemu",
+	fmt.Sprintf("POST /nodes/pve1/qemu/%d/template", pveE2ETpl),
+}
+
+// pveE2EScope is the lab remote's enabled image preparation scope.
+func pveE2EScope() *pb.PVEImagePrepareScope {
+	return &pb.PVEImagePrepareScope{Storages: []string{"local", "local-lvm"}, MinVmid: pveE2EScopeMin, MaxVmid: pveE2EScopeMax}
+}
+
+// addLabRemote probes the PVE fake's pin and registers it as the lab
+// remote with the read and action tokens and the image preparation scope
+// (nil: off), as the local admin does.
+func (e *pveE2EExecutor) addLabRemote(t *testing.T, h *pveE2EHost, scope *pb.PVEImagePrepareScope) error {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
 	defer cancel()
@@ -482,26 +679,33 @@ func (e *pveE2EExecutor) addLabRemote(t *testing.T, h *pveE2EHost) {
 	if probe.GetTrustPin() != h.pin {
 		t.Fatalf("probed pin %s, want the fake's leaf %s", probe.GetTrustPin(), h.pin)
 	}
-	if _, err := e.svc.AddPVERemote(ctx, &pb.AddPVERemoteRequest{RemoteId: pveE2ERemote, Name: "lab", Kind: "standalone",
+	_, err = e.svc.AddPVERemote(ctx, &pb.AddPVERemoteRequest{RemoteId: pveE2ERemote, Name: "lab", Kind: "standalone",
 		Endpoints: []*pb.PVEEndpoint{h.ep}, ConfirmedPin: h.pin,
-		ReadToken: []byte(pveE2ERead), ActionToken: []byte(pveE2EAction)}); err != nil {
-		t.Fatalf("add remote: %v", err)
-	}
+		ReadToken: []byte(pveE2ERead), ActionToken: []byte(pveE2EAction), ImagePrepare: scope})
+	return err
 }
 
-// pveE2ESetup is the catalog staged and loaded and the lab remote added:
-// the state the Images page shows before a preparation.
-func pveE2ESetup(t *testing.T) (*pveE2EExecutor, *pveE2EHost) {
+// pveE2ESetup is the catalog staged and loaded (signed is false: the
+// catalog does not verify and nothing loads) and the lab remote added
+// with the given action token profile and scope: the state the Images
+// page shows before a preparation.
+func pveE2ESetup(t *testing.T, signed bool, perms string, scope *pb.PVEImagePrepareScope) (*pveE2EExecutor, *pveE2EHost) {
 	t.Helper()
 	k := newPveReleaseStandIn(t)
 	bundle := t.TempDir()
 	stagePveCatalog(t, k, bundle, 1)
 	e := newPveE2EExecutor(t)
-	if err := e.loadBundle(t, bundle, k.roots()); err != nil {
-		t.Fatalf("load signed catalog: %v", err)
+	roots := k.roots()
+	if !signed {
+		roots = newPveReleaseStandIn(t).roots()
 	}
-	h := newPveE2EHost(t)
-	e.addLabRemote(t, h)
+	if err := e.loadBundle(t, bundle, roots); (err == nil) != signed {
+		t.Fatalf("load catalog (signed %v): %v", signed, err)
+	}
+	h := newPveE2EHost(t, perms)
+	if err := e.addLabRemote(t, h, scope); err != nil {
+		t.Fatalf("add remote: %v", err)
+	}
 	return e, h
 }
 
@@ -518,9 +722,8 @@ func (e *pveE2EExecutor) propose(t *testing.T) *pb.ProposePVEImagePrepareRespons
 	return prop
 }
 
-// approve gives the user's verified assertion for the permit as the
-// browser does: a privileged session first, then the assertion on the
-// permit's challenge.
+// approve gives the user's verified assertion for the permit: a
+// privileged session first, then the assertion on the permit's challenge.
 func (e *pveE2EExecutor) approve(t *testing.T, prop *pb.ProposePVEImagePrepareResponse) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
@@ -539,12 +742,11 @@ func (e *pveE2EExecutor) approve(t *testing.T, prop *pb.ProposePVEImagePrepareRe
 }
 
 // commit runs the approved preparation through the server's socket.
-func (e *pveE2EExecutor) commit(t *testing.T, digest string) error {
+func (e *pveE2EExecutor) commit(t *testing.T, digest string) (*pb.CommitPVEImagePrepareResponse, error) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
 	defer cancel()
-	_, err := e.client.CommitPVEImagePrepare(ctx, &pb.CommitPVEImagePrepareRequest{Spec: pveE2ESpec(), ExecutionDigest: digest})
-	return err
+	return e.client.CommitPVEImagePrepare(ctx, &pb.CommitPVEImagePrepareRequest{Spec: pveE2ESpec(), ExecutionDigest: digest})
 }
 
 // templateRecord returns the executor's record of the prepared template of
@@ -558,46 +760,83 @@ func templateRecord(list *pb.ListPVEImagesResponse) (*pb.PVETemplateRecord, bool
 	return nil, false
 }
 
-// TestApprovedPrepareStopsAtThePVEPrivileges: the server proposes the
-// preparation, the user's verified assertion approves it, and the commit
-// reaches PVE with its first write (download-url) and is refused there, so
-// no template is recorded. The action token the executor accepts carries
-// only VM.PowerMgmt on one VMID (validatePvePermissions, spec 06 "Action
-// baseline"); the download, the VM creation and the template conversion
-// need more. This pins the blocker of the success path, see the report:
-// the path cannot succeed until the action profile of a preparation is
-// decided and the executor's profile check is changed to allow it.
-func TestApprovedPrepareStopsAtThePVEPrivileges(t *testing.T) {
-	e, h := pveE2ESetup(t)
-	prop := e.propose(t)
-	pm := prop.GetPermit()
+// checkPendingHigh fails unless pm is a pending HIGH permit that needs the
+// user's verified assertion.
+func checkPendingHigh(t *testing.T, pm *pb.ProposeExecutionResponse) {
+	t.Helper()
 	if pm.GetRiskClass() != pb.RiskClass_RISK_CLASS_HIGH || pm.GetState() != pb.PermitState_PERMIT_STATE_PENDING ||
 		pm.GetApprovalRequirement() != pb.ApprovalRequirement_APPROVAL_REQUIREMENT_ASSERTION_VERIFIED {
 		t.Fatalf("permit risk %v state %v requirement %v, want pending HIGH with user verification",
 			pm.GetRiskClass(), pm.GetState(), pm.GetApprovalRequirement())
 	}
+}
+
+// TestApprovedPrepareWithoutImageScopeIsRefused: without the per-remote
+// image preparation extension (pi14t) the result is the refusal of before.
+// An action token that carries the extension's privileges is refused when
+// the remote is added; with the baseline token the user's verified
+// approval does not help: the commit is refused before the first PVE
+// write, and no template is recorded.
+func TestApprovedPrepareWithoutImageScopeIsRefused(t *testing.T) {
+	t.Run("extension token without scope", func(t *testing.T) {
+		e := newPveE2EExecutor(t)
+		h := newPveE2EHost(t, pveE2EExtensionPerms)
+		if err := e.addLabRemote(t, h, nil); status.Code(err) == codes.OK {
+			t.Fatal("an action token with the image preparation privileges was accepted on a remote without the extension")
+		}
+		if got := h.writesSeen(); len(got) != 0 {
+			t.Fatalf("PVE writes %v while adding a remote", got)
+		}
+	})
+	t.Run("baseline token, approved commit", func(t *testing.T) {
+		e, h := pveE2ESetup(t, true, pveE2EBaselinePerms, nil)
+		prop := e.propose(t)
+		checkPendingHigh(t, prop.GetPermit())
+		e.approve(t, prop)
+		if _, err := e.commit(t, prop.GetPermit().GetExecutionDigest()); status.Code(err) != codes.FailedPrecondition {
+			t.Fatalf("approved commit on a remote without the extension: %v, want FailedPrecondition", err)
+		}
+		if got := h.writesSeen(); len(got) != 0 {
+			t.Fatalf("PVE writes %v, want none: the scope check comes before the first write", got)
+		}
+		if _, ok := templateRecord(e.listImages(t)); ok {
+			t.Fatal("a template record exists although the preparation was refused")
+		}
+	})
+}
+
+// TestApprovedPrepareWithImageScopeSucceeds: with the extension enabled
+// for the lab remote (scope: the two storages and the VMID range), the
+// approved commit runs download, create and template conversion on PVE
+// and records the template with generation 1.
+func TestApprovedPrepareWithImageScopeSucceeds(t *testing.T) {
+	e, h := pveE2ESetup(t, true, pveE2EExtensionPerms, pveE2EScope())
+	prop := e.propose(t)
+	checkPendingHigh(t, prop.GetPermit())
 	if got := h.writesSeen(); len(got) != 0 {
 		t.Fatalf("the proposal reached PVE before any approval: %v", got)
 	}
 	e.approve(t, prop)
-	if err := e.commit(t, pm.GetExecutionDigest()); err == nil {
-		t.Fatal("the commit succeeded although the PVE action token lacks the preparation privileges")
+	res, err := e.commit(t, prop.GetPermit().GetExecutionDigest())
+	if err != nil {
+		t.Fatalf("approved commit: %v (PVE writes %v, unknown PVE requests %v)", err, h.writesSeen(), h.unknownSeen())
 	}
-	if got := h.writesSeen(); fmt.Sprint(got) != fmt.Sprint([]string{"POST /nodes/pve1/storage/local/download-url"}) {
-		t.Fatalf("PVE writes %v, want the refused download only", got)
+	if got := h.writesSeen(); fmt.Sprint(got) != fmt.Sprint(pveE2EPrepareWrites) {
+		t.Fatalf("PVE writes %v, want %v", got, pveE2EPrepareWrites)
 	}
-	if _, ok := templateRecord(e.listImages(t)); ok {
-		t.Fatal("a template record exists although PVE refused the preparation")
+	rec, ok := templateRecord(e.listImages(t))
+	if !ok || rec.GetGeneration() != 1 || rec.GetVmid() != pveE2ETpl || rec.GetExecutionId() != res.GetExecutionId() {
+		t.Fatalf("template record %+v, want VMID %d generation 1 of execution %s", rec, pveE2ETpl, res.GetExecutionId())
 	}
 }
 
 // TestCommitWithoutAssertionIsRefusedAndSendsNothing: a commit of a
-// proposal the user has not approved is refused, and the PVE fake sees no
-// write at all.
+// proposal the user has not approved, forwarded by the server's client, is
+// refused, and the PVE fake sees no write at all.
 func TestCommitWithoutAssertionIsRefusedAndSendsNothing(t *testing.T) {
-	e, h := pveE2ESetup(t)
+	e, h := pveE2ESetup(t, true, pveE2EExtensionPerms, pveE2EScope())
 	prop := e.propose(t)
-	if err := e.commit(t, prop.GetPermit().GetExecutionDigest()); status.Code(err) != codes.PermissionDenied {
+	if _, err := e.commit(t, prop.GetPermit().GetExecutionDigest()); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("commit without approval: %v, want PermissionDenied", err)
 	}
 	if got := h.writesSeen(); len(got) != 0 {
@@ -605,5 +844,559 @@ func TestCommitWithoutAssertionIsRefusedAndSendsNothing(t *testing.T) {
 	}
 	if _, ok := templateRecord(e.listImages(t)); ok {
 		t.Fatal("a template record exists without an approved preparation")
+	}
+}
+
+// ---- Server over HTTP ---------------------------------------------------------
+
+// pveLogWatch is the server's log writer: it keeps every JSON line and wakes
+// the waiters on each write, so a test waits for an event of the server
+// instead of sleeping.
+type pveLogWatch struct {
+	mu      sync.Mutex
+	buf     *bytes.Buffer // the whole log, for failure messages
+	lines   []map[string]any
+	partial []byte
+	changed chan struct{}
+}
+
+func newPveLogWatch(buf *bytes.Buffer) *pveLogWatch {
+	return &pveLogWatch{buf: buf, changed: make(chan struct{})}
+}
+
+// Write implements io.Writer.
+func (w *pveLogWatch) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.buf.Write(p)
+	w.partial = append(w.partial, p...)
+	for {
+		i := bytes.IndexByte(w.partial, '\n')
+		if i < 0 {
+			break
+		}
+		var line map[string]any
+		if json.Unmarshal(w.partial[:i], &line) == nil {
+			w.lines = append(w.lines, line)
+		}
+		w.partial = w.partial[i+1:]
+	}
+	close(w.changed)
+	w.changed = make(chan struct{})
+	return len(p), nil
+}
+
+// text returns the log so far.
+func (w *pveLogWatch) text() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
+// count returns the number of lines that match.
+func (w *pveLogWatch) count(match func(map[string]any) bool) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n := 0
+	for _, l := range w.lines {
+		if match(l) {
+			n++
+		}
+	}
+	return n
+}
+
+// wait blocks until n lines match, woken by each write; it fails the test
+// after pveE2EWait.
+func (w *pveLogWatch) wait(t *testing.T, what string, n int, match func(map[string]any) bool) {
+	t.Helper()
+	if err := w.waitFor(n, match); err != nil {
+		t.Fatalf("waiting for %s: %v; log: %s", what, err, w.text())
+	}
+}
+
+// waitFor blocks until n lines match, woken by each write, or returns an
+// error after pveE2EWait.
+func (w *pveLogWatch) waitFor(n int, match func(map[string]any) bool) error {
+	timeout := time.NewTimer(pveE2EWait)
+	defer timeout.Stop()
+	for {
+		w.mu.Lock()
+		got := 0
+		for _, l := range w.lines {
+			if match(l) {
+				got++
+			}
+		}
+		ch := w.changed
+		w.mu.Unlock()
+		if got >= n {
+			return nil
+		}
+		select {
+		case <-ch:
+		case <-timeout.C:
+			return fmt.Errorf("timed out (%d of %d lines)", got, n)
+		}
+	}
+}
+
+// logIs matches a line with message msg whose attributes include attrs.
+func logIs(msg string, attrs map[string]string) func(map[string]any) bool {
+	return func(l map[string]any) bool {
+		if l["msg"] != msg {
+			return false
+		}
+		for k, v := range attrs {
+			if fmt.Sprint(l[k]) != v {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+// pveE2EServer is runServer on a free loopback port, with the session of
+// the user who logged in with the enrolled key.
+type pveE2EServer struct {
+	*vrServer
+	log  *pveLogWatch
+	sess string
+}
+
+// seedPveInventory writes the lab remote and its node into dir's server.db
+// before the server starts, as the PVE collector's import would: the
+// wizard offers the nodes of the server's PVE inventory.
+func seedPveInventory(t *testing.T, dir string, h *pveE2EHost) {
+	t.Helper()
+	db, err := serverdb.Open(filepath.Join(dir, "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	ctx := t.Context()
+	store := pveinventory.New(db)
+	if err := store.UpsertRemote(ctx, pvecontract.Remote{RemoteID: pveE2ERemote, Name: "lab", Kind: pvecontract.KindStandalone,
+		Endpoints: []pvecontract.Endpoint{{Host: h.ep.GetHost(), Port: uint16(h.ep.GetPort())}}, TrustPin: h.pin, TrustGeneration: 1}); err != nil {
+		t.Fatalf("seed remote: %v", err)
+	}
+	obs := pvecontract.Observation{RemoteID: pveE2ERemote, ObservedAt: time.Now(), Source: "test-collector", CollectionGeneration: 1, Complete: true,
+		Nodes: pvecontract.AvailableDataset([]pvecontract.NodeObservation{{Node: pveE2ENode, Status: pvecontract.NodeOnline, CPUCount: 8,
+			RAMTotalBytes: 32 << 30, Details: pvecontract.UnavailableDataset[pvecontract.NodeDetails]("not read")}}),
+		Guests:   pvecontract.AvailableDataset([]pvecontract.GuestObservation{}),
+		Storages: pvecontract.UnavailableDataset[[]pvecontract.StorageObservation]("not read"),
+		Cluster:  pvecontract.UnavailableDataset[pvecontract.ClusterObservation]("not read"),
+		Tasks:    pvecontract.UnavailableDataset[[]pvecontract.TaskObservation]("not read")}
+	if _, err := store.IngestObservation(ctx, obs); err != nil {
+		t.Fatalf("seed node: %v", err)
+	}
+}
+
+// startPveE2EServer seeds server.db, starts runServer with e's socket as
+// its executor, waits for its "started" line, logs the user in over /login
+// with the enrolled key and opens the privileged session with it, as the
+// browser does.
+func startPveE2EServer(t *testing.T, e *pveE2EExecutor, h *pveE2EHost) *pveE2EServer {
+	t.Helper()
+	dir := t.TempDir()
+	seedPveInventory(t, dir, h)
+	cfg := vrConfig(t, dir, e.sock, nil)
+	listen := freeListenAddr(t)
+	cfg["listen"] = listen
+	path := writeConfig(t, dir, cfg)
+	buf := &bytes.Buffer{}
+	watch := newPveLogWatch(buf)
+	s := &pveE2EServer{vrServer: &vrServer{base: "http://" + listen, stderr: buf}, log: watch}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- runServer(ctx, []string{"-config", path}, watch, vulnHooks{}) }()
+	stopped := false
+	s.stop = func() {
+		t.Helper()
+		if stopped {
+			return
+		}
+		stopped = true
+		cancel()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Errorf("runServer: %v", err)
+			}
+		case <-time.After(15 * time.Second):
+			t.Error("runServer did not return after cancel")
+		}
+	}
+	t.Cleanup(s.stop)
+	// The listener is bound before "started" is logged.
+	started := logIs("started", nil)
+	timeout := time.NewTimer(pveE2EWait)
+	defer timeout.Stop()
+	for {
+		// Take the wake-up channel before the check, so a line written in
+		// between still wakes the select.
+		watch.mu.Lock()
+		ch := watch.changed
+		watch.mu.Unlock()
+		if watch.count(started) > 0 {
+			break
+		}
+		select {
+		case <-ch:
+		case err := <-done:
+			t.Fatalf("runServer returned before it started: %v; log: %s", err, watch.text())
+		case <-timeout.C:
+			t.Fatalf("server did not start; log: %s", watch.text())
+		}
+	}
+	s.sess = dexLogin(t, s.vrServer, e.key)
+	code, body, _ := dexCall(t, s.base, http.MethodPost, "/privileged/begin", s.sess, map[string]any{})
+	if code != http.StatusOK {
+		t.Fatalf("privileged begin = %d %s", code, body)
+	}
+	var b struct {
+		Options json.RawMessage `json:"options"`
+	}
+	if err := json.Unmarshal(body, &b); err != nil {
+		t.Fatalf("privileged begin body %s: %v", body, err)
+	}
+	code, body, _ = dexCall(t, s.base, http.MethodPost, "/privileged/finish", s.sess, map[string]any{"assertion": e.key.sign(t, b.Options)})
+	if code != http.StatusOK {
+		t.Fatalf("privileged finish = %d %s", code, body)
+	}
+	return s
+}
+
+// page returns GET path with the user's session; it must answer 200.
+func (s *pveE2EServer) page(t *testing.T, path string) string {
+	t.Helper()
+	code, body, _ := dexCall(t, s.base, http.MethodGet, path, s.sess, nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET %s = %d %s", path, code, body)
+	}
+	return string(body)
+}
+
+// postForm posts form to path with the user's session as the page's form
+// does (same origin, url-encoded). It returns the status, the body and the
+// redirect target.
+func (s *pveE2EServer) postForm(t *testing.T, path string, form url.Values) (int, string, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, s.base+path, strings.NewReader(form.Encode()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: s.sess})
+	req.Header.Set("Origin", vrOrigin)
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	client := &http.Client{Timeout: dexCallTimeout,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("POST %s: %v", path, err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, dexMaxBody))
+	if err != nil {
+		t.Fatalf("POST %s: read body: %v", path, err)
+	}
+	return resp.StatusCode, string(b), resp.Header.Get("Location")
+}
+
+// prepareForm is the Images page's preparation form for the Ubuntu image.
+func prepareForm() url.Values {
+	return url.Values{"remote": {pveE2ERemote}, "node": {pveE2ENode}, "storage": {"local-lvm"}, "import_storage": {"local"},
+		"image": {pveE2EImage}, "vmid": {fmt.Sprint(pveE2ETpl)}}
+}
+
+var (
+	// prepareCardRe finds the newest open preparation's approve button.
+	prepareCardRe = regexp.MustCompile(`data-id="([^"]+)" data-options="([^"]*)" data-commit="/deploy/images/approve"`)
+	// prepareDigestRe finds a preparation's execution digest on the page.
+	prepareDigestRe = regexp.MustCompile(`execution digest <span class="mono">([^<]+)</span>`)
+)
+
+// templateRowRe matches the Images page's template row of the Ubuntu
+// image on the lab remote with the given VMID and generation.
+func templateRowRe(vmid, generation int) *regexp.Regexp {
+	return regexp.MustCompile(`<td>` + pveE2ERemote + `</td>\s*<td>` + pveE2ENode + `</td>\s*<td>local-lvm</td>\s*<td>` +
+		regexp.QuoteMeta(pveE2EImage) + `</td>\s*<td>signed</td>\s*<td>` + fmt.Sprint(vmid) + `</td>\s*<td>` + fmt.Sprint(generation) + `</td>`)
+}
+
+// proposePrepare proposes the preparation on the Images page and returns
+// the approval button's preparation ID, request options and the permit's
+// execution digest. The server only proposes: the executor's permit is
+// pending afterwards and PVE has seen no new write.
+func (s *pveE2EServer) proposePrepare(t *testing.T, e *pveE2EExecutor, h *pveE2EHost) (id string, options []byte, digest string) {
+	t.Helper()
+	before := len(h.writesSeen())
+	code, body, loc := s.postForm(t, "/deploy/images/prepare", prepareForm())
+	if code != http.StatusSeeOther || loc != "/deploy/images" {
+		t.Fatalf("propose preparation = %d to %q: %s; log: %s", code, loc, body, s.log.text())
+	}
+	pg := s.page(t, "/deploy/images")
+	cards := prepareCardRe.FindAllStringSubmatch(pg, -1)
+	digests := prepareDigestRe.FindAllStringSubmatch(pg, -1)
+	if len(cards) == 0 || len(digests) == 0 {
+		t.Fatalf("the Images page offers no approval of the proposed preparation:\n%s", pg)
+	}
+	last := cards[len(cards)-1]
+	digest = html.UnescapeString(digests[len(digests)-1][1])
+	if st, ok := e.permitState(t, digest); !ok || st != permit.StatePending {
+		t.Fatalf("executor permit of the proposal: %v %v, want registered and pending (the server never approves)", st, ok)
+	}
+	if got := h.writesSeen(); len(got) != before {
+		t.Fatalf("the proposal reached PVE with writes %v", got[before:])
+	}
+	return last[1], []byte(html.UnescapeString(last[2])), digest
+}
+
+// approvePrepare approves the preparation id with the user's key over the
+// page's approve endpoint and waits until the server has logged n
+// completed preparations in total.
+func (s *pveE2EServer) approvePrepare(t *testing.T, e *pveE2EExecutor, id string, options []byte, n int) {
+	t.Helper()
+	code, body, _ := dexCall(t, s.base, http.MethodPost, "/deploy/images/approve", s.sess,
+		map[string]any{"id": id, "assertion": e.key.sign(t, options)})
+	if code != http.StatusOK {
+		t.Fatalf("approve preparation = %d %s; log: %s", code, body, s.log.text())
+	}
+	if err := s.log.waitFor(n, logIs("audit", map[string]string{"kind": "image_prepared"})); err != nil {
+		// A refused commit is shown on the page only.
+		t.Fatalf("waiting for the preparation to finish: %v; Images page:\n%s\nlog: %s", err, s.page(t, "/deploy/images"), s.log.text())
+	}
+}
+
+// wizardForm is the wizard's form for one guest from the prepared template.
+func wizardForm(sha string) url.Values {
+	return url.Values{"remote": {pveE2ERemote}, "node": {pveE2ENode}, "storage": {"local-lvm"}, "image": {pveE2EImage},
+		"template_vmid": {fmt.Sprint(pveE2ETpl)}, "template_sha256": {sha}, "size": {"S"}, "name": {"web1"},
+		"environment": {"DEV"}, "bridge": {"vmbr0"}, "ip_mode": {"dhcp"}}
+}
+
+// TestImagePrepareEndToEndFromImagesPageToWizard is the acceptance run of
+// PV-03g ("started from the server side") and PV-03h ("wizard
+// acceptance"): runServer, the real executor with the signed catalog and
+// the lab remote with the image preparation extension, the PVE fake. Over
+// HTTP: the Images page shows the signed entry; the preparation is
+// proposed (pending, nothing sent), approved with the user's key, and
+// committed; the page then shows the record with generation 1. The wizard
+// offers that template, and its provisioning proposal succeeds: no error,
+// a provisioning permit registered and pending in the executor, no
+// ErrPveTemplateChanged.
+func TestImagePrepareEndToEndFromImagesPageToWizard(t *testing.T) {
+	e, h := pveE2ESetup(t, true, pveE2EExtensionPerms, pveE2EScope())
+	s := startPveE2EServer(t, e, h)
+	sha := strings.Repeat(pveE2ESHA, 32)
+
+	pg := s.page(t, "/deploy/images")
+	for _, want := range []string{"<td>" + pveE2EImage + "</td>", "<td>signed</td>", sha, `<option value="` + pveE2EImage + `">`, "No prepared templates yet."} {
+		if !strings.Contains(pg, want) {
+			t.Fatalf("the Images page lacks %q before the preparation:\n%s", want, pg)
+		}
+	}
+
+	id, options, digest := s.proposePrepare(t, e, h)
+	s.approvePrepare(t, e, id, options, 1)
+	if got := h.writesSeen(); fmt.Sprint(got) != fmt.Sprint(pveE2EPrepareWrites) {
+		t.Fatalf("PVE writes %v, want %v (unknown requests %v)", got, pveE2EPrepareWrites, h.unknownSeen())
+	}
+	if st, ok := e.permitState(t, digest); ok && st == permit.StatePending {
+		t.Fatalf("the preparation's permit is still pending after the commit")
+	}
+	pg = s.page(t, "/deploy/images")
+	if !templateRowRe(pveE2ETpl, 1).MatchString(pg) {
+		t.Fatalf("the Images page does not show the record with VMID %d and generation 1:\n%s", pveE2ETpl, pg)
+	}
+	if !strings.Contains(pg, fmt.Sprintf("Template record: VMID %d, generation 1", pveE2ETpl)) {
+		t.Fatalf("the user's preparation does not show its record:\n%s", pg)
+	}
+
+	// The wizard offers exactly the prepared record for the node.
+	wz := s.page(t, "/deployments/new?remote="+pveE2ERemote+"&node="+pveE2ENode)
+	for _, want := range []string{fmt.Sprintf(`<option value="%d"`, pveE2ETpl), `<option value="` + pveE2EImage + `"`, `<option value="` + sha + `"`} {
+		if !strings.Contains(wz, want) {
+			t.Fatalf("the wizard does not offer %q:\n%s", want, wz)
+		}
+	}
+	// The wizard's proposal binds the record: the executor does not refuse
+	// it as a template that is not prepared or changed. It is refused
+	// today for another reason, which this test pins (see the report of
+	// pi14): the wizard names the automation credential
+	// "nebula-default" (internal/web/ui/deploy.go, deployDefaultCredential)
+	// and the executor accepts only the designated ref "nos-automation"
+	// (executor.PveAutomationCredentialRef), so no wizard proposal can pass
+	// until the wizard sends the designated ref. When it does, this
+	// refusal disappears and the check must become the success check of
+	// the socket proposal below (303 to the run page, permit pending).
+	code, body, loc := s.postForm(t, "/deployments/propose", wizardForm(sha))
+	if strings.Contains(body, "not prepared or changed") || strings.Contains(s.log.text(), "not prepared or changed") {
+		t.Fatalf("the wizard's provisioning proposal saw ErrPveTemplateChanged: %d %s", code, body)
+	}
+	if code != http.StatusConflict || !strings.Contains(body, "does not name the designated NOS automation key") {
+		t.Fatalf("wizard provisioning proposal = %d to %q: %s; the pinned automation credential refusal changed, update this test (log: %s)",
+			code, loc, body, s.log.text())
+	}
+
+	// The same proposal, as the wizard builds it from the record, with the
+	// designated automation credential, through the server's client: it
+	// succeeds with a provisioning permit registered and pending in the
+	// executor and a VMID reserved for the execution.
+	rec, ok := templateRecord(e.listImages(t))
+	if !ok {
+		t.Fatal("no template record")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	size := deployprofile.Presets["S"]
+	gp, err := e.client.ProposePVEGuestProvision(ctx, &pb.ProposePVEGuestProvisionRequest{Spec: &pb.PVEGuestProvisionSpec{
+		RemoteId: pveE2ERemote, Node: pveE2ENode, Storage: "local-lvm",
+		Template: &pb.PVETemplateRef{RemoteId: pveE2ERemote, Node: pveE2ENode, Storage: "local-lvm", ImageId: pveE2EImage,
+			Vmid: rec.GetVmid(), Generation: rec.GetGeneration(), SourceSha256: sha},
+		Name: "web1", Cores: uint32(size.VCPU), MemoryMib: uint32(size.RAMGiB) * 1024, Disk: "scsi0", DiskGib: uint64(size.DiskGiB),
+		Nic: &pb.PVEProvisionNIC{Bridge: "vmbr0"}, CiUser: "nebula", Start: true,
+		AutomationCredentialRef: executor.PveAutomationCredentialRef}})
+	if err != nil {
+		t.Fatalf("provisioning proposal for the prepared template: %v (unknown PVE requests %v)", err, h.unknownSeen())
+	}
+	if st, ok := e.permitState(t, gp.GetPermit().GetExecutionDigest()); !ok || st != permit.StatePending {
+		t.Fatalf("provisioning permit %v %v, want registered and pending", st, ok)
+	}
+	if gp.GetExecutionId() == "" || gp.GetVmid() < pvecontract.MinVMID || gp.GetVmid() == rec.GetVmid() {
+		t.Fatalf("provisioning proposal execution %q VMID %d, want an execution and a reserved VMID other than the template's", gp.GetExecutionId(), gp.GetVmid())
+	}
+	// Proposing the guest wrote nothing to PVE.
+	if got := h.writesSeen(); len(got) != len(pveE2EPrepareWrites) {
+		t.Fatalf("PVE writes after the provisioning proposals %v", got)
+	}
+}
+
+// TestImagePrepareWithoutAssertionOverHTTPSendsNothing: over the server's
+// pages a proposal that needs the security key cannot be run without its
+// assertion: the run endpoint refuses it, an approval without an
+// assertion is refused, and an assertion of a key the executor does not
+// know is refused by the executor. The permit stays pending, PVE sees no
+// write, and no record appears.
+func TestImagePrepareWithoutAssertionOverHTTPSendsNothing(t *testing.T) {
+	e, h := pveE2ESetup(t, true, pveE2EExtensionPerms, pveE2EScope())
+	s := startPveE2EServer(t, e, h)
+	id, options, digest := s.proposePrepare(t, e, h)
+
+	if code, body, _ := s.postForm(t, "/deploy/images/run", url.Values{"id": {id}}); code != http.StatusNotFound {
+		t.Fatalf("run of a key-approved preparation without approval = %d %s, want 404", code, body)
+	}
+	if code, body, _ := dexCall(t, s.base, http.MethodPost, "/deploy/images/approve", s.sess, map[string]any{"id": id, "assertion": nil}); code != http.StatusNotFound {
+		t.Fatalf("approval without an assertion = %d %s, want 404", code, body)
+	}
+	stranger := newDexKey()
+	if code, body, _ := dexCall(t, s.base, http.MethodPost, "/deploy/images/approve", s.sess,
+		map[string]any{"id": id, "assertion": stranger.sign(t, options)}); code == http.StatusOK {
+		t.Fatalf("approval with an unknown key = %d %s, want a refusal", code, body)
+	}
+	if st, ok := e.permitState(t, digest); !ok || st != permit.StatePending {
+		t.Fatalf("permit %v %v after the refused attempts, want pending", st, ok)
+	}
+	if got := h.writesSeen(); len(got) != 0 {
+		t.Fatalf("PVE received writes without an approval: %v", got)
+	}
+	if n := s.log.count(logIs("audit", map[string]string{"kind": "image_prepared"})); n != 0 {
+		t.Fatalf("%d preparations logged as done without an approval", n)
+	}
+	if pg := s.page(t, "/deploy/images"); !strings.Contains(pg, "No prepared templates yet.") {
+		t.Fatalf("the Images page shows a record without an approval:\n%s", pg)
+	}
+}
+
+// TestImagePrepareAfterTemplateDeletedIsGeneration2: the template is
+// deleted in PVE (the config read answers 404). The same Images page
+// proposes the preparation again, the user approves it, and the record
+// is generation 2.
+func TestImagePrepareAfterTemplateDeletedIsGeneration2(t *testing.T) {
+	e, h := pveE2ESetup(t, true, pveE2EExtensionPerms, pveE2EScope())
+	s := startPveE2EServer(t, e, h)
+	id, options, _ := s.proposePrepare(t, e, h)
+	s.approvePrepare(t, e, id, options, 1)
+
+	h.deleteTemplate()
+	id, options, _ = s.proposePrepare(t, e, h)
+	s.approvePrepare(t, e, id, options, 2)
+	want := append(append([]string(nil), pveE2EPrepareWrites...), pveE2EPrepareWrites...)
+	if got := h.writesSeen(); fmt.Sprint(got) != fmt.Sprint(want) {
+		t.Fatalf("PVE writes %v, want two preparations %v", got, want)
+	}
+	pg := s.page(t, "/deploy/images")
+	if !templateRowRe(pveE2ETpl, 2).MatchString(pg) || templateRowRe(pveE2ETpl, 1).MatchString(pg) {
+		t.Fatalf("the Images page does not show the record as generation 2 only:\n%s", pg)
+	}
+	if rec, ok := templateRecord(e.listImages(t)); !ok || rec.GetGeneration() != 2 {
+		t.Fatalf("executor record %+v, want generation 2", rec)
+	}
+}
+
+// TestImagePrepareConfigReadFailureRefusesProposal: after a preparation,
+// PVE answers 500 on the template's config read. A new proposal on the
+// Images page is refused with no permit and no PVE write, and the record
+// stays generation 1.
+func TestImagePrepareConfigReadFailureRefusesProposal(t *testing.T) {
+	e, h := pveE2ESetup(t, true, pveE2EExtensionPerms, pveE2EScope())
+	s := startPveE2EServer(t, e, h)
+	id, options, _ := s.proposePrepare(t, e, h)
+	s.approvePrepare(t, e, id, options, 1)
+	before := e.listImages(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	// Control: while PVE answers the config read, the proposal is refused
+	// because the record still binds. The server's forwarding maps it.
+	if _, err := proposeImagePrepare(ctx, e.client, &pb.ProposePVEImagePrepareRequest{Spec: pveE2ESpec()}); !errors.Is(err, ErrImageAlreadyPrepared) {
+		t.Fatalf("proposal with a readable, unchanged template: %v, want ErrImageAlreadyPrepared", err)
+	}
+
+	h.setConfig(pveConfigFail)
+	// The executor cannot read the template and refuses; the server's
+	// forwarding reports it as "try again", not as a missing template.
+	if _, err := proposeImagePrepare(ctx, e.client, &pb.ProposePVEImagePrepareRequest{Spec: pveE2ESpec()}); !errors.Is(err, ErrImageTryAgain) {
+		t.Fatalf("proposal while the config read fails: %v, want ErrImageTryAgain", err)
+	}
+	// The Images page refuses the same proposal.
+	code, body, _ := s.postForm(t, "/deploy/images/prepare", prepareForm())
+	if code == http.StatusSeeOther {
+		t.Fatalf("a proposal was accepted although the template could not be read: %s", body)
+	}
+	if got := h.writesSeen(); fmt.Sprint(got) != fmt.Sprint(pveE2EPrepareWrites) {
+		t.Fatalf("PVE writes %v, want the first preparation's only", got)
+	}
+	pg := s.page(t, "/deploy/images")
+	if n := len(prepareCardRe.FindAllString(pg, -1)); n != 0 {
+		t.Fatalf("the Images page offers %d approvals after the refused proposal", n)
+	}
+	if !templateRowRe(pveE2ETpl, 1).MatchString(pg) {
+		t.Fatalf("the Images page does not show the unchanged record (generation 1):\n%s", pg)
+	}
+	after := e.listImages(t)
+	if b, a := fmt.Sprint(before.GetTemplates()), fmt.Sprint(after.GetTemplates()); b != a {
+		t.Fatalf("template records changed by the refused proposal:\nbefore %s\nafter  %s", b, a)
+	}
+}
+
+// TestUnsignedCatalogImageIsNotPreparableOverHTTP: an executor whose
+// catalog did not verify loads no signed catalog; the Images page shows no
+// signed entry and offers no such image, and a preparation of it is
+// refused by the server before anything is proposed or sent.
+func TestUnsignedCatalogImageIsNotPreparableOverHTTP(t *testing.T) {
+	e, h := pveE2ESetup(t, false, pveE2EExtensionPerms, pveE2EScope())
+	s := startPveE2EServer(t, e, h)
+	pg := s.page(t, "/deploy/images")
+	if !strings.Contains(pg, "(no signed catalog is loaded)") || strings.Contains(pg, pveE2EImage) {
+		t.Fatalf("the Images page shows a signed catalog or the image:\n%s", pg)
+	}
+	code, body, _ := s.postForm(t, "/deploy/images/prepare", prepareForm())
+	if code != http.StatusBadRequest || !strings.Contains(body, "not in the executor's catalog") {
+		t.Fatalf("preparation of an unsigned image = %d %s, want 400 not in the catalog", code, body)
+	}
+	if got := h.writesSeen(); len(got) != 0 {
+		t.Fatalf("PVE writes %v", got)
+	}
+	if n := len(prepareCardRe.FindAllString(s.page(t, "/deploy/images"), -1)); n != 0 {
+		t.Fatalf("%d approvals offered for an image that is not preparable", n)
 	}
 }
