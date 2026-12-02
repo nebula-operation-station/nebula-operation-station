@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -81,6 +82,9 @@ var ErrUnknownTable = errors.New("unknown table")
 type Column struct {
 	// ID is the data-col value; lowercase letters, digits and '-'.
 	ID string
+	// Label is the column's header text. The client's column menu shows
+	// it, also while the column is hidden and so not in the page.
+	Label string
 	// Required columns cannot be hidden.
 	Required bool
 	// Priority orders columns for dropping on narrow screens: 1 is kept
@@ -108,17 +112,94 @@ func (t Table) column(id string) (Column, bool) {
 	return Column{}, false
 }
 
-// registers holds the tables that can be customised.
+// registers holds the tables that can be customised. Why each table's
+// columns are required or have their priority is in docs/ui/tables.md.
 var registers = map[string]Table{
 	"inventory": {ID: "inventory", Columns: []Column{
-		{ID: "host", Required: true, Priority: 1, Min: 160},
-		{ID: "os", Priority: 3, Min: 80},
-		{ID: "status", Required: true, Priority: 1, Min: 100},
-		{ID: "updates", Priority: 2, Min: 120},
-		{ID: "containers", Priority: 4, Min: 80},
-		{ID: "key", Priority: 3, Min: 80},
-		{ID: "lastseen", Priority: 2, Min: 120},
+		{ID: "host", Label: "Host", Required: true, Priority: 1, Min: 160},
+		{ID: "os", Label: "OS", Priority: 3, Min: 80},
+		{ID: "status", Label: "Status", Required: true, Priority: 1, Min: 100},
+		{ID: "updates", Label: "Updates", Priority: 2, Min: 120},
+		{ID: "containers", Label: "Containers", Priority: 4, Min: 80},
+		{ID: "key", Label: "Key", Priority: 3, Min: 80},
+		{ID: "lastseen", Label: "Last seen", Priority: 2, Min: 120},
 	}},
+	"vuln-cves": {ID: "vuln-cves", Columns: []Column{
+		{ID: "vuln", Label: "Vulnerability", Required: true, Priority: 1, Min: 140},
+		{ID: "tier", Label: "Highest tier", Required: true, Priority: 1, Min: 100},
+		{ID: "subjects", Label: "Subjects", Priority: 2, Min: 64},
+		{ID: "states", Label: "States", Priority: 3, Min: 120},
+		{ID: "notes", Label: "Notes", Required: true, Priority: 1, Min: 120},
+	}},
+	"vuln-subjects": {ID: "vuln-subjects", Columns: []Column{
+		{ID: "subject", Label: "Subject", Required: true, Priority: 1, Min: 160},
+		{ID: "kind", Label: "Kind", Priority: 3, Min: 64},
+		{ID: "status", Label: "Status", Required: true, Priority: 1, Min: 100},
+		{ID: "runage", Label: "Run age", Priority: 2, Min: 120},
+		{ID: "findings", Label: "Matching findings", Priority: 2, Min: 64},
+	}},
+	"history-events": {ID: "history-events", Columns: []Column{
+		{ID: "seq", Label: "#", Priority: 3, Min: 48},
+		{ID: "time", Label: "Time", Required: true, Priority: 1, Min: 120},
+		{ID: "event", Label: "Event", Required: true, Priority: 1, Min: 120},
+		{ID: "details", Label: "Details", Priority: 2, Min: 160},
+	}},
+	"settings-keys": {ID: "settings-keys", Columns: []Column{
+		{ID: "label", Label: "Label", Required: true, Priority: 1, Min: 120},
+		{ID: "authenticator", Label: "Authenticator", Priority: 3, Min: 120},
+		{ID: "registered", Label: "Registered", Priority: 2, Min: 120},
+		{ID: "credential", Label: "Credential", Required: true, Priority: 1, Min: 80},
+		{ID: "remove", Label: "Remove (CLI)", Priority: 4, Min: 160},
+	}},
+	"operations": {ID: "operations", Columns: []Column{
+		{ID: "operation", Label: "Operation", Required: true, Priority: 1, Min: 100},
+		{ID: "action", Label: "Action", Required: true, Priority: 1, Min: 140},
+		{ID: "risk", Label: "Risk", Priority: 2, Min: 64},
+		{ID: "state", Label: "State", Required: true, Priority: 1, Min: 100},
+		{ID: "hosts", Label: "Hosts", Priority: 2, Min: 100},
+		{ID: "failed", Label: "Not successful", Priority: 2, Min: 64},
+		{ID: "by", Label: "By", Priority: 4, Min: 80},
+		{ID: "created", Label: "Created", Priority: 3, Min: 120},
+		{ID: "finished", Label: "Finished", Priority: 3, Min: 120},
+		{ID: "abort", Label: "Abort / reject", Required: true, Priority: 1, Min: 80},
+	}},
+	"leases": {ID: "leases", Columns: []Column{
+		{ID: "lease", Label: "Lease", Required: true, Priority: 1, Min: 80},
+		{ID: "scope", Label: "Scope", Priority: 2, Min: 100},
+		{ID: "container", Label: "Container and image", Priority: 3, Min: 140},
+		{ID: "actions", Label: "Actions", Priority: 3, Min: 80},
+		{ID: "hosts", Label: "Hosts", Priority: 3, Min: 80},
+		{ID: "expires", Label: "Expires", Required: true, Priority: 1, Min: 120},
+		{ID: "state", Label: "State", Required: true, Priority: 1, Min: 100},
+		{ID: "refresh", Label: "Refresh", Priority: 2, Min: 72},
+	}},
+	"deploy-runs": {ID: "deploy-runs", Columns: []Column{
+		{ID: "guest", Label: "Guest", Required: true, Priority: 1, Min: 120},
+		{ID: "target", Label: "Target", Priority: 2, Min: 120},
+		{ID: "vmid", Label: "VMID", Priority: 3, Min: 56},
+		{ID: "risk", Label: "Risk", Priority: 2, Min: 64},
+		{ID: "state", Label: "State", Required: true, Priority: 1, Min: 100},
+		{ID: "proposed", Label: "Proposed", Priority: 3, Min: 120},
+	}},
+	"discovery-staging": {ID: "discovery-staging", Columns: []Column{
+		{ID: "address", Label: "Address", Required: true, Priority: 1, Min: 120},
+		{ID: "class", Label: "Class", Required: true, Priority: 1, Min: 100},
+		{ID: "why", Label: "Why", Required: true, Priority: 1, Min: 140},
+		{ID: "mac", Label: "MAC", Priority: 3, Min: 140},
+		{ID: "hostname", Label: "Hostname", Priority: 2, Min: 120},
+		{ID: "ports", Label: "Open ports", Priority: 3, Min: 100},
+		{ID: "os", Label: "OS", Priority: 4, Min: 80},
+	}},
+}
+
+// Tables returns the IDs of all registered tables, sorted.
+func Tables() []string {
+	ids := make([]string, 0, len(registers))
+	for id := range registers {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
 }
 
 // Register returns the column register of the table id.
@@ -321,6 +402,8 @@ type Col struct {
 	Column
 	// Width in pixels, 0 for none.
 	Width int
+	// Hidden marks, in Layout.All, a column the user has hidden.
+	Hidden bool
 }
 
 // Layout is a table's resolved layout for rendering.
@@ -328,6 +411,13 @@ type Layout struct {
 	Table string
 	// Cols are the visible columns in display order.
 	Cols []Col
+	// All are every column of the register in the user's order, hidden
+	// ones included (Col.Hidden). The client's column menu lists them;
+	// the page renders only Cols.
+	All []Col
+	// Class is the width class the layout was chosen for; the client
+	// compares it with the viewport to load the matching layout.
+	Class WidthClass
 	// Density is DensityNormal or DensityCompact.
 	Density string
 }
@@ -353,6 +443,7 @@ func Default(t Table) Layout {
 	for _, c := range t.Columns {
 		l.Cols = append(l.Cols, Col{Column: c})
 	}
+	l.All = slices.Clone(l.Cols)
 	return l
 }
 
@@ -364,18 +455,25 @@ func Resolve(t Table, p Prefs) Layout {
 	for _, cp := range p.Columns {
 		listed[cp.ID] = true
 		reg, ok := t.column(cp.ID)
-		if !ok || (!cp.Visible && !reg.Required) {
+		if !ok {
 			continue
 		}
 		col := Col{Column: reg}
 		if cp.Width != nil {
 			col.Width = *cp.Width
 		}
+		if !cp.Visible && !reg.Required {
+			col.Hidden = true
+			l.All = append(l.All, col)
+			continue
+		}
 		l.Cols = append(l.Cols, col)
+		l.All = append(l.All, col)
 	}
 	for _, c := range t.Columns {
 		if !listed[c.ID] {
 			l.Cols = append(l.Cols, Col{Column: c})
+			l.All = append(l.All, Col{Column: c})
 		}
 	}
 	return l
