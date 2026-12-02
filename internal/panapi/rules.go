@@ -7,6 +7,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -77,6 +78,55 @@ type Rule struct {
 	LogEnd      bool
 	Description string
 	Tags        []string
+	// Unmapped lists, as fixed labels in a fixed order without duplicates,
+	// the match conditions of the rule that no field above carries: one of
+	// the Unmapped* labels. A rule with Unmapped set matches less traffic
+	// than its fields say; a reader that presents it as complete
+	// misrepresents the policy. Elements reviewed as not narrowing the
+	// match (RuleIgnoredElements) are not listed.
+	Unmapped []string
+}
+
+// Labels of Rule.Unmapped. They are fixed strings, never device text.
+const (
+	UnmappedSchedule       = "schedule"
+	UnmappedSourceHIP      = "source-hip"
+	UnmappedDestinationHIP = "destination-hip"
+	UnmappedHIPProfiles    = "hip-profiles"
+	UnmappedSourceIMSI     = "source-imsi"
+	UnmappedSourceIMEI     = "source-imei"
+	UnmappedSourceNWSlice  = "source-nw-slice"
+	UnmappedTarget         = "target"
+	// UnmappedUnknown is any other element in the rule or one of its
+	// member lists, including the redaction marker <dropped/>: an element
+	// nobody reviewed may narrow the match (fail closed).
+	UnmappedUnknown = "unknown-element"
+)
+
+// RuleMemberConditions are the member-list match conditions of a security
+// rule that Rule has no field for. A list that is absent, empty or exactly
+// "any" sets no condition.
+var RuleMemberConditions = []string{UnmappedSourceHIP, UnmappedDestinationHIP, UnmappedHIPProfiles,
+	UnmappedSourceIMSI, UnmappedSourceIMEI, UnmappedSourceNWSlice}
+
+// RuleIgnoredElements are the security rule elements reviewed as not
+// narrowing the match: security profiles, log forwarding, QoS marking, the
+// server-response-inspection option, the display group tag and the ICMP
+// unreachable reply of a deny. They are skipped without a trace.
+var RuleIgnoredElements = []string{"profile-setting", "log-setting", "qos", "option", "group-tag", "icmp-unreachable"}
+
+// xmlElem is any element; only its name is read.
+type xmlElem struct {
+	XMLName xml.Name
+}
+
+// xmlTarget is the device target of a rule (Panorama): it narrows the
+// match when it names devices or tags or negates.
+type xmlTarget struct {
+	Negate  []string   `xml:"negate"`
+	Devices []struct{} `xml:"devices"`
+	Tags    []struct{} `xml:"tags"`
+	Other   []xmlElem  `xml:",any"`
 }
 
 // RuleSet is the parsed security rulebase of the supported vsys in rule
@@ -115,6 +165,78 @@ type xmlSecurityRule struct {
 	LogEnd            []string     `xml:"log-end"`
 	Description       []string     `xml:"description"`
 	Tag               []xmlMembers `xml:"tag"`
+
+	// Match conditions without a Rule field (reported in Rule.Unmapped).
+	Schedule       []struct{}   `xml:"schedule"`
+	SourceHIP      []xmlMembers `xml:"source-hip"`
+	DestinationHIP []xmlMembers `xml:"destination-hip"`
+	HIPProfiles    []xmlMembers `xml:"hip-profiles"`
+	SourceIMSI     []xmlMembers `xml:"source-imsi"`
+	SourceIMEI     []xmlMembers `xml:"source-imei"`
+	SourceNWSlice  []xmlMembers `xml:"source-nw-slice"`
+	Target         []xmlTarget  `xml:"target"`
+	// Other holds every other element: RuleIgnoredElements are skipped,
+	// anything else is UnmappedUnknown.
+	Other []xmlElem `xml:",any"`
+}
+
+// unmapped returns the Rule.Unmapped labels of e.
+func (e xmlSecurityRule) unmapped() []string {
+	var out []string
+	add := func(label string) {
+		if !slices.Contains(out, label) {
+			out = append(out, label)
+		}
+	}
+	if len(e.Schedule) > 0 {
+		add(UnmappedSchedule)
+	}
+	for _, c := range []struct {
+		label string
+		ms    []xmlMembers
+	}{
+		{UnmappedSourceHIP, e.SourceHIP}, {UnmappedDestinationHIP, e.DestinationHIP}, {UnmappedHIPProfiles, e.HIPProfiles},
+		{UnmappedSourceIMSI, e.SourceIMSI}, {UnmappedSourceIMEI, e.SourceIMEI}, {UnmappedSourceNWSlice, e.SourceNWSlice},
+	} {
+		if !anyOrAbsent(c.ms) {
+			add(c.label)
+		}
+	}
+	for _, t := range e.Target {
+		negate := len(t.Negate) > 1 || (len(t.Negate) == 1 && t.Negate[0] != "no")
+		if negate || len(t.Devices) > 0 || len(t.Tags) > 0 || len(t.Other) > 0 {
+			add(UnmappedTarget)
+		}
+	}
+	for _, o := range e.Other {
+		if o.XMLName.Space != "" || !slices.Contains(RuleIgnoredElements, o.XMLName.Local) {
+			add(UnmappedUnknown)
+		}
+	}
+	// An unknown child of a mapped member list (the redaction marker
+	// included) may narrow that field as well.
+	for _, ms := range [][]xmlMembers{e.From, e.To, e.Source, e.Destination, e.SourceUser, e.Application,
+		e.Service, e.Category} {
+		for _, m := range ms {
+			if len(m.Other) > 0 {
+				add(UnmappedUnknown)
+			}
+		}
+	}
+	return out
+}
+
+// anyOrAbsent reports whether a member-list condition sets no condition:
+// absent, empty, or exactly the member "any" (with no other children).
+func anyOrAbsent(ms []xmlMembers) bool {
+	switch len(ms) {
+	case 0:
+		return true
+	case 1:
+		m := ms[0]
+		return len(m.Other) == 0 && (len(m.Members) == 0 || (len(m.Members) == 1 && m.Members[0] == "any"))
+	}
+	return false
 }
 
 // ParseSecurityRules parses the security rulebase of a configuration
@@ -239,6 +361,7 @@ func parseSecurityRule(e xmlSecurityRule) (Rule, bool, error) {
 		return Rule{}, false, err
 	}
 	r.Tags = tags
+	r.Unmapped = e.unmapped()
 	return r, truncated || cut, nil
 }
 

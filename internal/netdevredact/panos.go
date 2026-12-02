@@ -82,14 +82,36 @@ type PANOSReport struct {
 	Unknown int
 }
 
+// nodeKind says how an allowlisted element is emitted.
+type nodeKind int
+
+const (
+	// nodeKeep keeps the element: its kids per the allowlist, its text if
+	// it has no kids.
+	nodeKeep nodeKind = iota
+	// nodePresence keeps the element empty: no attributes, no text, no
+	// children. The parser learns that it is there, nothing else.
+	nodePresence
+	// nodeIgnore drops the element with its subtree like any element off
+	// the allowlist (it is counted), but without the <dropped/> marker:
+	// it is reviewed as not changing what the read reports (for a rule:
+	// not narrowing its match), so the parser need not learn of it.
+	nodeIgnore
+)
+
 // allow is one node of an element-path allowlist. A node without kids is
 // a leaf: its text is kept. A node with kids keeps no text.
 type allow struct {
+	kind nodeKind
 	kids map[string]*allow
 }
 
-// add inserts the slash-separated path below a.
-func (a *allow) add(path string) {
+// add inserts the slash-separated path below a as a kept element.
+func (a *allow) add(path string) { a.addKind(path, nodeKeep) }
+
+// addKind inserts the slash-separated path below a; the last element gets
+// kind.
+func (a *allow) addKind(path string, kind nodeKind) {
 	n := a
 	for seg := range strings.SplitSeq(path, "/") {
 		if n.kids == nil {
@@ -102,6 +124,7 @@ func (a *allow) add(path string) {
 		}
 		n = next
 	}
+	n.kind = kind
 }
 
 // configForms prefixes every subtree path with both reply forms the
@@ -133,6 +156,19 @@ func leaves(prefix string, names ...string) []string {
 	return out
 }
 
+// securityMemberConditions are the member-list match conditions of a
+// security rule that the reply has no field for; they mirror
+// panapi.RuleMemberConditions.
+var securityMemberConditions = []string{"source-hip", "destination-hip", "hip-profiles",
+	"source-imsi", "source-imei", "source-nw-slice"}
+
+// securityIgnored are the security rule elements reviewed as not narrowing
+// the match (security profiles, log forwarding, QoS marking, the
+// server-response-inspection option, the display group tag, the ICMP
+// unreachable reply of a deny). They are dropped without a marker; they
+// mirror panapi.RuleIgnoredElements.
+var securityIgnored = []string{"profile-setting", "log-setting", "qos", "option", "group-tag", "icmp-unreachable"}
+
 // panosAllowlists are the reviewed element paths per view, below the
 // <response> root. They mirror the element allowlist of the ND-09 parsers
 // (internal/panapi) and nothing more; exact paths *verify* against the
@@ -159,6 +195,14 @@ var panosAllowlists = func() map[PANOSView]*allow {
 		"disabled", "log-start", "log-end", "description")...)
 	security = append(security, members("", "from", "to", "source", "destination", "source-user",
 		"application", "service", "category", "tag")...)
+	// Match conditions the reply has no field for (ND-14 round 2). The
+	// parser reports a rule that uses one (panapi.Rule.Unmapped), so the
+	// read is marked incomplete instead of the rule reading as matching
+	// unconditionally. Member lists are kept so that "any" (no condition)
+	// is told apart; the rest is presence only.
+	security = append(security, members("", securityMemberConditions...)...)
+	security = append(security, "target/negate")
+	securityPresence := []string{"schedule", "target/devices", "target/tags"}
 
 	var nat []string
 	nat = append(nat, leaves("", "service", "disabled", "description")...)
@@ -189,6 +233,12 @@ var panosAllowlists = func() map[PANOSView]*allow {
 		}
 		return root
 	}
+	withKind := func(root *allow, kind nodeKind, paths []string) *allow {
+		for _, p := range paths {
+			root.addKind(p, kind)
+		}
+		return root
+	}
 	rulebase := func(base string, entry []string) []string {
 		var out []string
 		for _, p := range entry {
@@ -197,9 +247,10 @@ var panosAllowlists = func() map[PANOSView]*allow {
 		return out
 	}
 	return map[PANOSView]*allow{
-		PANOSZones:         build(zones),
-		PANOSObjects:       build(objects),
-		PANOSSecurityRules: build(rulebase("security", security)),
+		PANOSZones:   build(zones),
+		PANOSObjects: build(objects),
+		PANOSSecurityRules: withKind(withKind(build(rulebase("security", security)),
+			nodePresence, rulebase("security", securityPresence)), nodeIgnore, rulebase("security", securityIgnored)),
 		PANOSNATRules:      build(rulebase("nat", nat)),
 		PANOSRuleHitCounts: build(hits),
 	}
@@ -221,9 +272,13 @@ func keptAttr(a xml.Attr) bool {
 //     attribute only;
 //  3. keeps an element only if its full path is on the allowlist, with
 //     its name and uuid attributes only, and text only in leaf elements;
-//  4. drops every other element with its subtree, replacing the dropped
-//     children of one parent by a single <dropped/> marker, and drops
-//     comments, processing instructions and directives.
+//  4. keeps a presence-only element (a match condition the reply has no
+//     field for) empty, without attributes, text or children;
+//  5. drops every other element with its subtree, replacing the dropped
+//     children of one parent by a single <dropped/> marker (none for an
+//     element reviewed as not changing the read, such as a rule's
+//     profile-setting), and drops comments, processing instructions and
+//     directives.
 //
 // The output is a new, well-formed document with minimal escaping (see
 // writer), refused as ErrOverLimit if it would still exceed
@@ -391,7 +446,15 @@ func redact(tree *allow, data []byte) ([]byte, PANOSReport, error) {
 			if t.Name.Space == "" {
 				next = top.node.kids[t.Name.Local]
 			}
-			if next == nil {
+			if next != nil && next.kind == nodePresence {
+				if err := dec.Skip(); err != nil {
+					return malformed("decode failed")
+				}
+				w.start(t.Name.Local, nil)
+				w.end(t.Name.Local)
+				continue
+			}
+			if next == nil || next.kind == nodeIgnore {
 				rep.Dropped++
 				if keywordRule.MatchString(t.Name.Local) {
 					rep.Unknown++
@@ -399,7 +462,7 @@ func redact(tree *allow, data []byte) ([]byte, PANOSReport, error) {
 				if err := dec.Skip(); err != nil {
 					return malformed("decode failed")
 				}
-				if !top.marked {
+				if next == nil && !top.marked {
 					top.marked = true
 					w.start(droppedMarker, nil)
 					w.end(droppedMarker)

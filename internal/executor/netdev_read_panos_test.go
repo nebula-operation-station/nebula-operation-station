@@ -705,6 +705,73 @@ func TestReadNetDevicePANOSRuleTypeMarksIncomplete(t *testing.T) {
 	}
 }
 
+// TestReadNetDevicePANOSUnmappedConditionMarksIncomplete: a rule with a
+// match condition the reply has no field for (schedule, HIP, 5G, target,
+// or any unreviewed element, fail closed) is returned in a read marked
+// incomplete, with the condition's fixed label as the reason in the audit
+// line and its value nowhere. Counter-probes: an "any" condition and the
+// reviewed non-narrowing elements keep the read complete.
+func TestReadNetDevicePANOSUnmappedConditionMarksIncomplete(t *testing.T) {
+	for _, tc := range []struct {
+		name, extra string
+		reason      string // "" for a complete read
+	}{
+		{"schedule", `<schedule>SCHED-VAL</schedule>`, "schedule"},
+		{"source-hip", `<source-hip><member>HIP-VAL</member></source-hip>`, "source-hip"},
+		{"destination-hip", `<destination-hip><member>HIP-VAL</member></destination-hip>`, "destination-hip"},
+		{"hip-profiles", `<hip-profiles><member>HIP-VAL</member></hip-profiles>`, "hip-profiles"},
+		{"source-imsi", `<source-imsi><member>001010123456789</member></source-imsi>`, "source-imsi"},
+		{"source-imei", `<source-imei><member>490154203237518</member></source-imei>`, "source-imei"},
+		{"source-nw-slice", `<source-nw-slice><member>SLICE-VAL</member></source-nw-slice>`, "source-nw-slice"},
+		{"target", `<target><devices><entry name="SERIAL-VAL"/></devices></target>`, "target"},
+		{"unknown element", `<future-condition>FUT-VAL</future-condition>`, "unknown-element"},
+		{"negate-destination", `<negate-destination>yes</negate-destination>`, "negate-destination"},
+		{"any HIP and 5G", `<source-hip><member>any</member></source-hip><destination-hip><member>any</member></destination-hip>` +
+			`<source-imsi><member>any</member></source-imsi>`, ""},
+		{"target negate no", `<target><negate>no</negate></target>`, ""},
+		{"non-narrowing elements", `<profile-setting><group><member>PROF-VAL</member></group></profile-setting>` +
+			`<log-setting>LOG-VAL</log-setting><option><disable-server-response-inspection>no</disable-server-response-inspection></option>`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
+			body := strings.Replace(panosRuleReply("", "trust", "untrust"), "<action>allow</action>", "<action>allow</action>"+tc.extra, 1)
+			e.srv.setReply(func(w http.ResponseWriter, _ panosRequest) { _, _ = io.WriteString(w, body) })
+			got, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_SECURITY_RULES)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Incomplete != (tc.reason != "") || len(got.GetPanosSecurityRules().GetRules()) != 1 {
+				t.Fatalf("incomplete %v, rules %v; want incomplete %v and the rule kept", got.Incomplete,
+					got.GetPanosSecurityRules().GetRules(), tc.reason != "")
+			}
+			audits := e.logs.find("netdev_read", "")
+			if len(audits) != 1 || audits[0].attrs["incomplete_reasons"] != tc.reason {
+				t.Fatalf("audit lines %v, want one with incomplete_reasons=%q", audits, tc.reason)
+			}
+			text := prototext.Format(got) + fmt.Sprint(audits[0].attrs)
+			for _, v := range []string{"SCHED-VAL", "SERIAL-VAL", "FUT-VAL", "PROF-VAL", "LOG-VAL", "SLICE-VAL", "HIP-VAL"} {
+				if strings.Contains(text, v) {
+					t.Errorf("reply or audit carries %q", v)
+				}
+			}
+		})
+	}
+}
+
+// TestPANOSRuleUnexpressedListsEveryReason: the reasons are the rule type,
+// the negations and the parser's Unmapped labels, all fixed strings.
+func TestPANOSRuleUnexpressedListsEveryReason(t *testing.T) {
+	r := panapi.Rule{Type: panapi.RuleTypeInterzone, NegateSource: true, NegateDestination: true,
+		Unmapped: []string{panapi.UnmappedSchedule, panapi.UnmappedUnknown}}
+	want := []string{"rule-type", "negate-source", "negate-destination", panapi.UnmappedSchedule, panapi.UnmappedUnknown}
+	if got := panosRuleUnexpressed(r); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Fatalf("reasons %q, want %q", got, want)
+	}
+	if panosRuleExpressible(panapi.Rule{Type: panapi.RuleTypeUniversal, Unmapped: []string{panapi.UnmappedTarget}}) {
+		t.Fatal("a rule with an unmapped condition is expressible")
+	}
+}
+
 // TestPANOSRuleExpressibleRefusesUnknownType: a rule type outside the known
 // set (including the zero value) is never taken as universal, and negation
 // is never expressible.

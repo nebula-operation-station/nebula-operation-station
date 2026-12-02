@@ -99,7 +99,11 @@ type panosResult struct {
 	policy     *netdevcontract.FirewallPolicy
 	hits       []netdevcontract.HitCount
 	incomplete bool
-	set        func(*pb.ReadNetDeviceResponse)
+	// reasons are fixed labels (never device text) of rule conditions the
+	// reply cannot carry; each marks the read incomplete. They go to the
+	// audit line.
+	reasons []string
+	set     func(*pb.ReadNetDeviceResponse)
 }
 
 func runningConfig(s panapi.Subtree) func() (panapi.Request, error) {
@@ -252,7 +256,8 @@ func (s *Service) readPANOS(ctx context.Context, dev executordb.NetDevice, g net
 	res.set(out)
 	if s.log != nil {
 		s.log.Info("audit", "kind", "netdev_read", "device", dev.ID, "read", g.Read, "grant", g.GrantID,
-			"incomplete", res.incomplete, "dropped_elements", rep.Dropped, "redacted_unknown", rep.Unknown)
+			"incomplete", res.incomplete, "incomplete_reasons", strings.Join(res.reasons, ","),
+			"dropped_elements", rep.Dropped, "redacted_unknown", rep.Unknown)
 	}
 	return out, nil
 }
@@ -461,14 +466,33 @@ var panosRuleActions = map[netdevcontract.RuleAction]pb.NetDevRuleAction{
 }
 
 // panosRuleExpressible reports whether the reply format (pb and
-// netdevcontract) carries the full match of r. Neither has a negation flag
-// nor a rule type: a negated rule, and every rule type other than
-// universal, matches traffic other than its from/to/source/destination
-// lists say (an interzone rule from [a,b] to [a,b] does not match a→a, an
-// intrazone rule only matches within one zone). An unknown or empty type
-// is never taken as universal.
+// netdevcontract) carries the full match of r (panosRuleUnexpressed is
+// empty).
 func panosRuleExpressible(r panapi.Rule) bool {
-	return r.Type == panapi.RuleTypeUniversal && !r.NegateSource && !r.NegateDestination
+	return len(panosRuleUnexpressed(r)) == 0
+}
+
+// panosRuleUnexpressed returns, as fixed labels, the parts of r's match
+// the reply format cannot carry. Neither pb nor netdevcontract has a
+// negation flag or a rule type: a negated rule, and every rule type other
+// than universal, matches traffic other than its from/to/source/
+// destination lists say (an interzone rule from [a,b] to [a,b] does not
+// match a→a, an intrazone rule only matches within one zone). An unknown
+// or empty type is never taken as universal. Every other condition the
+// parser found without a field (schedule, HIP, 5G, target, and any
+// unreviewed element) narrows the match as well (r.Unmapped).
+func panosRuleUnexpressed(r panapi.Rule) []string {
+	var out []string
+	if r.Type != panapi.RuleTypeUniversal {
+		out = append(out, "rule-type")
+	}
+	if r.NegateSource {
+		out = append(out, "negate-source")
+	}
+	if r.NegateDestination {
+		out = append(out, "negate-destination")
+	}
+	return append(out, r.Unmapped...)
 }
 
 // parsePANOSSecurityRules maps the security rules in device order. A rule
@@ -482,13 +506,17 @@ func parsePANOSSecurityRules(body []byte) (panosResult, error) {
 	var policy netdevcontract.FirewallPolicy
 	msg := &pb.NetDevSecurityRules{}
 	incomplete := set.Incomplete
+	var reasons []string
 	for _, r := range set.Rules {
 		action, ok := panosRuleActions[r.Action]
 		if !ok {
 			return panosResult{}, errors.New("security rule with unknown action")
 		}
-		if !panosRuleExpressible(r) {
+		for _, why := range panosRuleUnexpressed(r) {
 			incomplete = true
+			if !slices.Contains(reasons, why) {
+				reasons = append(reasons, why)
+			}
 		}
 		policy.SecurityRules = append(policy.SecurityRules, netdevcontract.SecurityRule{Name: r.Name, UUID: r.UUID,
 			From: r.From, To: r.To, Source: r.Source, Destination: r.Destination, SourceUser: r.SourceUser,
@@ -499,7 +527,8 @@ func parsePANOSSecurityRules(body []byte) (panosResult, error) {
 			Service: r.Service, Category: r.Category, Action: action, Disabled: r.Disabled,
 			Description: r.Description, Tags: r.Tags})
 	}
-	return panosResult{policy: &policy, incomplete: incomplete,
+	slices.Sort(reasons)
+	return panosResult{policy: &policy, incomplete: incomplete, reasons: reasons,
 		set: func(r *pb.ReadNetDeviceResponse) {
 			r.Payload = &pb.ReadNetDeviceResponse_PanosSecurityRules{PanosSecurityRules: msg}
 		}}, nil
