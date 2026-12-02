@@ -76,7 +76,11 @@ History:
   counted, baseline rows were evicted first, and an honest switch with a
   large baseline became the top holder). The top holder's `flooding` mark
   lasts only while it is top holder at the cap. Q12 asks whether the cap
-  should evict baseline rows in some form.
+  should evict baseline rows in some form. Only acknowledgement clears
+  `unconfirmed baseline`, also after a complete re-baseline (D4, Q11;
+  previously undefined). The `flooding` mark of the baseline hourly limit
+  ends with that hour (D7; previously no end). T1 names the downgrade of
+  honest windows when the segment cap closes all open windows.
 
 ## Context
 
@@ -393,9 +397,14 @@ these kinds:
   with the flag `unconfirmed baseline`. They are not notified one by one,
   but the inbox lists them as a group "N devices from an incomplete
   baseline" with a filter, so the admin reviews them instead of their
-  being silently accepted. Acknowledging one (D5) clears the flag. A
-  re-baseline (below) keeps the flag on rows that are still unconfirmed
-  if the new window again closes incomplete.
+  being silently accepted. Acknowledging one (D5) clears the flag; the
+  group filter lets the admin acknowledge a selection at once. Only
+  acknowledgement clears it: a re-baseline (below) never does, whether
+  the new window closes complete or incomplete. The row keeps its entry
+  kind and its incomplete creating window (D7), so it stays in the group
+  and under the 30-day rule until the admin acknowledges it, the same as
+  a `new` row that a re-baseline turns into `baseline`. (Whether a
+  complete re-baseline should clear the flag is part of Q11.)
 - **"First seen" refers to the row, not the source.** A device is first
   seen when its `(segment, MAC)` row does not exist yet (D3). The window
   that decides the row's state is the one of the source whose sighting
@@ -634,12 +643,23 @@ these kinds:
     so a legitimate table arrives in one piece. After that read, rows it
     creates in the window count against the hourly limit of 256 per
     segment. Reaching it marks the source `flooding` for that segment
-    (flood finding, below), its further baseline sightings there are
-    counted, not stored, and its window closes **incomplete** with the
-    reason "source flooding during baseline".
+    (flood finding, below), its window closes **incomplete** with the
+    reason "source flooding during baseline", and its further sightings
+    there are counted, not stored, until the end of that hour. The mark
+    ends with that hour, exactly like the mark of the regular hourly
+    limit (below); it does not block the source afterwards. Because its
+    window is closed, rows it creates after that hour are `new` and fall
+    under the regular flood limits (hourly limit, share, bound across
+    segments). The flood finding stays as for any flood finding (below).
   - **Segment cap during a window.** When the segment reaches its cap
     while windows are open, every open window of that segment closes
-    **incomplete** with the reason "segment cap reached during baseline".
+    **incomplete** with the reason "segment cap reached during baseline",
+    including the windows of honest sources. Their rows so far get the
+    flag `unconfirmed baseline` and the 30-day rule. This is deliberate:
+    the store cannot tell which source's rows filled the segment, and a
+    window that missed sightings because the segment was full is not a
+    complete baseline. The admin purges the flooding source and
+    re-baselines (D4); the rows keep their flag until acknowledged (D4).
   - These limits close a window early; the 24-hour minimum (D4) does not
     hold the window open after such a close. Rows the source creates
     later are `new` and fall under the flood limits. A source that
@@ -1097,7 +1117,7 @@ renders from that seen table. Sources:
 
 | # | Threat | Mitigation |
 | --- | --- | --- |
-| T1 | A compromised host or an attacker on a segment sprays random MACs (neighbor table, switch CAM) to flood findings and notifications | Per-source hourly limit, per-source share of 1,024 new-entered unconfirmed rows per segment and bound of 4,096 across all segments, all with the `flooding` mark; separate per-source baseline bound of 8,192; flood finding and `segwatch.source_flood`; admin source purge and pause with audit; 30-day retention for unconfirmed single-source rows; rows of a complete silent baseline keep 365 days only when the stored entry kind is `silent` and the creating window closed complete; inside silent windows a baseline share of 2,048 per source and segment and, after the source's first complete read, the hourly limit, either of which (or the segment cap) closes the window incomplete with the 30-day rule and a finding; segment cap that evicts only rows that entered as `new` from the segment's top holder (chosen by those rows alone, so a large legitimate baseline never makes a source the top holder), with a "segment full" finding showing per-source counts by entry kind, and caps the segment only when the top holder itself or no evictable row is left; total cap that throttles and evicts only the top holder by the same rule and caps only the segment of a refused sighting; notification limit, burst rule and digest (D4, D7, D10). Residual: one compromised reporter can still fill its share and bound and hide new devices it alone would have reported, until the admin purges or pauses it; inside a silent window at enable or re-baseline it can place up to 2,048 rows per segment that keep 365 days (all in reads up to its first complete read), which hold half the segment and are not evicted by the cap until the admin purges the source (Q12); other sources and segments stay open (Q11) |
+| T1 | A compromised host or an attacker on a segment sprays random MACs (neighbor table, switch CAM) to flood findings and notifications | Per-source hourly limit, per-source share of 1,024 new-entered unconfirmed rows per segment and bound of 4,096 across all segments, all with the `flooding` mark; separate per-source baseline bound of 8,192; flood finding and `segwatch.source_flood`; admin source purge and pause with audit; 30-day retention for unconfirmed single-source rows; rows of a complete silent baseline keep 365 days only when the stored entry kind is `silent` and the creating window closed complete; inside silent windows a baseline share of 2,048 per source and segment and, after the source's first complete read, the hourly limit, either of which (or the segment cap) closes the window incomplete with the 30-day rule and a finding; segment cap that evicts only rows that entered as `new` from the segment's top holder (chosen by those rows alone, so a large legitimate baseline never makes a source the top holder), with a "segment full" finding showing per-source counts by entry kind, and caps the segment only when the top holder itself or no evictable row is left; total cap that throttles and evicts only the top holder by the same rule and caps only the segment of a refused sighting; notification limit, burst rule and digest (D4, D7, D10). Residual: one compromised reporter can still fill its share and bound and hide new devices it alone would have reported, until the admin purges or pauses it; inside a silent window at enable or re-baseline it can place up to 2,048 rows per segment that keep 365 days (all in reads up to its first complete read), which hold half the segment and are not evicted by the cap until the admin purges the source (Q12); by filling the segment cap while windows are open it closes every open window of the segment incomplete, so honest sources' rows from that window are downgraded to `unconfirmed baseline` with the 30-day rule until the admin acknowledges them; other sources and segments stay open (Q11) |
 | T2 | An attacker clones the MAC of an acknowledged device | Stated limit: segment watch is not access control and cannot see a clone. Hints only: "MAC on several edge ports", address change history |
 | T3 | Hostile device text (DHCP hostname, LLDP system name) attacks the browser or a chat client | Spec 09: bounded, printable UTF-8, escaped text; never a link; never in a notification (D10) |
 | T4 | A compromised host invents neighbors to make an attacker device look `known` | `known` comes only from NOS objects or an admin, never from a reporter's claim; every sighting shows its source |
@@ -1148,6 +1168,12 @@ renders from that seen table. Sources:
     and otherwise fall under the 30-day rule? The second option changes
     what "complete" means in D4 and makes every single-source homelab
     segment depend on an admin action, so it is not proposed here.
+    Related: a row flagged `unconfirmed baseline` keeps the flag and the
+    30-day rule after a re-baseline whose new window closes complete
+    (proposed, D4); only acknowledgement clears it. Or should such a
+    complete window clear the flag for rows its source reported inside
+    it? That would need a stored per-row confirmation and is not
+    proposed here.
 12. **Segment cap and baseline rows.** At the segment cap and the total
     cap only rows that entered as `new` are evictable; `silent` and
     `late` rows are never evicted (proposed, D7), so a compromised
