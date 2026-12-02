@@ -811,6 +811,10 @@ type pageData struct {
 	// (tables.go): visible columns in order and the density. Without a
 	// stored layout it is tablelayout.Default.
 	InventoryLayout tablelayout.Layout
+	// Tables are the layouts of the page's other customisable tables,
+	// keyed by table ID (pageTables in tables.go); templates read them
+	// with the tableLayout function.
+	Tables map[string]tablelayout.Layout
 	// TablesCSS is the URL of the per-user table width stylesheet; empty
 	// when no table on the page has a stored width, so the page then
 	// loads exactly the stylesheets it loaded before layouts existed.
@@ -1086,6 +1090,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, data pageData) 
 		data.Theme = themeFromRequest(r)
 	}
 	data.NavCollapsed = navStateFromRequest(r) == navCollapsed
+	h.pageTableLayouts(r, &data)
 	data.PVENav = h.pve != nil
 	data.NotificationsNav = h.navVisible(r)
 	data.DeployEnabled = h.deploy != nil && h.pve != nil && h.pveRemotes != nil

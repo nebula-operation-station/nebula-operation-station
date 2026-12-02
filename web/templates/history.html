@@ -1,4 +1,7 @@
+{{define "head-extra"}}{{if .TablesCSS}}
+  <link rel="stylesheet" href="{{.TablesCSS}}">{{end}}{{end}}
 {{define "content"}}
+{{- $L := tableLayout $.Tables "history-events"}}
 <header class="page-head">
   <h1>History</h1>
   <p class="page-head__lede hint">Signed executor events and the server's audit lines, newest first.</p>
@@ -34,12 +37,20 @@
     {{if .KeyChanges}}the key changed {{.KeyChanges}} time(s) (a restore onto a new machine; <code>nebula events key</code> lists them) · {{end}}{{if .EventsVerified}}the newest page verified{{else}}<span class="status--error">verification failed: {{.EventsError}}</span>{{end}}</p>
   {{if .Events}}
   <div class="table-wrap">
-  <table class="inventory">
-    <thead><tr><th>#</th><th>Time</th><th>Event</th><th>Details</th></tr></thead>
+  <table class="inventory" aria-label="Executor events" data-table="history-events"{{if $L.Compact}} data-density="compact"{{end}}>
+    <thead><tr>
+      {{- range $L.Cols}}<th {{template "table-col" .}}>{{.Label}}</th>{{end}}</tr></thead>
     <tbody>
-      {{range .Events}}<tr><td class="num">{{.Seq}}</td><td>{{if .At.IsZero}}{{.RawTime}}{{else}}{{timeTag .At}}{{end}}</td><td>{{.Kind}}</td><td>{{.Text}}</td></tr>{{end}}
+      {{range .Events}}{{$e := .}}<tr>
+        {{- range $c := $L.Cols}}{{with $e}}
+        {{- if eq $c.ID "seq"}}<td class="num" data-col="seq">{{.Seq}}</td>
+        {{- else if eq $c.ID "time"}}<td data-col="time">{{if .At.IsZero}}{{.RawTime}}{{else}}{{timeTag .At}}{{end}}</td>
+        {{- else if eq $c.ID "event"}}<td data-col="event">{{.Kind}}</td>
+        {{- else if eq $c.ID "details"}}<td data-col="details">{{.Text}}</td>
+        {{- end}}{{end}}{{end}}</tr>{{end}}
     </tbody>
   </table>
+  {{template "table-meta" $L}}
   </div>
   {{else}}
   <p>No events{{if .Kind}} of this kind among the newest ones{{end}}.</p>

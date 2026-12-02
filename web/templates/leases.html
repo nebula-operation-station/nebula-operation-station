@@ -1,3 +1,5 @@
+{{define "head-extra"}}{{if .TablesCSS}}
+  <link rel="stylesheet" href="{{.TablesCSS}}">{{end}}{{end}}
 {{define "content"}}
 {{if .Lease}}
 {{$l := .Lease}}
@@ -116,42 +118,41 @@
   <p>The read leases could not be listed.</p>
   {{else if $d.Rows}}
   <div class="table-wrap">
-  <table class="inventory">
+  {{- $L := tableLayout $.Tables "leases"}}
+  <table class="inventory" aria-label="Read leases" data-table="leases"{{if $L.Compact}} data-density="compact"{{end}}>
     <thead>
       <tr>
-        <th>Lease</th>
-        <th>Scope</th>
-        <th>Container and image</th>
-        <th>Actions</th>
-        <th>Hosts</th>
-        <th>Expires</th>
-        <th>State</th>
-        <th>Refresh</th>
+        {{- range $L.Cols}}
+        <th {{template "table-col" .}}>{{.Label}}</th>
+        {{- end}}
       </tr>
     </thead>
     <tbody>
-      {{range $d.Rows}}
+      {{range $d.Rows}}{{$r := .}}
       <tr>
-        <td class="mono">{{if .ID}}<a href="/leases/{{.ID}}">{{.Short}}</a>{{else}}—{{end}}</td>
-        <td>{{if .Scope}}{{.Scope}}{{else}}—{{end}}</td>
-        <td>{{if .Container}}<span class="mono">{{.Container}}</span> <span class="mono">{{.Image}}</span>{{else}}—{{end}}</td>
-        {{if .Provider}}
-        <td>{{.MethodCount}} methods</td>
-        <td>{{.RemoteCount}} remotes</td>
-        {{else if .Registry}}
-        <td>{{.MethodCount}} registry reads</td>
-        <td>{{.RegistryCount}} registries</td>
-        {{else}}
-        <td>{{.ActionCount}}</td>
-        <td>{{.HostCount}}</td>
-        {{end}}
-        <td>{{if .ExpirySet}}{{timeTag .Expiry}}{{else}}—{{end}}</td>
-        <td><span class="badge {{.StateClass}}">{{.State}}</span>{{if .Notice}} <span class="badge badge--critical lease-rejection">{{.Notice}}</span>{{end}}</td>
-        <td>{{if .RefreshURL}}<a href="{{.RefreshURL}}">Refresh</a>{{end}}</td>
+        {{- range $c := $L.Cols}}{{with $r}}
+        {{- if eq $c.ID "lease"}}
+        <td class="mono" data-col="lease">{{if .ID}}<a href="/leases/{{.ID}}">{{.Short}}</a>{{else}}—{{end}}</td>
+        {{- else if eq $c.ID "scope"}}
+        <td data-col="scope">{{if .Scope}}{{.Scope}}{{else}}—{{end}}</td>
+        {{- else if eq $c.ID "container"}}
+        <td data-col="container">{{if .Container}}<span class="mono">{{.Container}}</span> <span class="mono">{{.Image}}</span>{{else}}—{{end}}</td>
+        {{- else if eq $c.ID "actions"}}
+        <td data-col="actions">{{if .Provider}}{{.MethodCount}} methods{{else if .Registry}}{{.MethodCount}} registry reads{{else}}{{.ActionCount}}{{end}}</td>
+        {{- else if eq $c.ID "hosts"}}
+        <td data-col="hosts">{{if .Provider}}{{.RemoteCount}} remotes{{else if .Registry}}{{.RegistryCount}} registries{{else}}{{.HostCount}}{{end}}</td>
+        {{- else if eq $c.ID "expires"}}
+        <td data-col="expires">{{if .ExpirySet}}{{timeTag .Expiry}}{{else}}—{{end}}</td>
+        {{- else if eq $c.ID "state"}}
+        <td data-col="state"><span class="badge {{.StateClass}}">{{.State}}</span>{{if .Notice}} <span class="badge badge--critical lease-rejection">{{.Notice}}</span>{{end}}</td>
+        {{- else if eq $c.ID "refresh"}}
+        <td data-col="refresh">{{if .RefreshURL}}<a href="{{.RefreshURL}}">Refresh</a>{{end}}</td>
+        {{- end}}{{end}}{{end}}
       </tr>
       {{end}}
     </tbody>
   </table>
+  {{template "table-meta" $L}}
   </div>
   {{else}}
   <p>No read leases.</p>

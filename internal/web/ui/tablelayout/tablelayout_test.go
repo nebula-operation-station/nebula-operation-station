@@ -191,6 +191,40 @@ func TestStoreKeepsOneLayoutPerUserAndWidthClass(t *testing.T) {
 	}
 }
 
+// Lookup answers both questions a page render has in one read: the layout
+// in class w, and whether the user has a layout of the table in any class.
+func TestStoreLookupReportsLayoutAndAnyClass(t *testing.T) {
+	ctx := context.Background()
+	s := openStore(t)
+	tb := inventory(t)
+	narrow, _ := tablelayout.Parse(tb, []byte(`{"columns":[{"id":"os","visible":false}],"density":"compact"}`))
+	if _, ok, stored, err := s.Lookup(ctx, "alice", "inventory", tablelayout.Wide); err != nil || ok || stored {
+		t.Fatalf("Lookup without layouts = %v %v %v", ok, stored, err)
+	}
+	if err := s.Put(ctx, "alice", "inventory", tablelayout.Narrow, narrow); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, stored, err := s.Lookup(ctx, "alice", "inventory", tablelayout.Wide); err != nil || ok || !stored {
+		t.Fatalf("Lookup wide with a narrow layout = %v %v %v, want no layout but stored", ok, stored, err)
+	}
+	got, ok, stored, err := s.Lookup(ctx, "alice", "inventory", tablelayout.Narrow)
+	if err != nil || !ok || !stored || got.Density != "compact" || got.Columns[0].Visible {
+		t.Fatalf("Lookup narrow = %+v %v %v %v", got, ok, stored, err)
+	}
+	if _, ok, stored, _ := s.Lookup(ctx, "bob", "inventory", tablelayout.Narrow); ok || stored {
+		t.Fatal("bob sees alice's layout")
+	}
+	if _, ok, stored, _ := s.Lookup(ctx, "alice", "operations", tablelayout.Narrow); ok || stored {
+		t.Fatal("the inventory layout counts for another table")
+	}
+	if _, _, _, err := s.Lookup(ctx, "", "inventory", tablelayout.Wide); !errors.Is(err, tablelayout.ErrInvalid) {
+		t.Fatalf("Lookup empty user = %v", err)
+	}
+	if _, _, _, err := s.Lookup(ctx, "alice", "nope", tablelayout.Wide); !errors.Is(err, tablelayout.ErrUnknownTable) {
+		t.Fatalf("Lookup unknown table = %v", err)
+	}
+}
+
 func TestStoreRejectsInvalidInput(t *testing.T) {
 	ctx := context.Background()
 	s := openStore(t)

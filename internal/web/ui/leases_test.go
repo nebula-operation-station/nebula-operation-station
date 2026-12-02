@@ -131,7 +131,7 @@ func TestLeaseListRendersStateLabels(t *testing.T) {
 		"tag: rack=a1",
 		"environment: prod",
 		">all<",
-		"<td>hosts</td>",
+		`<td data-col="scope">hosts</td>`,
 		"/leases/" + leaseID,
 	} {
 		if !strings.Contains(page, want) {

@@ -61,6 +61,7 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/auth"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/middleware"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/tablelayout"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/webauthnreg"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/webauthnverify"
 )
@@ -378,6 +379,9 @@ func newHarness(preview bool, port, dir string) http.Handler {
 	opts := ui.Options{PublicOrigin: origin, Events: direct{svc}, Audit: audit, Status: direct{svc}, Hosts: inv.List, HostKeys: hostKeys, Inventory: inv, Operations: ops, Pins: inv, Schedules: ops, Runbooks: rb, Trust: direct{svc}, Modules: mods, LastResult: ops.LastResult, Network: ipamStore, Discovery: disc, Repin: direct{svc}, Enroll: direct{svc}, SecurityKeys: securityKeys, TOTPStatus: totpStatus, Log: uiLog}
 	// Vulnerabilities pages with hostile data (vuln.go, vuln.spec.js).
 	opts.Vuln = harnessVuln{}
+	// Per-user table layouts on the server database, as in
+	// cmd/nebula-server (tables.spec.js).
+	opts.TableLayouts = tablelayout.NewStore(sdb, time.Now)
 	// Ops tab, suggestion form and Ops-Agent settings (opsagent.go,
 	// opsagent.spec.js).
 	must(wireOps(context.Background(), svc, ops, inv, sdb, audit, &opts))
@@ -455,6 +459,23 @@ func newHarness(preview bool, port, dir string) http.Handler {
 		}
 		must(disc.Poll(r.Context()))
 		fmt.Fprint(w, len(jobs))
+	})
+	// tables.spec.js: a finished discovery job with staged hosts (the
+	// discovery-staging table with its selection column) and a batch of
+	// read-only operations the operations page shows as one group row.
+	// It answers the job ID.
+	mux.HandleFunc("/__tables/seed", func(w http.ResponseWriter, r *http.Request) {
+		ctx := r.Context()
+		now := time.Now()
+		seedNetworks(ctx, sdb, now)
+		at := now.Add(-3 * time.Minute).Truncate(time.Second)
+		for range 3 {
+			seedExecAt(ctx, sdb, "core.facts", "web", nil, at, at.Add(time.Minute), "finished", "finished", "success")
+		}
+		seedExecAt(ctx, sdb, "service.list", "web", nil, at.Add(-time.Hour), at.Add(-59*time.Minute), "finished", "finished", "success")
+		var jid string
+		must(sdb.QueryRowContext(ctx, `SELECT id FROM discovery_jobs ORDER BY created_at DESC LIMIT 1`).Scan(&jid))
+		fmt.Fprint(w, jid)
 	})
 	var mount http.Handler = pages
 	if !preview {
