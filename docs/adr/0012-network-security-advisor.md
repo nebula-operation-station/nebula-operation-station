@@ -5,6 +5,8 @@ Status: **Accepted 2026-11-11 (previously Proposed)**. The maintainer
 recommendation; the answers are recorded in "Decisions 2026-11-11" below
 and in the D-sections. Q11 (ND-07 allowlist additions) stays open; until
 it is answered the D2 fail-safe rule applies and NS-04 does not start.
+Amendment 2026-12-01 (firewall layer in the traffic map, D5 and D8) is a
+maintainer decision on an accepted ADR; the status stays Accepted.
 Tickets: `docs/implementation/network-security.md`.
 
 History:
@@ -38,6 +40,12 @@ History:
   (previously NS-13b if Q1 chose syslog); the D2 fail-safe rule covers
   NAT rules too (previously security rules and the default-rule step
   only).
+- 2026-12-02: amendment 2026-12-01 recorded (ticket ns-tm01): the hourly
+  firewall log aggregates of D5 may appear as a separate, switchable
+  "Firewall" layer in the traffic map (ADR 0009), admin-only, with the D5
+  retention, no export and no backup (previously the log aggregates were
+  shown only on admin pages of this ADR, and the traffic-map overlay of D8
+  carried reachability and reputation hits only). Status unchanged.
 
 ## Context
 
@@ -649,6 +657,60 @@ external addresses reveal who talks to whom). Decided in Q2 on
 - the operator guide states what is collected and that the operator is
   responsible for informing household members and guests.
 
+#### Amendment 2026-12-01: firewall layer in the traffic map
+
+**Decision.** The maintainer (Axel) decided on 2026-12-01 at 22:53 ("ja
+plane das ein", asked whether the traffic map should get its own
+"Firewall" layer) that the hourly log aggregates of this section may
+appear in the traffic map (ADR 0009) as a **separate, switchable layer
+"Firewall"** (previously shown only on the admin pages of this ADR). The
+layer is a view onto this dataset; every rule of this section above
+stays in force and is not weakened by the layer. In detail:
+
+- **Admin-only.** The layer and its data are visible to admins only. The
+  server leaves firewall data out of the map model for every other
+  session (filtered on the server, not only hidden in the browser); it is
+  not in the read-only API and gets no API scope. Switching the layer on
+  or off changes only the view, never the collection or retention.
+- **Source always labelled "Firewall".** Every edge, count and detail of
+  the layer carries the source "Firewall". Firewall aggregates are not
+  merged into traffic-map flows or their tiers (ADR 0009 D1, D3), are
+  not counted in the traffic-map top connections, and are not copied into
+  the traffic store; the layer reads this dataset by reference (as for
+  derived evidence above).
+- **Edges only between known map endpoints plus "Internet/extern".** An
+  edge is drawn only between endpoints the map already knows (managed
+  hosts, IPAM assets and observed endpoints of ADR 0009 D2) and one
+  collective node **"Internet/extern"** for all external addresses.
+  External addresses never become nodes of their own. Where an admin
+  sees an external address in an edge detail, it is shown only as
+  precisely as the dataset holds it at that moment (full address up to 7
+  days, then the /24 or /48 prefix; reputation hits as in D6). Firewall
+  log addresses never create observed endpoints, assets or hosts;
+  internal addresses that match no known endpoint are not drawn and are
+  stated as a count, never silently dropped.
+- **Retention stays the dataset's.** The layer shows only what this
+  dataset still holds: **30 days** with the prefix reduction above, not
+  the 21 days of the traffic map (ADR 0009 D3, D7). The layer neither
+  extends the map's 21 days nor shortens or extends the 30 days; pruning
+  of the dataset removes the data from the layer at once.
+- **No export, not in the backup.** No map, CSV, image or API export
+  contains firewall-layer data (D8 rule for log-derived evidence
+  unchanged); the data stays excluded from the instance backup (Q2).
+- **No action or approval follows from the layer.** It is advisory like
+  the rest of this ADR and like map data in ADR 0009: nothing on the layer
+  starts or prefills an action, permit, approval, proposal, notification
+  or EDL entry. Navigation links to existing views are allowed.
+- **Honest scope.** The layer says that it shows only traffic the
+  firewall logged; in the flat lab network most internal traffic never
+  crosses the firewall, so a missing firewall edge never means "no
+  traffic". `incomplete` hours are marked as such in the layer.
+- Rendering follows ADR 0009 D4 (sandboxed renderer, text only) and
+  spec 09 for every log-derived string.
+
+The spec text and the implementation tickets for the layer follow in a
+separate ticket; this amendment changes no code.
+
 ### D6: IP reputation (D)
 
 **Feeds are fetched by the vulnerability agent host only** (ADR 0011
@@ -815,6 +877,14 @@ policy, NAT or management of the firewall.
   (ADR 0010 ND-20) for rule findings and what-if, the traffic-map overlay
   (ADR 0009 TM18 renderer) for reachability and reputation hits, and the
   vulnerability page (ADR 0011 VU-11) for mitigation.
+- **Firewall layer (amendment 2026-12-01).** The traffic map may show the
+  D5 log aggregates as a separate, switchable, admin-only layer
+  "Firewall" under the rules of D5 "Amendment 2026-12-01" (source
+  labelled, known endpoints plus "Internet/extern" only, 30-day dataset
+  retention, no export, not in the backup, no action or approval). The
+  admin-only, export and backup rules of this section apply to it
+  unchanged (previously the map overlay carried reachability and
+  reputation hits only).
 - All pages are **admin-only** (as the ADR 0010 firewall view and ADR 0011
   attack paths); nothing is in the read-only API; exports of advisor
   findings are admin-only, audited, CSV-injection-safe (ADR 0011 D9), and
@@ -860,6 +930,7 @@ policy, NAT or management of the firewall.
 | EDL credential leak | Basic credential hashed in NOS, rotatable, source allowlist; mTLS if supported; the list content is low sensitivity but reveals what the operator blocks |
 | Personal data in logs | Minimisation in the executor, aggregates only, short retention, prefix reduction, admin-only, no export (also not inside advisor finding exports: counts only), derived evidence follows the source's retention, excluded from the instance backup (Q2) |
 | Advisor as a map for an attacker | Admin-only, not in the read-only API, exports audited |
+| Firewall layer leaks log data to non-admin map viewers or out of NOS (amendment 2026-12-01) | Firewall data left out of the map model on the server for non-admin sessions; not in the read-only API; no export of any kind; excluded from the backup; read by reference, so D5 pruning and prefix reduction apply |
 
 `docs/threat-model.md` is protected and receives these items in NS-02.
 

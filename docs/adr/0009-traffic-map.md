@@ -57,6 +57,17 @@ it renders 100 hosts (172 nodes, 575 flows, 738 beams, 1,224 particles) at
 Active scanning stays the existing approved discovery job (Nmap). The traffic
 map never triggers scans on its own.
 
+**Firewall layer (added 2026-12-01, maintainer decision).** The hourly
+firewall log aggregates of [ADR 0012](0012-network-security-advisor.md)
+D5 may appear as a separate, switchable, admin-only layer "Firewall". They
+are not a fourth tier: they are not merged into the flows of D3, not
+stored in the traffic store and create no observed endpoints (D2). The
+rules are those of ADR 0012 D5 "Amendment 2026-12-01" and D8: source
+always labelled "Firewall"; edges only between known map endpoints plus
+one collective node "Internet/extern"; the dataset's 30-day retention and
+prefix reduction, not the 21 days of D3; no export, not in the backup; no
+action or permit follows from the layer.
+
 ### D2: Observed endpoints are facts, not inventory
 
 Every neighbor or peer seen in tier 1–3 becomes an **observed endpoint**
