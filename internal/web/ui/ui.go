@@ -859,6 +859,9 @@ type pageData struct {
 	Blocked []blockedView
 	// BlockedUnknown is true when the executor could not be asked.
 	BlockedUnknown bool
+	// LeaseNotices lists the read leases whose scheduled runs the executor
+	// refuses (artifact_mismatch, vault_locked) on the dashboard.
+	LeaseNotices []dashboardLeaseNotice
 	// RepinEnabled shows the re-pin controls for blocked hosts.
 	RepinEnabled bool
 	// Enroll lists inventory hosts without a pinned key.
@@ -988,6 +991,9 @@ func (h *Handler) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		data.Hosts = h.hostNames(r.Context())
 	}
 	data.Blocked, data.BlockedUnknown = h.blockedHosts(r.Context())
+	if h.leases != nil {
+		data.LeaseNotices = h.dashboardLeaseNotices(r.Context())
+	}
 	if h.hosts != nil && h.inventory != nil {
 		data.DashboardTiles = h.dashboardTiles(r.Context())
 	}

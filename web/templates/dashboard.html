@@ -42,6 +42,21 @@
 {{else if .BlockedUnknown}}
 <p class="status status--error">Host key status unavailable</p>
 {{end}}
+{{if .LeaseNotices}}
+<section class="panel panel--alert" aria-label="Read lease refusals">
+  <h2>Read leases refused</h2>
+  <p class="status status--error">The executor refuses the scheduled runs of these read leases, so their results are stale.</p>
+  <ul class="hosts">
+    {{range .LeaseNotices}}
+    <li>{{if .ID}}<a class="mono" href="/leases/{{.ID}}">{{.Short}}</a>{{else}}<span class="mono">{{.Short}}</span>{{end}}:
+      {{range $i, $a := .Actions}}{{if $i}}, {{end}}<span class="mono">{{$a}}</span>{{end}}
+      {{if .Locked}}— Vault locked: run <code>nebula unlock</code> on the executor host.
+      {{else}}— the lease no longer matches the module (<code>artifact_mismatch</code>).
+      {{if .RefreshURL}}<a class="button button--small" href="{{.RefreshURL}}">Refresh</a>{{else}}Approve a new lease.{{end}}{{end}}</li>
+    {{end}}
+  </ul>
+</section>
+{{end}}
 {{if .DashboardTiles}}
 <section class="panel" aria-label="Host overview">
   <h2>Host overview</h2>
