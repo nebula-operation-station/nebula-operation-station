@@ -233,10 +233,22 @@ func (h *Handler) tableLayout(r *http.Request, table string) (tablelayout.Layout
 		return def, ""
 	}
 	if !ok {
+		// The client reloads on a width class change only when the
+		// user has a layout in some class; otherwise both look alike.
+		other := tablelayout.Wide
+		if wc == tablelayout.Wide {
+			other = tablelayout.Narrow
+		}
+		_, stored, err := h.tableLayouts.Get(ctx, s.UserName, t.ID, other)
+		if err != nil {
+			h.log.Error("read table layout", "table", t.ID, "error", err)
+		}
+		def.Stored = stored
 		return def, ""
 	}
 	l := tablelayout.Resolve(t, p)
 	l.Class = wc
+	l.Stored = true
 	if !l.HasWidths() {
 		return l, ""
 	}

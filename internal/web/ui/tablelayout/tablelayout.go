@@ -418,6 +418,10 @@ type Layout struct {
 	// Class is the width class the layout was chosen for; the client
 	// compares it with the viewport to load the matching layout.
 	Class WidthClass
+	// Stored reports that the user has a stored layout of this table in
+	// some width class; only then can a class change alter the table, so
+	// only then does the client reload for it.
+	Stored bool
 	// Density is DensityNormal or DensityCompact.
 	Density string
 }

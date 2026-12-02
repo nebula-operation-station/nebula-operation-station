@@ -302,6 +302,7 @@
         notify(st, 'Column layout not saved (HTTP ' + res.status + ').');
         return false;
       }
+      st.stored = true;
       notify(st, '');
       return true;
     } catch (e) {
@@ -739,12 +740,17 @@
     const id = table.getAttribute('data-table');
     const cols = readCols(table, meta);
     if (cols.length === 0) return;
+    const stored = !!(meta && meta.hasAttribute('data-stored'));
     const metaClass = meta && meta.getAttribute('data-w');
     const st = {
       id: id,
       table: table,
       box: table.closest('.table-wrap') || table.parentElement,
-      cls: metaClass === 'narrow' || metaClass === 'wide' ? metaClass : viewportClass(),
+      // Changes are saved for the class whose layout the page shows: the
+      // rendered one when the user has a stored layout (init reloaded if
+      // it could), else the viewport's (both classes show the default).
+      cls: stored && (metaClass === 'narrow' || metaClass === 'wide') ? metaClass : viewportClass(),
+      stored: stored,
       cols: cols,
       density: table.getAttribute('data-density') === 'compact' ? 'compact' : 'normal',
       auto: new Set(),
@@ -774,13 +780,20 @@
   }
 
   // maybeSwitchClass moves to the layout of the viewport's width class
-  // when it changed: cookie first, then pending saves (they belong to the
-  // old class), then a reload. It waits while the user is busy with a
-  // menu, a resize or a form field.
+  // when it changed. Without a stored layout (data-stored, or a save in
+  // this page view) both classes show the default layout: the table just
+  // saves for the new class from now on. Otherwise pending saves go out
+  // first (they belong to the old class), then the page reloads. It waits
+  // while the user is busy with a menu, a resize or a form field.
   async function maybeSwitchClass() {
     const want = viewportClass();
     if (cookieClass() !== want) setCookieClass(want);
-    if (!states.some((s) => s.cls !== want)) return;
+    const changed = states.filter((s) => s.cls !== want);
+    if (changed.length === 0) return;
+    if (!changed.some((s) => s.stored || s.pending)) {
+      for (const s of changed) s.cls = want;
+      return;
+    }
     if (states.some((s) => s.resizing || !s.ui.panel.hidden)) return;
     const a = document.activeElement;
     if (a && a.matches && a.matches('input:not([type="checkbox"]):not([type="radio"]), textarea, select, [contenteditable]')) return;
@@ -794,12 +807,14 @@
     if (cookieClass() !== want) setCookieClass(want);
     const tables = Array.from(document.querySelectorAll('table[data-table]')).filter((t) => ID_RE.test(t.getAttribute('data-table') || ''));
     if (tables.length === 0) return;
-    // The page was rendered for the other width class: load the matching
-    // layout before decorating anything.
+    // The page was rendered for the other width class and the user has a
+    // stored layout of one of its tables: load the matching layout before
+    // decorating anything. Without one, both classes look the same.
     for (const t of tables) {
       const meta = findMeta(t.getAttribute('data-table'));
       const c = meta && meta.getAttribute('data-w');
-      if ((c === 'narrow' || c === 'wide') && c !== want && cookieClass() === want && reloadGuarded(want)) return;
+      if ((c === 'narrow' || c === 'wide') && c !== want && meta.hasAttribute('data-stored') &&
+        cookieClass() === want && reloadGuarded(want)) return;
     }
     for (const t of tables) setup(t, findMeta(t.getAttribute('data-table')), tables.length === 1);
 

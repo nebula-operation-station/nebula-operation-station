@@ -400,6 +400,43 @@ func TestInventoryIgnoresStoredLayoutThatNoLongerFits(t *testing.T) {
 	}
 }
 
+// The column menu's list (table-meta) names every register column with
+// its label, marks hidden ones, carries the width class the page was
+// rendered for, and data-stored only when the user has a layout of the
+// table in some class (table.js reloads on a class change only then).
+func TestInventoryMetaListsAllColumnsAndStoredFlag(t *testing.T) {
+	e := newTablesEnv(t)
+	metaRe := regexp.MustCompile(`<template data-table-meta="inventory" data-w="(narrow|wide)"( data-stored)?>(.*?)</template>`)
+	meta := func(page string) []string {
+		t.Helper()
+		m := metaRe.FindStringSubmatch(page)
+		if m == nil {
+			t.Fatal("no table-meta template for the inventory")
+		}
+		return m
+	}
+	if m := meta(e.page(e.srv, e.alice)); m[1] != "wide" || m[2] != "" ||
+		!strings.Contains(m[3], `<span data-col="host" data-required data-priority="1" data-min="160">Host</span>`) ||
+		!strings.Contains(m[3], `<span data-col="lastseen" data-priority="2" data-min="120">Last seen</span>`) {
+		t.Fatalf("default meta = %q", m[0])
+	}
+	// A narrow layout only: the wide page is the default one, but the
+	// user has a layout, so a switch to narrow must reload.
+	if res, body := e.put(e.alice, "narrow", `{"columns":[{"id":"os","visible":false}],"density":"normal"}`); res.StatusCode != http.StatusOK {
+		t.Fatalf("PUT: %d %s", res.StatusCode, body)
+	}
+	if m := meta(e.page(e.srv, e.alice)); m[1] != "wide" || m[2] == "" {
+		t.Fatalf("wide meta after a narrow layout = %q", m[0])
+	}
+	narrow := meta(e.page(e.srv, e.alice, &http.Cookie{Name: "nebula_table_w", Value: "narrow"}))
+	if narrow[1] != "narrow" || narrow[2] == "" || !strings.Contains(narrow[3], `<span data-col="os" data-priority="3" data-min="80" data-hidden>OS</span>`) {
+		t.Fatalf("narrow meta = %q", narrow[0])
+	}
+	if m := meta(e.page(e.srv, e.bob)); m[2] != "" {
+		t.Fatal("bob has no layout but gets data-stored")
+	}
+}
+
 func TestTableRoutesOffWithoutStore(t *testing.T) {
 	e := newTablesEnv(t)
 	res, _ := e.do(tableReq{srv: e.plain, method: http.MethodPut, path: "/ui/tables/inventory?w=wide", body: `{"columns":[],"density":"normal"}`, cookie: e.alice})
