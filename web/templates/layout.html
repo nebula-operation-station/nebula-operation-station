@@ -5,6 +5,10 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>{{.Title}} — Nebula Operation Station</title>
   <link rel="stylesheet" href="/static/app.css">
+  {{- /* head-extra is empty here; a page template may redefine it (the
+       inventory links the per-user table width stylesheet). The layout
+       itself reads no page-specific field, because other packages render
+       it with their own data types. */}}{{block "head-extra" .}}{{end}}
 </head>
 <body>
   {{if not .Bare}}
@@ -181,3 +185,6 @@
 </body>
 </html>
 {{end}}
+{{/* table-col renders the column attributes of a header cell from a
+   tablelayout.Col (markup contract: docs/ui/tables.md). */}}
+{{define "table-col"}}data-col="{{.ID}}"{{if .Required}} data-required{{end}} data-priority="{{.Priority}}" data-min="{{.Min}}"{{end}}

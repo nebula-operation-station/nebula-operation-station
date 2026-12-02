@@ -352,6 +352,7 @@ func (h *Handler) handleInventoryNew(w http.ResponseWriter, r *http.Request) {
 // be resubmitted after a duplicate-endpoint warning.
 func (h *Handler) renderInventory(w http.ResponseWriter, r *http.Request, dialogOpen bool, errMsg string, confirmDup bool) {
 	data := pageData{Title: "Inventory", Active: "inventory", Content: "inventory"}
+	data.InventoryLayout, data.TablesCSS = h.tableLayout(r, "inventory")
 	if h.inventory != nil {
 		data.InventoryEditable = true
 		data.EnrollEnabled = h.enroll != nil && h.hosts != nil
