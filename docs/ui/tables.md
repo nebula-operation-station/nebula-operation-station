@@ -195,7 +195,10 @@ on HTTPS) to `narrow` below 1600 px viewport width and `wide` otherwise, on
 load and after a window resize. When the class differs from the one the
 page was rendered for and the user has a stored layout of a table on the
 page (`data-stored`, or a save in this page view), pending saves go out and
-the page reloads with the other class's layout. Without a stored layout both
+the page reloads with the other class's layout; if a save fails, the page
+stays in its class with the change still pending and the note shown, and
+the next resize or blur tries again. The server finds the layout and the
+`data-stored` flag with one store read per table. Without a stored layout both
 classes render the default table, so the page is not reloaded. A reload
 for the same class is not repeated within 10 s (a browser that drops the
 cookie cannot cause a loop), and the reload waits while a column menu is
@@ -230,13 +233,16 @@ the table shows the stored layout completely; the script never uses `eval`,
   the rightmost of equal priority first, until it fits; this is recomputed
   when the card's width changes. The menu marks them "hidden – too narrow";
   they stay chosen and are not saved as hidden. If the required columns
-  alone do not fit, the card scrolls as before.
+  alone do not fit, the card scrolls as before. A body row with a single
+  spanning cell (the operations group row) gets `colspan` = the number of
+  shown columns.
 - **Saving.** Every change is saved 700 ms after the last one with
   `PUT /ui/tables/{table}?w=<class>` (same-origin `fetch`: the server's
   exact-Origin check and the `SameSite=Strict` session cookie are the CSRF
   protection), and on `pagehide` with `keepalive`. A failed save shows a
   quiet status note next to the button ("Column layout not saved (HTTP
-  …)."); the next successful save clears it.
+  …)."); the change stays pending, and the next successful save clears
+  the note.
 
 ## Storage
 
