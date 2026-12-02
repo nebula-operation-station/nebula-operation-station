@@ -4,7 +4,9 @@ package netdevredact
 
 import (
 	"bytes"
+	"encoding/xml"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -204,6 +206,107 @@ func TestRedactPANOSViewsAreDisjoint(t *testing.T) {
 	}
 	if bytes.Contains(out, []byte("allow-web")) || rep.Dropped == 0 {
 		t.Fatalf("hit-count view passed rule content: %s (%+v)", out, rep)
+	}
+}
+
+// nearCapRules is a security rulebase reply of at least minBytes made of
+// rules whose descriptions are mostly quotes and apostrophes, with
+// self-closing elements (xml.Encoder wrote each quote as a 5-byte
+// reference and expanded every self-closing tag).
+func nearCapRules(minBytes int) (string, int, string) {
+	desc := strings.Repeat(`"'`, 400) + " ok"
+	var b strings.Builder
+	b.WriteString(`<response status="success"><result><rules>`)
+	n := 0
+	for b.Len() < minBytes {
+		fmt.Fprintf(&b, `<entry name="r%d"><from><member>trust</member></from><to><member>untrust</member></to>`+
+			`<source><member>any</member></source><destination><member>any</member></destination>`+
+			`<application><member>any</member></application><service><member>any</member></service>`+
+			`<action>allow</action><description>%s</description><tag/><x-dropped/></entry>`, n, desc)
+		n++
+	}
+	b.WriteString(`</rules></result></response>`)
+	return b.String(), n, desc
+}
+
+// TestRedactPANOSNearCapReplyStaysParseable: a reply just under the byte
+// cap whose kept text is full of quotes and whose elements are
+// self-closing comes out no larger than it went in, so the parser (same
+// cap) accepts it with every rule and description intact.
+func TestRedactPANOSNearCapReplyStaysParseable(t *testing.T) {
+	in, n, desc := nearCapRules(MaxPANOSInputBytes - 4<<10)
+	if len(in) > MaxPANOSInputBytes {
+		t.Fatalf("fixture %d bytes over the cap", len(in))
+	}
+	out, _, err := RedactPANOS(PANOSSecurityRules, []byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(out) > len(in) {
+		t.Fatalf("redacted output grew: %d > %d bytes", len(out), len(in))
+	}
+	set, err := panapi.ParseSecurityRules(out)
+	if err != nil {
+		t.Fatalf("parser refused the redacted near-cap reply: %v", err)
+	}
+	if len(set.Rules) != n || set.Rules[n-1].Description != desc {
+		t.Fatalf("%d rules (want %d), last description %q", len(set.Rules), n, set.Rules[n-1].Description)
+	}
+}
+
+// TestRedactPANOSOutputOverCapIsRefused: a reply whose escaping still
+// grows it past the cap (CDATA full of '<', each re-escaped as &lt;) is
+// refused as over limit with no output, never handed on larger than the
+// parser accepts.
+func TestRedactPANOSOutputOverCapIsRefused(t *testing.T) {
+	cdata := `<![CDATA[` + strings.Repeat("<", 4000) + `]]>`
+	var b strings.Builder
+	b.WriteString(`<response status="success"><result><rules>`)
+	for i := 0; b.Len() < MaxPANOSInputBytes-8<<10; i++ {
+		fmt.Fprintf(&b, `<entry name="r%d"><description>%s</description></entry>`, i, cdata)
+	}
+	b.WriteString(`</rules></result></response>`)
+	if err := netdevcontract.CheckXML([]byte(b.String()), MaxPANOSInputBytes); err != nil {
+		t.Fatalf("fixture refused by the input check: %v", err)
+	}
+	out, _, err := RedactPANOS(PANOSSecurityRules, []byte(b.String()))
+	if !errors.Is(err, ErrOverLimit) || out != nil {
+		t.Fatalf("got %d bytes, %v; want ErrOverLimit and no output", len(out), err)
+	}
+}
+
+// TestRedactPANOSEscapingRoundTrips: the minimal escaping keeps every
+// kept text and attribute value exactly as the decoder read it, and never
+// lets text close a CDATA section or open markup.
+func TestRedactPANOSEscapingRoundTrips(t *testing.T) {
+	const text = "a \"q\" 'a'\tb\nc &amp; &lt;x&gt; ]]&gt; &#13;d<![CDATA[]]]]><![CDATA[>]]>"
+	in := `<response status="success"><result><rules><entry name='n"1' uuid="u&amp;1"><description>` + text +
+		`</description><tag><member/></tag></entry></rules></result></response>`
+	type entry struct {
+		Name        string `xml:"name,attr"`
+		UUID        string `xml:"uuid,attr"`
+		Description string `xml:"description"`
+	}
+	type doc struct {
+		Entries []entry `xml:"result>rules>entry"`
+	}
+	var want, got doc
+	if err := xml.Unmarshal([]byte(in), &want); err != nil {
+		t.Fatal(err)
+	}
+	out, _, err := RedactPANOS(PANOSSecurityRules, []byte(in))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := xml.Unmarshal(out, &got); err != nil {
+		t.Fatalf("output does not decode: %v\n%s", err, out)
+	}
+	if !reflect.DeepEqual(got, want) || len(want.Entries) != 1 || !strings.Contains(want.Entries[0].Description, "]]>") ||
+		!strings.Contains(want.Entries[0].Description, "\r") {
+		t.Fatalf("round trip differs:\n got %+v\nwant %+v\n%s", got, want, out)
+	}
+	if !bytes.Contains(out, []byte("<member/>")) || bytes.Contains(out, []byte("]]>")) {
+		t.Fatalf("output not minimal or contains a raw ]]>: %s", out)
 	}
 }
 

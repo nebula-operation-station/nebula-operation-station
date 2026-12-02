@@ -225,7 +225,9 @@ func keptAttr(a xml.Attr) bool {
 //     children of one parent by a single <dropped/> marker, and drops
 //     comments, processing instructions and directives.
 //
-// The output is a new, well-formed document; data is not modified. On
+// The output is a new, well-formed document with minimal escaping (see
+// writer), refused as ErrOverLimit if it would still exceed
+// MaxPANOSInputBytes, the parsers' input cap; data is not modified. On
 // error the output is nil. Errors never contain input text.
 func RedactPANOS(view PANOSView, data []byte) ([]byte, PANOSReport, error) {
 	tree, ok := panosAllowlists[view]
@@ -253,15 +255,105 @@ type frame struct {
 	marked bool
 }
 
+// writer emits the redacted document. It escapes only what XML requires,
+// so that the output stays at or below the input size for every reply the
+// allowlist keeps whole: an element without content is written
+// self-closing, and quotes, apostrophes, tabs and newlines in text are
+// written as they are (xml.Encoder would expand them, and a reply near the
+// byte cap would then exceed the parser's cap). Names come from the
+// allowlist only.
+type writer struct {
+	buf bytes.Buffer
+	// open is set while the last start tag still lacks its closing '>'.
+	open bool
+}
+
+// start writes a start tag, left open so an empty element can be
+// self-closed.
+func (w *writer) start(name string, attrs []xml.Attr) {
+	w.close()
+	w.buf.WriteByte('<')
+	w.buf.WriteString(name)
+	for _, a := range attrs {
+		w.buf.WriteByte(' ')
+		w.buf.WriteString(a.Name.Local)
+		w.buf.WriteString(`="`)
+		for _, r := range a.Value {
+			switch r {
+			case '&':
+				w.buf.WriteString("&amp;")
+			case '<':
+				w.buf.WriteString("&lt;")
+			case '"':
+				w.buf.WriteString("&quot;")
+			case '\t':
+				w.buf.WriteString("&#x9;")
+			case '\n':
+				w.buf.WriteString("&#xA;")
+			case '\r':
+				w.buf.WriteString("&#xD;")
+			default:
+				w.buf.WriteRune(r)
+			}
+		}
+		w.buf.WriteByte('"')
+	}
+	w.open = true
+}
+
+// close finishes a start tag left open.
+func (w *writer) close() {
+	if w.open {
+		w.buf.WriteByte('>')
+		w.open = false
+	}
+}
+
+// end writes the end tag of name, or self-closes the element if it had no
+// content.
+func (w *writer) end(name string) {
+	if w.open {
+		w.buf.WriteString("/>")
+		w.open = false
+		return
+	}
+	w.buf.WriteString("</")
+	w.buf.WriteString(name)
+	w.buf.WriteByte('>')
+}
+
+// text writes character data. '&' and '<' are always escaped, '>' only
+// where it would complete "]]>", and '\r' as a reference (a raw one would
+// be read back as '\n').
+func (w *writer) text(s []byte) {
+	if len(s) == 0 {
+		return
+	}
+	w.close()
+	for _, r := range string(s) {
+		switch {
+		case r == '&':
+			w.buf.WriteString("&amp;")
+		case r == '<':
+			w.buf.WriteString("&lt;")
+		case r == '>' && bytes.HasSuffix(w.buf.Bytes(), []byte("]]")):
+			w.buf.WriteString("&gt;")
+		case r == '\r':
+			w.buf.WriteString("&#xD;")
+		default:
+			w.buf.WriteRune(r)
+		}
+	}
+}
+
 func redact(tree *allow, data []byte) ([]byte, PANOSReport, error) {
 	var rep PANOSReport
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	dec.Strict = true
 	// Entity and CharsetReader stay nil: only the predefined entities and
 	// UTF-8 are accepted.
-	var buf bytes.Buffer
-	buf.Grow(len(data))
-	enc := xml.NewEncoder(&buf)
+	w := &writer{}
+	w.buf.Grow(len(data))
 	var stack []frame
 	rootDone := false
 	malformed := func(what string) ([]byte, PANOSReport, error) {
@@ -290,10 +382,7 @@ func redact(tree *allow, data []byte) ([]byte, PANOSReport, error) {
 				if status != "success" {
 					return malformed("status is not success")
 				}
-				if err := enc.EncodeToken(xml.StartElement{Name: xml.Name{Local: "response"},
-					Attr: []xml.Attr{{Name: xml.Name{Local: "status"}, Value: "success"}}}); err != nil {
-					return malformed("encode failed")
-				}
+				w.start("response", []xml.Attr{{Name: xml.Name{Local: "status"}, Value: "success"}})
 				stack = append(stack, frame{name: "response", node: tree})
 				continue
 			}
@@ -312,10 +401,8 @@ func redact(tree *allow, data []byte) ([]byte, PANOSReport, error) {
 				}
 				if !top.marked {
 					top.marked = true
-					m := xml.StartElement{Name: xml.Name{Local: droppedMarker}}
-					if enc.EncodeToken(m) != nil || enc.EncodeToken(m.End()) != nil {
-						return malformed("encode failed")
-					}
+					w.start(droppedMarker, nil)
+					w.end(droppedMarker)
 				}
 				continue
 			}
@@ -325,9 +412,7 @@ func redact(tree *allow, data []byte) ([]byte, PANOSReport, error) {
 					attrs = append(attrs, xml.Attr{Name: xml.Name{Local: a.Name.Local}, Value: a.Value})
 				}
 			}
-			if err := enc.EncodeToken(xml.StartElement{Name: xml.Name{Local: t.Name.Local}, Attr: attrs}); err != nil {
-				return malformed("encode failed")
-			}
+			w.start(t.Name.Local, attrs)
 			stack = append(stack, frame{name: t.Name.Local, node: next})
 		case xml.EndElement:
 			if len(stack) == 0 {
@@ -335,17 +420,13 @@ func redact(tree *allow, data []byte) ([]byte, PANOSReport, error) {
 			}
 			top := stack[len(stack)-1]
 			stack = stack[:len(stack)-1]
-			if err := enc.EncodeToken(xml.EndElement{Name: xml.Name{Local: top.name}}); err != nil {
-				return malformed("encode failed")
-			}
+			w.end(top.name)
 			if len(stack) == 0 {
 				rootDone = true
 			}
 		case xml.CharData:
 			if len(stack) > 0 && len(stack[len(stack)-1].node.kids) == 0 {
-				if err := enc.EncodeToken(t.Copy()); err != nil {
-					return malformed("encode failed")
-				}
+				w.text(t)
 			}
 		}
 		// Comments, processing instructions and directives are dropped;
@@ -354,8 +435,12 @@ func redact(tree *allow, data []byte) ([]byte, PANOSReport, error) {
 	if !rootDone || len(stack) != 0 {
 		return malformed("no complete response element")
 	}
-	if err := enc.Flush(); err != nil {
-		return malformed("encode failed")
+	// The parsers cap their input at the same size. Escaping and the
+	// <dropped/> marker can still grow a pathological reply (many CDATA
+	// '<', one tiny dropped child per kept parent); such output is refused
+	// here, with the input limit, instead of by the parser.
+	if w.buf.Len() > MaxPANOSInputBytes {
+		return nil, PANOSReport{}, fmt.Errorf("%w: redacted output exceeds %d bytes", ErrOverLimit, MaxPANOSInputBytes)
 	}
-	return buf.Bytes(), rep, nil
+	return w.buf.Bytes(), rep, nil
 }
