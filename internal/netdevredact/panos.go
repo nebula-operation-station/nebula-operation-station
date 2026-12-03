@@ -169,6 +169,13 @@ var securityMemberConditions = []string{"source-hip", "destination-hip", "hip-pr
 // mirror panapi.RuleIgnoredElements.
 var securityIgnored = []string{"profile-setting", "log-setting", "qos", "option", "group-tag", "icmp-unreachable"}
 
+// natIgnored are the NAT rule elements reviewed as changing neither the
+// match nor the translation (the display group tag). They are dropped
+// without a marker; they mirror panapi.NATRuleIgnoredElements. Every other
+// element off the NAT allowlist leaves the <dropped/> marker, which the
+// parser reports (fail closed).
+var natIgnored = []string{"group-tag"}
+
 // panosAllowlists are the reviewed element paths per view, below the
 // <response> root. They mirror the element allowlist of the ND-09 parsers
 // (internal/panapi) and nothing more; exact paths *verify* against the
@@ -218,8 +225,17 @@ var panosAllowlists = func() map[PANOSView]*allow {
 		"source-translation/static-ip/translated-address",
 		"source-translation/static-ip/bi-directional",
 	)
+	// Elements that change the match or the translation without a reply
+	// field (nd23ag). The parser reports a rule that uses one
+	// (panapi.NATRule.Unmapped), so the read is marked incomplete instead
+	// of the rule reading as complete. to-interface, nat-type and
+	// target/negate keep their text so that the defaults (any, ipv4, no)
+	// are told apart; the rest is presence only.
+	nat = append(nat, leaves("", "to-interface", "nat-type", "target/negate")...)
+	natPresence := []string{"target/devices", "target/tags", "active-active-device-binding"}
 	for _, dt := range []string{"destination-translation", "dynamic-destination-translation"} {
 		nat = append(nat, leaves(dt+"/", "translated-address", "translated-port")...)
+		natPresence = append(natPresence, dt+"/dns-rewrite")
 	}
 
 	hits := leaves("result/rule-hit-count/vsys/entry/rule-base/entry/rules/entry/", "hit-count",
@@ -251,7 +267,8 @@ var panosAllowlists = func() map[PANOSView]*allow {
 		PANOSObjects: build(objects),
 		PANOSSecurityRules: withKind(withKind(build(rulebase("security", security)),
 			nodePresence, rulebase("security", securityPresence)), nodeIgnore, rulebase("security", securityIgnored)),
-		PANOSNATRules:      build(rulebase("nat", nat)),
+		PANOSNATRules: withKind(withKind(build(rulebase("nat", nat)),
+			nodePresence, rulebase("nat", natPresence)), nodeIgnore, rulebase("nat", natIgnored)),
 		PANOSRuleHitCounts: build(hits),
 	}
 }()

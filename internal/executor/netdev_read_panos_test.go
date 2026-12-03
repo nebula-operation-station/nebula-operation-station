@@ -246,9 +246,11 @@ func TestReadNetDevicePANOSReturnsTypedReads(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v: %v", r, err)
 		}
-		// rules.xml holds a rule with negate-source, which the reply cannot
-		// express: that read is marked incomplete, the others are complete.
-		wantIncomplete := r == pb.NetDeviceRead_NET_DEVICE_READ_PANOS_SECURITY_RULES
+		// rules.xml holds a rule with negate-source and nat.xml one with an
+		// unreviewed element (secret-hint), which the reply cannot express:
+		// those reads are marked incomplete, the others are complete.
+		wantIncomplete := r == pb.NetDeviceRead_NET_DEVICE_READ_PANOS_SECURITY_RULES ||
+			r == pb.NetDeviceRead_NET_DEVICE_READ_PANOS_NAT_RULES
 		if got.DeviceId != panosTestDevice || got.TrustGeneration != gen || got.ObservedAtUnix != e.clock.Now().Unix() || got.Incomplete != wantIncomplete {
 			t.Errorf("%v: header %v", r, got)
 		}
@@ -358,8 +360,14 @@ func TestReadNetDevicePANOSPayloadsMatchParsers(t *testing.T) {
 		got[0].SourceTranslation != "dynamic-ip-and-port interface ethernet1/1 ip 203.0.113.1/24" {
 		t.Errorf("nat rules %v", got)
 	}
-	if nat.Incomplete != wantNAT.Incomplete {
-		t.Errorf("nat incomplete %v, parser %v", nat.Incomplete, wantNAT.Incomplete)
+	// The parser reports the fixture's unreviewed element on the rule, not
+	// the set; the read is incomplete because of it (fail closed).
+	unmapped := false
+	for _, r := range wantNAT.Rules {
+		unmapped = unmapped || len(r.Unmapped) > 0
+	}
+	if wantNAT.Incomplete || !unmapped || !nat.Incomplete {
+		t.Errorf("nat incomplete %v, parser set incomplete %v, unmapped rule (fixture has one) %v", nat.Incomplete, wantNAT.Incomplete, unmapped)
 	}
 
 	objs, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_OBJECTS)
@@ -782,6 +790,91 @@ func TestReadNetDevicePANOSUnmappedConditionMarksIncomplete(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// panosNATReply is one NAT rule in a rules subtree reply, with extra
+// elements.
+func panosNATReply(extra string) string {
+	return `<response status="success"><result><rules><entry name="n1" uuid="00000000-0000-4000-8000-0000000000c1">` +
+		`<from><member>trust</member></from><to><member>untrust</member></to><source><member>any</member></source>` +
+		`<destination><member>any</member></destination><service>any</service>` + extra + `</entry></rules></result></response>`
+}
+
+// TestReadNetDevicePANOSNATUnmappedMarksIncomplete: a NAT rule with an
+// element that changes its match or translation without a reply field
+// (to-interface, nat-type, target, active-active binding, dns-rewrite, or
+// any unreviewed element, fail closed) is returned in a read marked
+// incomplete, with the element's fixed label as the reason in the audit
+// line and its value nowhere. Counter-probes: the defaults and the
+// reviewed group-tag keep the read complete.
+func TestReadNetDevicePANOSNATUnmappedMarksIncomplete(t *testing.T) {
+	dnat := func(inner string) string {
+		return `<destination-translation><translated-address>web-1</translated-address>` + inner + `</destination-translation>`
+	}
+	for _, tc := range []struct {
+		name, extra string
+		reason      string // "" for a complete read
+	}{
+		{"none", "", ""},
+		{"to-interface", `<to-interface>ethernet1/9</to-interface>`, "to-interface"},
+		{"nat-type", `<nat-type>nat64</nat-type>`, "nat-type"},
+		{"target", `<target><devices><entry name="SERIAL-VAL"/></devices></target>`, "target"},
+		{"active-active binding", `<active-active-device-binding>primary</active-active-device-binding>`, "active-active-device-binding"},
+		{"dns-rewrite", dnat(`<dns-rewrite><direction>DNS-VAL</direction></dns-rewrite>`), "dns-rewrite"},
+		{"unknown element", `<future-nat>FUT-VAL</future-nat>`, "unknown-element"},
+		{"unknown in source translation", `<source-translation><dynamic-ip-and-port><interface-address>` +
+			`<interface>ethernet1/1</interface><FUT-VAL/></interface-address></dynamic-ip-and-port></source-translation>`, "unknown-element"},
+		{"unknown in destination translation", dnat(`<future>FUT-VAL</future>`), "unknown-element"},
+		{"several", `<nat-type>nptv6</nat-type><to-interface>ethernet1/9</to-interface><future-nat/>`,
+			"nat-type,to-interface,unknown-element"},
+		{"defaults", `<to-interface>any</to-interface><nat-type>ipv4</nat-type><target><negate>no</negate></target>`, ""},
+		{"group-tag", `<group-tag>GTAG-VAL</group-tag>`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
+			body := panosNATReply(tc.extra)
+			e.srv.setReply(func(w http.ResponseWriter, _ panosRequest) { _, _ = io.WriteString(w, body) })
+			got, err := e.readPANOS(pb.NetDeviceRead_NET_DEVICE_READ_PANOS_NAT_RULES)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Incomplete != (tc.reason != "") || len(got.GetPanosNatRules().GetRules()) != 1 {
+				t.Fatalf("incomplete %v, rules %v; want incomplete %v and the rule kept", got.Incomplete,
+					got.GetPanosNatRules().GetRules(), tc.reason != "")
+			}
+			audits := e.logs.find("netdev_read", "")
+			if len(audits) != 1 || audits[0].attrs["incomplete_reasons"] != tc.reason {
+				t.Fatalf("audit lines %v, want one with incomplete_reasons=%q", audits, tc.reason)
+			}
+			text := prototext.Format(got) + fmt.Sprint(audits[0].attrs)
+			for _, v := range []string{"SERIAL-VAL", "DNS-VAL", "FUT-VAL", "GTAG-VAL", "ethernet1/9"} {
+				if strings.Contains(text, v) {
+					t.Errorf("reply or audit carries %q", v)
+				}
+			}
+		})
+	}
+}
+
+// TestPANOSNATRulesUnmappedIsIncomplete: the mapping marks the read
+// incomplete for every NAT rule with Unmapped set, whatever the label, and
+// lists the labels sorted without duplicates; the parser's own Incomplete
+// is kept.
+func TestPANOSNATRulesUnmappedIsIncomplete(t *testing.T) {
+	two := strings.Replace(panosNATReply(`<nat-type>nat64</nat-type><x/>`), "</rules>",
+		`<entry name="n2"><from><member>trust</member></from><to><member>untrust</member></to><source><member>any</member></source>`+
+			`<destination><member>any</member></destination><service>any</service><nat-type>nat64</nat-type></entry></rules>`, 1)
+	res, err := parsePANOSNATRules([]byte(two))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.incomplete || strings.Join(res.reasons, ",") != "nat-type,unknown-element" || len(res.policy.NATRules) != 2 {
+		t.Fatalf("incomplete %v, reasons %q, rules %d", res.incomplete, res.reasons, len(res.policy.NATRules))
+	}
+	res, err = parsePANOSNATRules([]byte(panosNATReply("")))
+	if err != nil || res.incomplete || res.reasons != nil {
+		t.Fatalf("plain rule: incomplete %v, reasons %q, %v", res.incomplete, res.reasons, err)
 	}
 }
 
