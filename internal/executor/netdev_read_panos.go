@@ -358,7 +358,7 @@ func (s *Service) panosTransportFailed(ctx context.Context, deviceID, read strin
 	}
 	switch {
 	case errors.Is(err, panapi.ErrTrustMismatch):
-		s.blockPANOSOnPinMismatch(deviceID)
+		s.blockNetDevOnPinMismatch(deviceID, netDevPANOSPinMismatchReason)
 		return errNetDevPANOSPin
 	case errors.Is(err, panapi.ErrUnauthorized):
 		return errNetDevPANOSRefusedKey
@@ -394,14 +394,15 @@ func (s *Service) panosContentRefused(deviceID, read string, err error) error {
 	return errNetDevPANOSMalformed
 }
 
-// blockPANOSOnPinMismatch blocks the device durably. The block refuses
-// every further read; Unblock revokes the device's leases before it lifts
-// the block.
-func (s *Service) blockPANOSOnPinMismatch(deviceID string) {
+// blockNetDevOnPinMismatch blocks the device durably with the fixed
+// reason (PAN-OS certificate or CBS host key). The block refuses every
+// further read; Unblock revokes the device's leases before it lifts the
+// block.
+func (s *Service) blockNetDevOnPinMismatch(deviceID, reason string) {
 	if s.db == nil {
 		return
 	}
-	if _, err := s.db.BlockNetDevice(deviceID, netDevPANOSPinMismatchReason); err != nil && !errors.Is(err, executordb.ErrNetDeviceState) {
+	if _, err := s.db.BlockNetDevice(deviceID, reason); err != nil && !errors.Is(err, executordb.ErrNetDeviceState) {
 		if s.log != nil {
 			s.log.Error("netdev: block after pin mismatch failed", "device", deviceID)
 		}
