@@ -552,3 +552,21 @@ func TestGuestPowerAssertionRefusalIsCleanText(t *testing.T) {
 		}
 	}
 }
+
+// TestGuestPowerUnavailableStaysExecutorUnavailable: the image preparation's
+// "try again" answer does not change guestPowerRefusal for guest actions; an
+// Unavailable proposal answer stays 502 "executor unavailable".
+func TestGuestPowerUnavailableStaysExecutorUnavailable(t *testing.T) {
+	for _, err := range []error{
+		status.Error(codes.Unavailable, "pve image prepare: the prepared template could not be read"),
+		status.Error(codes.Unavailable, "connection reset"),
+	} {
+		e := newGPEnv(t, gpGuests())
+		e.exec.proposeErr = err
+		rec := gpPost(t, e.h.Handler(), "/pve/guests/power", gpForm("100", "qemu", "shutdown"))
+		body := rec.Body.String()
+		if rec.Code != http.StatusBadGateway || !strings.Contains(body, "executor unavailable") || strings.Contains(body, imagePrepareTryAgainText) {
+			t.Errorf("guest power proposal with %v = %d %q, want 502 executor unavailable", err, rec.Code, body)
+		}
+	}
+}

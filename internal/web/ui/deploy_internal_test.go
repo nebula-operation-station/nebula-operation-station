@@ -306,14 +306,65 @@ func TestProposeRefusedThroughTheExecutorClient(t *testing.T) {
 	}
 }
 
-// TestProposeSpecRefusalMatchesTheExecutor pins the hand-copied refusal
-// text to the executor's actual status message: proposeRefused releases
-// a reserved address only for this exact answer, so a drift in either
-// copy would silently change which refusals release addresses. The
-// executor keeps the text as an inline literal in
-// pveGuestProvisionRPCError (internal/executor/pve_rpc.go, a protected
-// path), so this contract test reads that function and compares.
-func TestProposeSpecRefusalMatchesTheExecutor(t *testing.T) {
+// TestAutomationKeyMissingMatchesTheExecutor pins the hand-copied
+// missing-key text to the executor's NotFound status in
+// pveGuestProvisionRPCError (a protected path), so the wizard's hint for a
+// missing nos-automation.key cannot silently stop matching.
+func TestAutomationKeyMissingMatchesTheExecutor(t *testing.T) {
+	body := pveGuestProvisionRPCErrorSource(t)
+	re := regexp.MustCompile(`codes\.NotFound,\s*"((?:[^"\\]|\\.)*keyring(?:[^"\\]|\\.)*)"`)
+	matches := re.FindAllStringSubmatch(body, -1)
+	if len(matches) != 1 {
+		t.Fatalf("pveGuestProvisionRPCError has %d NotFound keyring statuses, want 1", len(matches))
+	}
+	if matches[0][1] != deployAutomationKeyMissingRefusal {
+		t.Fatalf("deployAutomationKeyMissingRefusal = %q, the executor says %q", deployAutomationKeyMissingRefusal, matches[0][1])
+	}
+}
+
+// TestAutomationKeyMissingIsRecognisedThroughTheClient: the production
+// client wraps the executor's status in executorclient.Error; the hint
+// must still be chosen for exactly the missing-key answer.
+func TestAutomationKeyMissingIsRecognisedThroughTheClient(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"missing automation key", status.Error(codes.NotFound, deployAutomationKeyMissingRefusal), true},
+		{"remote not found", status.Error(codes.NotFound, "pve remote not found"), false},
+		{"keyring locked", status.Error(codes.FailedPrecondition, "pve guest provision: keyring locked; unlock the executor"), false},
+		{"same text, other code", status.Error(codes.FailedPrecondition, deployAutomationKeyMissingRefusal), false},
+		{"longer text", status.Error(codes.NotFound, deployAutomationKeyMissingRefusal+" or elsewhere"), false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := automationKeyMissing(c.err); got != c.want {
+				t.Errorf("automationKeyMissing(direct %v) = %v, want %v", c.err, got, c.want)
+			}
+			err := clientProposeError(t, &proposeExecutor{err: c.err}, 2*time.Second)
+			if got := automationKeyMissing(err); got != c.want {
+				t.Errorf("automationKeyMissing(client %v) = %v, want %v", err, got, c.want)
+			}
+		})
+	}
+	if automationKeyMissing(nil) || automationKeyMissing(errors.New(deployAutomationKeyMissingRefusal)) {
+		t.Error("a nil or non-status error counts as the missing key")
+	}
+}
+
+// TestDeployAutomationCredentialIsTheExecutorsRef: the wizard sends the
+// executor's designated automation ref, never the enrollment default.
+func TestDeployAutomationCredentialIsTheExecutorsRef(t *testing.T) {
+	if deployAutomationCredential != "nos-automation" || deployAutomationCredential == onestepDefaultCredential {
+		t.Fatalf("deployAutomationCredential = %q", deployAutomationCredential)
+	}
+}
+
+// pveGuestProvisionRPCErrorSource returns the source of the executor's
+// pveGuestProvisionRPCError.
+func pveGuestProvisionRPCErrorSource(t *testing.T) string {
+	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "executor", "pve_rpc.go"))
 	if err != nil {
 		t.Fatal(err)
@@ -327,7 +378,18 @@ func TestProposeSpecRefusalMatchesTheExecutor(t *testing.T) {
 	if end < 0 {
 		t.Fatal("end of pveGuestProvisionRPCError not found")
 	}
-	body := src[start : start+end]
+	return src[start : start+end]
+}
+
+// TestProposeSpecRefusalMatchesTheExecutor pins the hand-copied refusal
+// text to the executor's actual status message: proposeRefused releases
+// a reserved address only for this exact answer, so a drift in either
+// copy would silently change which refusals release addresses. The
+// executor keeps the text as an inline literal in
+// pveGuestProvisionRPCError (internal/executor/pve_rpc.go, a protected
+// path), so this contract test reads that function and compares.
+func TestProposeSpecRefusalMatchesTheExecutor(t *testing.T) {
+	body := pveGuestProvisionRPCErrorSource(t)
 	re := regexp.MustCompile(`codes\.InvalidArgument,\s*"((?:[^"\\]|\\.)*)"`)
 	matches := re.FindAllStringSubmatch(body, -1)
 	if len(matches) != 1 {
