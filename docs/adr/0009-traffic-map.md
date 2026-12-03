@@ -88,12 +88,14 @@ create no observed endpoints (D2). The rules are those of ADR 0012 D5
 internal ends only on internal managed hosts, IPAM assets or observed
 endpoints; external addresses always fold into one collective node
 "Internet/extern", even when an observed endpoint of D2 carries the same
-address (derived, open for review; previously: "edges only between known
-map endpoints", which included external observed endpoints); the windows
-of D3 (no `30d` window) over the dataset's 30-day retention and prefix
-reduction; no export, not in the backup; no action or permit follows
-from the layer. How older internal log addresses are matched to
-endpoints is open (ADR 0012 FW-1).
+address (derived, open for review, ADR 0012 FW-2; previously: "edges
+only between known map endpoints", which included external observed
+endpoints); the windows of D3 (no `30d` window) over the dataset's
+30-day retention and prefix reduction; no export, no copy-out of
+addresses, no link from device text, not in the backup (previously: "no
+export, not in the backup"); no action or permit follows from the layer.
+How older internal log addresses are matched to endpoints is open (ADR
+0012 FW-1).
 
 ### D2: Observed endpoints are facts, not inventory
 
