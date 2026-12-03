@@ -510,9 +510,9 @@ these kinds:
   entry kind `new` and its creating window (D7), so it stays under the
   30-day rule for unconfirmed rows until the admin acknowledges it.
   A re-baseline gives a source **no new baseline share**: the share of
-  D7 counts all of the source's live single-source baseline rows in the
-  segment, including those of earlier windows, so the new window can
-  only fill what is left of the 2,048 rows. Its baseline replaces the
+  D7 counts every live, unacknowledged baseline row the source created
+  in the segment, including those of earlier windows, so the new window
+  can only fill what is left of the 2,048 rows. Its baseline replaces the
   earlier one within the same share instead of adding to it. Rows of
   earlier windows keep their entry kind, creating window and flags
   (D7); whether a re-baseline should also re-bind or drop them is Q13.
@@ -622,42 +622,49 @@ these kinds:
   - A row with entry kind `new` or `late` never gets the exemption, even
     when a re-baseline has turned it into `baseline` (D4).
   - The exemption covers retention only. These rows still count as
-    single-source unconfirmed for `MaxBaselinePerSource` and for the
-    baseline share per segment. Like every `silent` or `late` row they
+    single-source unconfirmed for `MaxBaselinePerSource`, and as
+    unacknowledged rows of their creating source for the baseline share
+    per segment (below). Like every `silent` or `late` row they
     are not evictable at the segment cap or the total cap (below; Q12).
   - **Baseline limits inside a silent window.** A flood inside a silent
     window (first enable or re-baseline) is bounded by the baseline
     limits below. Reaching any of them closes the window **incomplete**,
     so its rows get the flag `unconfirmed baseline`, the 30-day rule and
     the finding of D4 instead of a year of silent retention. The
-    baseline share (below) is checked **when a row is created**: a
-    source cannot create a baseline row in a segment while 2,048 live
-    single-source baseline rows there have it as their only source, and
-    a re-baseline does not reset that count (the share is cumulative,
-    below). This ADR does not claim a bound on the live rows a source
-    alone holds at any time, and none on the rows ever placed: a row
-    leaves the share once a second source reports it (below), so with
-    several sources (two compromised reporters, or a compromised host
-    whose sprayed or spoofed frames an honest switch also learns in its
-    CAM) the share is freed again within a window and across
-    re-baselines, and silent rows that keep 365 days are then bounded
-    only by the segment cap. Q14 asks whether the share should count by
-    the creating source instead.
-  - **Residual: re-entry after a purge.** A source purge (below)
-    removes the purged source's link from every other row, so a row
-    that a second source had released from the share becomes a
-    single-source row of the remaining source again. This ADR defines
-    no re-check and no eviction for that case: after attacker A fills
-    its share, has the rows co-reported by B (or by an honest switch
-    learning spoofed frames) to free it, refills it, and the admin then
-    purges B as the documented remedy, A alone holds more than 2,048
-    non-evictable 365-day rows in the segment. Whether such a row
-    re-enters the count, and what happens when that puts the source
-    over the share (recount, evict, or accept), is open (Q15). The segment cap does not evict these
-    rows (below), so they hold that room until the admin purges the
-    source (the "segment full" finding shows the per-source baseline
-    counts) or acknowledges them; Q12 asks whether the cap should evict
-    them instead.
+    baseline share (below) counts each baseline row against the source
+    that **created** it (maintainer decision of 2026-12-03, Q14, Q15)
+    and is checked when a row is created: a source cannot create a
+    baseline row in a segment while 2,048 live, unacknowledged baseline
+    rows there were created by it. A row leaves that count only by
+    acknowledgement or deletion, never because other sources report it
+    or lose their link, and a re-baseline does not reset it (the share
+    is cumulative, below). The count therefore only grows when the
+    source creates a row, and that is the moment it is checked.
+  - **Bound.** This gives the bound that holds: in one segment, at any
+    time, at most **2,048** live, unacknowledged `silent` or `late` rows
+    per creating source, summed over its first-enable window, its late
+    window and every re-baseline window. Every non-evictable 365-day
+    baseline row that the admin has not acknowledged is such a row, so
+    each source can hold at most 2,048 of them per segment, whoever
+    else reports them later. Co-reporting by a second source (a second
+    compromised reporter, or an honest switch learning sprayed or
+    spoofed frames) does not free the share, and a source purge of that
+    second source (below) does not move rows into or out of anyone's
+    count. Two limits of this bound remain:
+    - It is per creating source. k compromised sources that each have a
+      silent window in the segment can place up to k × 2,048 such rows,
+      bounded by the segment cap; the "segment full" finding shows the
+      per-source counts (below). An honest source whose silent window
+      creates rows for sprayed or spoofed MACs (for example a switch
+      learning them in its CAM) spends its own share on them.
+    - It bounds live rows, not rows ever placed: a row deleted by
+      retention or purge frees its place, and the source can fill it
+      again only while it has an open silent or late window (at most 7
+      days, D4); after that, only after an audited re-baseline.
+    The segment cap does not evict these rows (below), so they hold
+    that room until the admin purges the source (the "segment full"
+    finding shows the per-source baseline counts) or acknowledges them;
+    Q12 asks whether the cap should evict them instead.
 - **Limits** (named constants next to the store code):
 
   | Limit | Value |
@@ -672,7 +679,7 @@ these kinds:
   | New-entered unconfirmed rows per source and segment (share of the segment cap) | 1,024 (25 % of 4,096) |
   | New-entered unconfirmed rows per source across all segments | 4,096 |
   | Baseline rows (silent and `late`) per source across all segments | 8,192 |
-  | Live single-source baseline rows per source and segment, over all its windows (`MaxBaselinePerSourceSegment`, share of the segment cap) | 2,048 (50 % of 4,096) |
+  | Live unacknowledged baseline rows per creating source and segment, over all its windows (`MaxBaselinePerSourceSegment`, share of the segment cap) | 2,048 (50 % of 4,096) |
   | Baseline rows per source and segment per hour, after the source's first complete read in the window | 256 |
 
 - **Which rows count.** A row is *single-source unconfirmed* while it was
@@ -691,22 +698,26 @@ these kinds:
   closes **incomplete** with the reason "source over baseline bound"
   (finding of D4). Baseline rows are also bounded per segment and
   source:
-  - **Baseline share.** At most **2,048** single-source baseline rows of
-    one source in one segment (`MaxBaselinePerSourceSegment`). The share
-    is **cumulative, not per window**: it counts every live row in the
-    segment with entry kind `silent` or `late` that is single-source
-    unconfirmed (above) and whose only source is this source, whatever
-    window created it, first enable and every re-baseline included. A
-    re-baseline does not reset it (D4). A row leaves the count only when
-    it stops being single-source unconfirmed (acknowledged, or reported
-    by a second source) or is deleted (retention, purge). This ADR
-    leaves open whether a row comes back into the count when the second
-    source's link is removed by a purge, that is, whether the live count
-    is recomputed at a purge or only changed when rows are created,
-    acknowledged, co-reported or deleted (residual above, Q15). The
-    share is enforced only when a row would be created (below). Because a
-    second source releases a row, the share does not bound what several
-    sources place together (residual above, T1, Q14). When a
+  - **Baseline share.** At most **2,048** baseline rows created by one
+    source in one segment (`MaxBaselinePerSourceSegment`; maintainer
+    decision of 2026-12-03, Q14, Q15). The creating source is derived
+    from the row's stored creating window (each window belongs to one
+    `(segment, source)`, D4), never from its current source links. The
+    share is **cumulative, not per window**: it counts every live row in
+    the segment with entry kind `silent` or `late` whose creating window
+    belongs to this source and that was never acknowledged, whatever
+    window created it, first enable and every re-baseline included,
+    with or without the flag `unconfirmed baseline`. A re-baseline does
+    not reset it (D4). A row leaves the count **only** when it is
+    acknowledged (D5) or deleted (retention, purge). Reports by further
+    sources do not release it, and a purge of another source B, which
+    removes B's link from the row, does not change it: the row was never
+    out of the count, and it does not become a row of any other
+    source. The count changes only when the source creates a row (+1)
+    or a row it created is acknowledged or deleted (−1); nothing needs
+    to be recomputed at a purge. The share is enforced when a row would
+    be created (below), which bounds the live count at all times (bound
+    and its limits above, T1). When a
     sighting would create a baseline row beyond the share, it is
     counted, not stored, and the source's open window in that segment
     closes **incomplete** with the reason "source over baseline share";
@@ -742,15 +753,21 @@ these kinds:
     The same holds for a re-baseline while the source's earlier
     unacknowledged baseline rows in the segment already fill most of
     the share: acknowledging them (D5) frees the share. This is a known
-    consequence of honest device churn, too: rows of devices that have
-    left the segment keep counting until acknowledged or deleted, and
-    rows from a complete silent window are deleted only after 365 days
-    (above). An honest single-source segment with normal churn can
-    therefore see a later re-baseline reach the share and close
-    **incomplete**, so its new rows get the flag `unconfirmed baseline`
-    and the 30-day rule. The remedies in this ADR are acknowledging the
-    earlier rows (D5) or purging the source before the re-baseline;
-    Q13 asks whether a re-baseline should act on them itself.
+    consequence of honest device churn, too (unchanged by the decision
+    of 2026-12-03, but now also for rows other sources report): rows of
+    departed devices keep counting for their creating source until
+    acknowledged or deleted, and rows from a complete silent window,
+    like every row more than one source reported, are deleted only 365
+    days after their last sighting (above). An honest segment with
+    normal churn can therefore see a later re-baseline reach the share
+    of a source and close that source's window **incomplete**, so its
+    new rows get the flag `unconfirmed baseline` and the 30-day rule.
+    The remedies in this ADR are acknowledging the earlier rows (D5),
+    which frees the share in every case, or purging the source before
+    the re-baseline, which deletes only the rows whose only source it
+    is: rows it created that another source also reports stay and keep
+    counting for it until acknowledged. Q13 asks whether a re-baseline
+    should act on them itself.
 
   Baseline rows stay visible (`unconfirmed baseline` group or `late`
   finding, D4). Rows from an incomplete or late window expire after 30
@@ -842,9 +859,12 @@ these kinds:
   - every unconfirmed row whose only source is that source is deleted
     with its addresses;
   - on every other row, that source's link (first and last seen per
-    source) is removed; acknowledged rows keep their state; a row left
-    with one source this way is not re-checked against that source's
-    baseline share (residual and Q15, above and below);
+    source) is removed; acknowledged rows keep their state; the baseline
+    share does not change for any other source, because a row counts
+    for its creating source whatever links it has (above; decided, Q15),
+    and a row the purged source created that stays because another
+    source reports it keeps counting for the purged source until
+    acknowledged or deleted;
   - the source's `flooding` mark and the flood finding are cleared;
   - optionally the source is **paused** for the segment (its sightings are
     ignored, shown as "paused by <admin> at <time>") until the admin
