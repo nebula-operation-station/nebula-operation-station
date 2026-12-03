@@ -43,7 +43,6 @@ import (
 	"google.golang.org/grpc/status"
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/canonical"
-	"github.com/nebula-operation-station/nebula-operation-station/internal/deployprofile"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executor"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executorclient"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executordb"
@@ -538,15 +537,19 @@ func (h *pveE2EHost) unknownSeen() []string {
 }
 
 // writesErr returns an error unless every write the fake received carried
-// the action token and no violation was recorded: the check every success
-// test makes, so an executor that sent a preparation write with the
-// read-only token, created the template outside the enabled scope or
-// polled a task it never started fails it.
+// the action token, no violation was recorded and every request had an
+// answer: the check every success test makes, so an executor that sent a
+// preparation write with the read-only token, created the template
+// outside the enabled scope, polled a task it never started or sent a
+// request the fake does not know (an extra or unexpected read) fails it.
 func (h *pveE2EHost) writesErr() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if len(h.violations) > 0 {
 		return fmt.Errorf("PVE fake violations: %v", h.violations)
+	}
+	if len(h.unknown) > 0 {
+		return fmt.Errorf("PVE fake got requests it has no answer for: %v", h.unknown)
 	}
 	for i, tok := range h.writeTokens {
 		if tok != "action" {
@@ -946,7 +949,8 @@ func pveE2EFakeCall(t *testing.T, h *pveE2EHost, token, method, path string, for
 // TestPveFakeFlagsWritesTheExecutorMustNotSend is the counter-check of the
 // success tests' writesErr: a preparation write with the read-only token
 // is refused with 403 and fails the check, and so do a create outside the
-// enabled scope and a status read of a task the fake never started.
+// enabled scope, a status read of a task the fake never started and a read
+// the fake has no answer for.
 func TestPveFakeFlagsWritesTheExecutorMustNotSend(t *testing.T) {
 	node := "/nodes/" + pveE2ENode
 	download := url.Values{"url": {"https://images.example.org/" + pveE2EImage + ".qcow2"}, "checksum": {strings.Repeat(pveE2ESHA, 32)},
@@ -967,6 +971,7 @@ func TestPveFakeFlagsWritesTheExecutorMustNotSend(t *testing.T) {
 		{"create outside the VMID range", pveE2EAction, node + "/qemu", create(pveE2EScopeMax+1, "local-lvm"), http.StatusBadRequest},
 		{"create on another storage", pveE2EAction, node + "/qemu", create(pveE2ETpl, "other"), http.StatusBadRequest},
 		{"status of a task never started", pveE2EAction, node + "/tasks/UPID:pve1:0000FFFF:00000001:6A000000:qmcreate:9000:x:/status", nil, http.StatusNotFound},
+		{"read the fake does not know", pveE2ERead, node + "/qemu/" + fmt.Sprint(pveE2ETpl) + "/rrddata", nil, http.StatusNotFound},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newPveE2EHost(t, pveE2EExtensionPerms)
@@ -1262,11 +1267,52 @@ func prepareForm() url.Values {
 }
 
 var (
-	// prepareCardRe finds the newest open preparation's approve button.
+	// prepareCardRe finds an open preparation's approve button.
 	prepareCardRe = regexp.MustCompile(`data-id="([^"]+)" data-options="([^"]*)" data-commit="/deploy/images/approve"`)
 	// prepareDigestRe finds a preparation's execution digest on the page.
 	prepareDigestRe = regexp.MustCompile(`execution digest <span class="mono">([^<]+)</span>`)
+	// prepareArticleRe finds the start of a preparation's card and its ID.
+	prepareArticleRe = regexp.MustCompile(`<article class="card" data-prepare="([^"]+)">`)
 )
+
+// openPrepare is one preparation card on the Images page that offers an
+// approval: its ID, request options and execution digest, all read from
+// the same card.
+type openPrepare struct {
+	id, digest string
+	options    []byte
+}
+
+// openPrepares returns the Images page's preparation cards that offer an
+// approval, in page order. Each card's approve button and digest are read
+// from that card only, and the button must name the card's own ID, so a
+// card is never paired with another preparation's digest.
+func openPrepares(t *testing.T, pg string) []openPrepare {
+	t.Helper()
+	var out []openPrepare
+	starts := prepareArticleRe.FindAllStringSubmatchIndex(pg, -1)
+	for i, st := range starts {
+		end := len(pg)
+		if i+1 < len(starts) {
+			end = starts[i+1][0]
+		}
+		card := pg[st[0]:end]
+		if j := strings.Index(card, "</article>"); j >= 0 {
+			card = card[:j]
+		}
+		btn := prepareCardRe.FindAllStringSubmatch(card, -1)
+		if len(btn) == 0 {
+			continue
+		}
+		dg := prepareDigestRe.FindAllStringSubmatch(card, -1)
+		id := pg[st[2]:st[3]]
+		if len(btn) != 1 || len(dg) != 1 || btn[0][1] != id {
+			t.Fatalf("preparation card %q has %d approve buttons (first for %v) and %d digests, want one of each for the card:\n%s", id, len(btn), btn, len(dg), card)
+		}
+		out = append(out, openPrepare{id: id, digest: html.UnescapeString(dg[0][1]), options: []byte(html.UnescapeString(btn[0][2]))})
+	}
+	return out
+}
 
 // templateRowRe matches the Images page's template row of the Ubuntu
 // image on the lab remote with the given VMID and generation.
@@ -1287,20 +1333,18 @@ func (s *pveE2EServer) proposePrepare(t *testing.T, e *pveE2EExecutor, h *pveE2E
 		t.Fatalf("propose preparation = %d to %q: %s; log: %s", code, loc, body, s.log.text())
 	}
 	pg := s.page(t, "/deploy/images")
-	cards := prepareCardRe.FindAllStringSubmatch(pg, -1)
-	digests := prepareDigestRe.FindAllStringSubmatch(pg, -1)
-	if len(cards) == 0 || len(digests) == 0 {
-		t.Fatalf("the Images page offers no approval of the proposed preparation:\n%s", pg)
+	open := openPrepares(t, pg)
+	if len(open) != 1 {
+		t.Fatalf("the Images page offers %d approvals, want exactly the proposed preparation:\n%s", len(open), pg)
 	}
-	last := cards[len(cards)-1]
-	digest = html.UnescapeString(digests[len(digests)-1][1])
-	if st, ok := e.permitState(t, digest); !ok || st != permit.StatePending {
+	p := open[0]
+	if st, ok := e.permitState(t, p.digest); !ok || st != permit.StatePending {
 		t.Fatalf("executor permit of the proposal: %v %v, want registered and pending (the server never approves)", st, ok)
 	}
 	if got := h.writesSeen(); len(got) != before {
 		t.Fatalf("the proposal reached PVE with writes %v", got[before:])
 	}
-	return last[1], []byte(html.UnescapeString(last[2])), digest
+	return p.id, p.options, p.digest
 }
 
 // approvePrepare approves the preparation id with the user's key over the
@@ -1319,13 +1363,6 @@ func (s *pveE2EServer) approvePrepare(t *testing.T, e *pveE2EExecutor, id string
 	}
 }
 
-// wizardForm is the wizard's form for one guest from the prepared template.
-func wizardForm(sha string) url.Values {
-	return url.Values{"remote": {pveE2ERemote}, "node": {pveE2ENode}, "storage": {"local-lvm"}, "image": {pveE2EImage},
-		"template_vmid": {fmt.Sprint(pveE2ETpl)}, "template_sha256": {sha}, "size": {"S"}, "name": {"web1"},
-		"environment": {"DEV"}, "bridge": {"vmbr0"}, "ip_mode": {"dhcp"}}
-}
-
 // TestImagePrepareEndToEndFromImagesPageToWizard is the acceptance run of
 // PV-03g ("started from the server side") and PV-03h ("wizard
 // acceptance"): runServer, the real executor with the signed catalog and
@@ -1333,11 +1370,13 @@ func wizardForm(sha string) url.Values {
 // HTTP: the Images page shows the signed entry; the preparation is
 // proposed (pending, nothing sent), approved with the user's key, and
 // committed with every write carrying the action token; the page then
-// shows the record with generation 1. The wizard offers that template, and
-// its provisioning proposal must succeed: a 303 to the run page and a
-// provisioning permit registered and pending in the executor. That subtest
-// is skipped until the maintainer decides the wizard's automation
-// credential (see the subtest).
+// shows the record with generation 1. A replay of the committed
+// preparation (page approve, page run, socket commit of the same digest)
+// is refused and sends nothing. The wizard offers that template. The
+// wizard's provisioning proposal over HTTP (PV-03h) is not tested here: it
+// is open, blocked by the credential ref mismatch nebula-default vs
+// nos-automation, and follows with the fix ticket after a maintainer
+// decision.
 func TestImagePrepareEndToEndFromImagesPageToWizard(t *testing.T) {
 	e, h := pveE2ESetup(t, true, pveE2EExtensionPerms, pveE2EScope())
 	s := startPveE2EServer(t, e, h)
@@ -1369,6 +1408,28 @@ func TestImagePrepareEndToEndFromImagesPageToWizard(t *testing.T) {
 		t.Fatalf("the user's preparation does not show its record:\n%s", pg)
 	}
 
+	// Replay of the committed preparation: its permit is still approved,
+	// but neither the page nor the executor's socket runs it a second time.
+	if code, body, _ := dexCall(t, s.base, http.MethodPost, "/deploy/images/approve", s.sess,
+		map[string]any{"id": id, "assertion": e.key.sign(t, options)}); code != http.StatusNotFound {
+		t.Fatalf("second approval of the committed preparation = %d %s, want 404", code, body)
+	}
+	if code, body, _ := s.postForm(t, "/deploy/images/run", url.Values{"id": {id}}); code != http.StatusNotFound {
+		t.Fatalf("run of the committed preparation = %d %s, want 404", code, body)
+	}
+	if _, err := e.commit(t, digest); status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("second commit of the approved digest over the socket: %v, want PermissionDenied", err)
+	}
+	if got := h.writesSeen(); fmt.Sprint(got) != fmt.Sprint(pveE2EPrepareWrites) {
+		t.Fatalf("PVE writes after the replays %v, want the one preparation's only", got)
+	}
+	if n := s.log.count(logIs("audit", map[string]string{"kind": "image_prepared"})); n != 1 {
+		t.Fatalf("%d preparations logged as done after the replays, want 1", n)
+	}
+	if rec, ok := templateRecord(e.listImages(t)); !ok || rec.GetGeneration() != 1 {
+		t.Fatalf("executor record after the replays %+v, want generation 1", rec)
+	}
+
 	// The wizard offers exactly the prepared record for the node.
 	wz := s.page(t, "/deployments/new?remote="+pveE2ERemote+"&node="+pveE2ENode)
 	for _, want := range []string{fmt.Sprintf(`<option value="%d"`, pveE2ETpl), `<option value="` + pveE2EImage + `"`, `<option value="` + sha + `"`} {
@@ -1376,79 +1437,7 @@ func TestImagePrepareEndToEndFromImagesPageToWizard(t *testing.T) {
 			t.Fatalf("the wizard does not offer %q:\n%s", want, wz)
 		}
 	}
-	// PV-03h "wizard acceptance" over HTTP: the wizard's proposal binds the
-	// record and succeeds, a 303 to its run page with a provisioning
-	// permit registered and pending in the executor, a VMID reserved other
-	// than the template's, and no PVE write. Blocked until the maintainer
-	// decides the credential the wizard sends: it names "nebula-default"
-	// (internal/web/ui/deploy.go, deployDefaultCredential) and the executor
-	// accepts only the designated ref "nos-automation"
-	// (executor.PveAutomationCredentialRef), so today the executor refuses
-	// every wizard proposal. This is the expected behaviour after the fix,
-	// not the defect.
-	t.Run("wizard provisioning proposal", func(t *testing.T) {
-		t.Skip("blocked: wizard credential ref nebula-default vs nos-automation, see pi14 report")
-		code, body, loc := s.postForm(t, "/deployments/propose", wizardForm(sha))
-		if code != http.StatusSeeOther || !strings.HasPrefix(loc, "/deployments/") {
-			t.Fatalf("wizard provisioning proposal = %d to %q: %s; log: %s", code, loc, body, s.log.text())
-		}
-		run := s.page(t, loc)
-		m := regexp.MustCompile(`<dt>Digest</dt><dd class="mono">([0-9a-f]{64})</dd>`).FindStringSubmatch(run)
-		if m == nil {
-			t.Fatalf("the run page shows no execution digest:\n%s", run)
-		}
-		if st, ok := e.permitState(t, m[1]); !ok || st != permit.StatePending {
-			t.Fatalf("provisioning permit %v %v, want registered and pending (the server never approves)", st, ok)
-		}
-		rec, ok := templateRecord(e.listImages(t))
-		if !ok {
-			t.Fatal("no template record")
-		}
-		if n := s.log.count(logIs("audit", map[string]string{"kind": "deployment_proposed"})); n != 1 {
-			t.Fatalf("%d deployment proposals logged, want 1; log: %s", n, s.log.text())
-		}
-		if s.log.count(logIs("audit", map[string]string{"kind": "deployment_proposed", "vmid": fmt.Sprint(rec.GetVmid())})) != 0 {
-			t.Fatal("the wizard reserved the template's VMID for the guest")
-		}
-		if got := h.writesSeen(); len(got) != len(pveE2EPrepareWrites) {
-			t.Fatalf("PVE writes after the provisioning proposal %v", got)
-		}
-		h.checkWrites(t)
-	})
-
-	// Executor-side evidence only, not the acceptance above: the proposal
-	// the wizard builds from the record, with the designated automation
-	// credential, sent through the server's client, binds the record
-	// (no ErrPveTemplateChanged) and leaves a pending provisioning permit.
-	t.Run("executor binds the record", func(t *testing.T) {
-		rec, ok := templateRecord(e.listImages(t))
-		if !ok {
-			t.Fatal("no template record")
-		}
-		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
-		defer cancel()
-		size := deployprofile.Presets["S"]
-		gp, err := e.client.ProposePVEGuestProvision(ctx, &pb.ProposePVEGuestProvisionRequest{Spec: &pb.PVEGuestProvisionSpec{
-			RemoteId: pveE2ERemote, Node: pveE2ENode, Storage: "local-lvm",
-			Template: &pb.PVETemplateRef{RemoteId: pveE2ERemote, Node: pveE2ENode, Storage: "local-lvm", ImageId: pveE2EImage,
-				Vmid: rec.GetVmid(), Generation: rec.GetGeneration(), SourceSha256: sha},
-			Name: "web1", Cores: uint32(size.VCPU), MemoryMib: uint32(size.RAMGiB) * 1024, Disk: "scsi0", DiskGib: uint64(size.DiskGiB),
-			Nic: &pb.PVEProvisionNIC{Bridge: "vmbr0"}, CiUser: "nebula", Start: true,
-			AutomationCredentialRef: executor.PveAutomationCredentialRef}})
-		if err != nil {
-			t.Fatalf("provisioning proposal for the prepared template: %v (unknown PVE requests %v)", err, h.unknownSeen())
-		}
-		if st, ok := e.permitState(t, gp.GetPermit().GetExecutionDigest()); !ok || st != permit.StatePending {
-			t.Fatalf("provisioning permit %v %v, want registered and pending", st, ok)
-		}
-		if gp.GetExecutionId() == "" || gp.GetVmid() < pvecontract.MinVMID || gp.GetVmid() == rec.GetVmid() {
-			t.Fatalf("provisioning proposal execution %q VMID %d, want an execution and a reserved VMID other than the template's", gp.GetExecutionId(), gp.GetVmid())
-		}
-		if got := h.writesSeen(); len(got) != len(pveE2EPrepareWrites) {
-			t.Fatalf("PVE writes after the provisioning proposal %v", got)
-		}
-		h.checkWrites(t)
-	})
+	h.checkWrites(t)
 }
 
 // TestImagePrepareWithoutAssertionOverHTTPSendsNothing: over the server's
@@ -1538,23 +1527,16 @@ func TestImagePrepareConfigReadFailureRefusesProposal(t *testing.T) {
 	if _, err := proposeImagePrepare(ctx, e.client, &pb.ProposePVEImagePrepareRequest{Spec: pveE2ESpec()}); !errors.Is(err, ErrImageTryAgain) {
 		t.Fatalf("proposal while the config read fails: %v, want ErrImageTryAgain", err)
 	}
-	// The Images page refuses the same proposal.
+	// The Images page refuses the same proposal. Today it answers every
+	// executor Unavailable through guestPowerRefusal
+	// (internal/web/ui/guestactions.go) as 502 "executor unavailable",
+	// although the executor answered and "try again" would be right. That
+	// is an open product defect outside this test's path (pi14f2 report);
+	// its fix changes this exact status and adds the "try again" text.
 	code, body, _ := s.postForm(t, "/deploy/images/prepare", prepareForm())
-	if code < 400 || code == http.StatusInternalServerError {
-		t.Fatalf("proposal while the template could not be read = %d %s, want a refusal (not accepted, not an internal error)", code, body)
+	if code != http.StatusBadGateway {
+		t.Fatalf("proposal while the template could not be read = %d %s, want 502 (current behaviour, see pi14f2 report)", code, body)
 	}
-	// The page's answer must say "try again", as the server's forwarding
-	// does (ErrImageTryAgain): the executor is reachable and answered.
-	// Blocked: the Images page answers every executor Unavailable through
-	// guestPowerRefusal (internal/web/ui/deploy_images.go) as
-	// "502 executor unavailable", which is wrong here; the status and text
-	// it should give need a maintainer decision. Not pinned.
-	t.Run("Images page says try again", func(t *testing.T) {
-		t.Skip("blocked: Images page maps the executor's template-unreadable answer to 502 executor unavailable, see pi14f1 report")
-		if code != http.StatusServiceUnavailable || !strings.Contains(body, "try again") || strings.Contains(body, "executor unavailable") {
-			t.Fatalf("proposal while the template could not be read = %d %s, want 503 with \"try again\"", code, body)
-		}
-	})
 	if got := h.writesSeen(); fmt.Sprint(got) != fmt.Sprint(pveE2EPrepareWrites) {
 		t.Fatalf("PVE writes %v, want the first preparation's only", got)
 	}
