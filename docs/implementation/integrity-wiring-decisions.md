@@ -95,8 +95,8 @@ Work that follows from the decisions (moved here from section 3.1 on
 | Catalog | **Missing.** `Action()` builds the contract, but it is not in `actions.Builtin`. The Builtin list (384–566) has no `fim.scan` entry, so `actions.Lookup("fim.scan")` fails. The comment on `Action` (`script.go:78-80`) says it is not yet in Builtin or the read-lease allowlist; the allowlist part is stale (`lease.go:108`). The ADR puts `fim.scan` into the signed built-in bundle (ADR 0015:481-482). | `internal/fimscan/script.go:77-81`; `internal/executions/actions/actions.go:384` (`var Builtin`) |
 | Lease | **Blocked.** `fim.scan` is in the read-only allowlist and its lease entry is validated (`validateFimScanAction`). But the lease runner and the proposal code skip any action with parameters, and `fim.scan` has two (`mode`, `profile`). The runner also always sends `ParametersJson: {}`, so even an allowed action would not carry its parameters. Durability is **not** a cause today: the contract does not set `Durable`, so the `!a.Durable` checks do not match it. | `internal/permit/lease.go:104-108` (allowlist), `:122`, `:419-420` (`validateFimScanAction`); `internal/permit/lease_fimscan.go:99`; `internal/executions/leaserunner.go:93-94` (skip rules), `:264` (`ParametersJson: {}`); `internal/executions/readgrants_propose.go:173-178` (`leaseableAction`); params `internal/fimscan/script.go:92-95`; no `Durable` in `internal/fimscan/script.go:81-97` |
 | Transport | **Limits do not agree.** Attached runs (the only path read leases use) are capped at 1 MiB output and 10 min. Durable result reads are capped at the same 1 MiB. The scan allows 128 MiB and 40 min. The 10 min limit is enforced in the executor before dispatch (`schedule.go:133-135`, `roles_read.go:258-259`) and clamped in `hostrun`. | `internal/hostrun/hostrun.go:39` (`MaxResult = 1 << 20`), `:41-42` (`MaxTimeout = 10 min`), `:211` (output cap applied), `:221-222` (timeout clamp); `internal/hostrun/durable.go:358,370`; `internal/executor/schedule.go:133-135,211`; `internal/executor/roles_read.go:258-259`; `internal/fimscan/limits.go:13` (`MaxDocumentBytes = 128 << 20`); `internal/fimscan/script.go:30` (`ActionTimeout = 40 min`) |
-| Parser | Built, no production caller. `Parse` is only called from tests. | `internal/fimscan/parse.go:33`; no non-test caller found |
-| Retention | Built, no production caller. Merge of scan runs (`fimretain`), the retention store (`fimstore`) and `integritystore` are not called from production code. | `internal/fimretain/merge.go`; `internal/fimstore/store.go:128` (`Propose`); `internal/integritystore/integritystore.go`; `internal/fimresolve/resolve.go` (no production caller) |
+| Parser | Wired (fi06): the executor's fim.scan collect streams each result through `Parse` (section 8). Previously built, no production caller. | `internal/fimscan/parse.go:33`; caller `internal/executor/integrity_scan.go` (`startFimScanStream`) |
+| Retention | Partly wired (fi06): `fimretain` merges each complete run into the executor-owned retained set (`internal/executordb/integrity_scan.go`, section 8). The baseline store (`fimstore`), `integritystore` and `fimresolve` still have no production caller. Previously none of them had one. | `internal/fimretain/merge.go`; `internal/fimstore/store.go:128` (`Propose`); `internal/integritystore/integritystore.go`; `internal/fimresolve/resolve.go` (no production caller) |
 | Baseline (digest) | **Partly wired.** The executor's `CompareBaselineList` stream builds a baseline from the streamed list and compares its digest with the executor-held approved digest. This RPC is registered on the gRPC service. By design it receives the server's approved list, not a scan run (ADR 0015:1049-1052; `internal/executor/integrity_baseline.go:25-30`). The gap is that no server code calls it: the only client wrapper is `internal/executorclient/client.go:947`, and no caller of that wrapper exists. The server-side `fimstore.Propose` also builds a baseline and stores its digest, without a production caller. | `internal/executor/integrity_baseline.go:153` (`NewBaseline`), `:355` (`CompareBaselineList`); `internal/executor/service.go:221` (`RegisterExecutorServiceServer`); `internal/fimstore/store.go:143` |
 | Approval | **Missing.** `StoreApprovedBaselineDigest` (the only writer of the approved digest) has no production caller. No approval RPC, no approval screen, no `nebula integrity pending/approve`. The server's `Approve` re-hashes its own stored proposal rows (section 2 (c)). | `internal/executordb/integrity_baseline.go:111`; no non-test caller; `internal/fimstore/store.go:205` (`Approve`), `:241` (`verifyProposal`) |
 | Diff | Built, no production caller. | `internal/fimbaseline/diff.go:111` (`Diff`) |
@@ -548,6 +548,12 @@ the marker and the version binding below.
   that loses the insert race reads the stored key back, so concurrent first
   calls end with exactly one key. The executor never overwrites or rotates
   it; rotation would be a re-baseline and is not implemented.
+  This "exactly one key" holds because `executordb` serves the database
+  through one connection (`SetMaxOpenConns(1)`) under SQLite's exclusive
+  locking mode and a directory flock, so a second connection to the same
+  `executor.db` fails instead of racing the insert
+  (`TestFIMInstallationKeySecondConnectionFailsClosed`; added fi06, from the
+  review of #921).
 - **Deleted vs. never created (resolved, fi06kf1):** the marker row records
   that the key was created. Its blobs are zero filler of the schema's minimum
   lengths; it is no secret and is never opened. Since the store refuses to
@@ -594,7 +600,9 @@ the marker and the version binding below.
   hash changes and every keyed path must be re-baselined. Plain SHA-256 roots
   are not affected. Within one executor.db the executor refuses instead of
   re-baselining silently (see "Deleted vs. never created").
-- **Not yet wired:** `fimscan.Parse` (`Options.HostKey`) gets `k_host` in fi06.
+- **Wired (fi06):** `collectFimScan` passes `k_host` from `fimHostKey` to
+  `fimscan.Parse` (`Options.HostKey`) and wipes it after the parse; see
+  section 8 (previously: "Not yet wired", fi06 was to do it).
   `internal/executor` is already reachable from `cmd/`, so the package-level
   wiring guard needs no allowlist entry.
 - **Resolved (fi06kf1, 2026-11-30):** the open point that `SetSecret` and
@@ -605,3 +613,66 @@ the marker and the version binding below.
 - **Visible metadata:** `ListSecrets` (`nebula secret list`) shows both rows
   with ID, version, time and author, never a value; IDs are not secret
   (spec 06).
+
+## 8. fim.scan intake and retained records (fi06, Claude)
+
+Source: ADR 0015 D7 ("The executor parses each `fim.scan` result ... and
+keeps the validated records of the latest complete run per host"), D6
+(limits, stream, keyed hashes), D9 (incremental hash rule); decision (c)
+option 1. Decided by the maintainer on 2026-11-29: `k_host` comes from
+`fimHostKey` (fi06k), and mode and profile are columns of `runs`.
+Code: `internal/executor/integrity_scan.go`, `collectFimScan` in
+`internal/executor/durable.go`, `dispatchDurableRead` in
+`internal/executor/schedule.go`, `internal/executordb/integrity_scan.go`,
+migration `0031_fim_retained_records.sql` (previously 0030; 0030 is
+`0030_pve_remote_image_prepare.sql` on main).
+
+- **Frozen options:** at dispatch the executor maps the grant's canonical
+  parameters to a mode by their hash (only the two pinned documents,
+  `permit.FimScan*ParametersHash`, both profile `fim-default-v1`) and stores
+  `fim_mode` and `fim_profile` with the run. The collect, also after a
+  restart, parses with exactly these and with `k_host`. A run without them
+  (recorded before migration 0031) is collected and reported as
+  `no_frozen_options`; it replaces nothing.
+- **Stream:** the collected bytes go through a pipe into `fimscan.Parse`
+  while they arrive (`startFimScanStream`); the document is never held
+  whole or stored. The parser's limits apply (128 MiB, 300,000 records,
+  16 KiB per record, depth 64). After the parser stops (limit, rejected
+  document), the rest of the stream is read and dropped so the collect
+  still ends normally.
+- **Vault:** a locked or uninitialised vault (`ErrFIMKeyUnavailable`) makes
+  the collect wait without touching the host and without counting as a
+  failed attempt, like a redaction that waits for the vault. A key that is
+  invalid or missing (`ErrFIMKeyInvalid`) is permanent: the run is collected
+  and reported as `fim_key_invalid`.
+- **Complete or not:** a run is retained only if the document was accepted,
+  its partial list is empty, the script exited 0, the transport did not
+  cut it and hostrun classed the run `success` (a run hostrun classed
+  otherwise is reported as `run_not_successful`, even if the parser
+  accepted its document). Anything else replaces nothing and closes the run with the detail
+  "fim-scan run incomplete (<reasons>) ... retained records unchanged" and
+  the audit record `fim_scan_incomplete`. Reasons are fixed words (the
+  `fimscan.Reason` values, `exit_status`, `invalid_document`, ...); details
+  and audit records never contain host paths or other host bytes. A complete
+  run is audited as `fim_scan_retained` with its record count.
+- **Merge:** `fimretain.Merge` against the host's retained set (read from the
+  store only for an incremental run): a full run replaces everything; an
+  incremental run replaces hashes only for the paths it hashed, keeps a
+  previous hash while the nine-field metadata tuple is unchanged and drops
+  it otherwise; paths missing from the run are dropped. The executor
+  rechecks that every plain hash belongs to the D6 allowlist before it
+  writes.
+- **Store:** `fim_retained_sets` (one row per host: generation, run,
+  profile, mode, count, run creation time) and `fim_retained_records`. A new
+  set is written in batches of `MaxFIMRetainBatch` (2,000) records, one
+  transaction each, under the next generation; `Commit` switches the
+  generation and deletes the old rows in one transaction. An interrupted
+  write leaves the previous set current; its rows are removed by the next
+  write. A run created before the run of the current set
+  (`ErrFIMRetainStale`) and a set changed in between
+  (`ErrFIMRetainConflict`) replace nothing. Reading, merging and writing are
+  serialized in the executor (`fimRetainMu`). The records exist only in
+  `executor.db`; no RPC returns them yet.
+- **Not in fi06:** the critical-class derivation and the SSH configuration
+  beyond the parser's own check (D9), the expected-change match (IG-07) and
+  the baseline proposal built from the retained set (decision (c) option 1).

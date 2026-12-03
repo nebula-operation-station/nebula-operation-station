@@ -48,13 +48,52 @@ type Run struct {
 	// Both are empty for classic runs.
 	MemberID string
 	ActionID string
+	// FimMode and FimProfile are the fim.scan mode ("full" or
+	// "incremental") and profile ID frozen by the read grant of a fim.scan
+	// run (migration 0031), written at dispatch and read when the result is
+	// collected. Both are empty for every other run.
+	FimMode    string
+	FimProfile string
 }
 
-// Limits of the batch member columns of a run (migration 0020).
+// Limits of the batch member columns of a run (migration 0020) and of the
+// fim.scan profile column (migration 0031).
 const (
-	maxRunMemberID = 128
-	maxRunActionID = 128
+	maxRunMemberID   = 128
+	maxRunActionID   = 128
+	maxRunFimProfile = 64
 )
+
+// ErrBadFimRunOptions is returned by CreateRun for a fim.scan mode or
+// profile ID the runs table does not accept.
+var ErrBadFimRunOptions = errors.New("executordb: invalid fim.scan mode or profile of a run")
+
+// validFimRunOptions reports whether mode and profile may be stored: both
+// empty, or a known mode with a short [a-z0-9._-] profile ID.
+func validFimRunOptions(mode, profile string) bool {
+	if mode == "" && profile == "" {
+		return true
+	}
+	if mode != "full" && mode != "incremental" {
+		return false
+	}
+	return validFIMProfileID(profile)
+}
+
+// validFIMProfileID reports whether id is a profile ID of 1 to 64 bytes of
+// [a-z0-9._-].
+func validFIMProfileID(id string) bool {
+	if id == "" || len(id) > maxRunFimProfile {
+		return false
+	}
+	for i := 0; i < len(id); i++ {
+		c := id[i]
+		if !(c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '.' || c == '_' || c == '-') {
+			return false
+		}
+	}
+	return true
+}
 
 // CreateRun records an authorized durable run in state dispatching.
 func (db *DB) CreateRun(r Run) error {
@@ -65,6 +104,9 @@ func (db *DB) CreateRun(r Run) error {
 	if len(r.MemberID) > maxRunMemberID || len(r.ActionID) > maxRunActionID {
 		return fmt.Errorf("executordb: create run: member or action ID too long")
 	}
+	if !validFimRunOptions(r.FimMode, r.FimProfile) {
+		return fmt.Errorf("executordb: create run: %w", ErrBadFimRunOptions)
+	}
 	refs := ""
 	if len(r.SecretRefs) > 0 {
 		b, err := json.Marshal(r.SecretRefs)
@@ -74,9 +116,9 @@ func (db *DB) CreateRun(r Run) error {
 		refs = string(b)
 	}
 	_, err = db.sql.Exec(`INSERT INTO runs (execution_id, host_id, digest, state, endpoints, fingerprint, timeout_s, created_at, secret_refs,
-			member_id, action_id)
-		VALUES (?, ?, ?, 'dispatching', ?, ?, ?, ?, ?, ?, ?)`, r.ExecutionID, r.HostID, r.Digest, string(eps), r.Fingerprint,
-		int64(r.Timeout/time.Second), db.now().Unix(), refs, r.MemberID, r.ActionID)
+			member_id, action_id, fim_mode, fim_profile)
+		VALUES (?, ?, ?, 'dispatching', ?, ?, ?, ?, ?, ?, ?, ?, ?)`, r.ExecutionID, r.HostID, r.Digest, string(eps), r.Fingerprint,
+		int64(r.Timeout/time.Second), db.now().Unix(), refs, r.MemberID, r.ActionID, r.FimMode, r.FimProfile)
 	if err != nil {
 		return fmt.Errorf("executordb: create run: %w", err)
 	}
@@ -138,7 +180,7 @@ func boolInt(b bool) int {
 }
 
 const runColumns = `execution_id, host_id, digest, state, class, detail, exit_code, endpoints, fingerprint, timeout_s, endpoint,
-	result, log, log_truncated, created_at, dispatched_at, finished_at, released_at, secret_refs, member_id, action_id`
+	result, log, log_truncated, created_at, dispatched_at, finished_at, released_at, secret_refs, member_id, action_id, fim_mode, fim_profile`
 
 func scanRun(sc interface{ Scan(...any) error }) (Run, error) {
 	var r Run
@@ -148,7 +190,8 @@ func scanRun(sc interface{ Scan(...any) error }) (Run, error) {
 	var trunc int
 	var refs string
 	if err := sc.Scan(&r.ExecutionID, &r.HostID, &r.Digest, &r.State, &r.Class, &r.Detail, &r.ExitCode, &eps, &r.Fingerprint, &timeout,
-		&r.Endpoint, &r.Result, &r.Log, &trunc, &created, &dispatched, &finished, &released, &refs, &r.MemberID, &r.ActionID); err != nil {
+		&r.Endpoint, &r.Result, &r.Log, &trunc, &created, &dispatched, &finished, &released, &refs, &r.MemberID, &r.ActionID,
+		&r.FimMode, &r.FimProfile); err != nil {
 		return Run{}, err
 	}
 	if refs != "" {

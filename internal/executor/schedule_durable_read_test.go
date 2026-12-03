@@ -29,6 +29,7 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/permit"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/riskpolicy"
 	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/vault"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/webauthnverify"
 )
 
@@ -128,7 +129,28 @@ func newFimLeaseEnv(t *testing.T, privateKeys bool) *fimLeaseEnv {
 	// temporary directories go.
 	t.Cleanup(f.release)
 	f.client = readRPCClient(t, e.svc, peercred.RoleServer)
+	// The collect parses the result with k_host, which needs the vault
+	// (fimHostKey).
+	e.svc.SetVaultParams(testVaultParams)
+	if err := e.svc.vault.Init([]byte(fimTestPass), testVaultParams, "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.svc.vault.Unlock([]byte(fimTestPass)); err != nil {
+		t.Fatal(err)
+	}
 	return f
+}
+
+// unlock unlocks the keyring and the vault, as an admin does after Lock
+// (which locks both).
+func (f *fimLeaseEnv) unlock() error {
+	if _, err := f.svc.keys.Unlock([]byte(testPassphrase)); err != nil {
+		return err
+	}
+	if st, err := f.svc.vault.State(); err != nil || st == vault.StateUnlocked {
+		return err
+	}
+	return f.svc.vault.Unlock([]byte(fimTestPass))
 }
 
 func (f *fimLeaseEnv) release() {
@@ -241,9 +263,10 @@ func (f *fimLeaseEnv) startHeldScan(ctx context.Context) string {
 // document is not.
 func (f *fimLeaseEnv) requireScanCollected(ctx context.Context, run executordb.Run) {
 	f.t.Helper()
-	if run.Class != hostrun.ClassSuccess || run.ExitCode != 0 || len(run.Result) != 0 {
+	if run.Class != hostrun.ClassSuccess || run.ExitCode != 0 || len(run.Result) != 0 || !strings.HasPrefix(run.Detail, "fim-scan ") {
 		f.t.Fatalf("collected fim.scan run: class %q exit %d detail %q result %d bytes; log %q", run.Class, run.ExitCode, run.Detail, len(run.Result), run.Log)
 	}
+	f.t.Logf("intake: %s", run.Detail)
 	got, err := f.client.GetRun(ctx, &pb.GetRunRequest{ExecutionId: run.ExecutionID, HostId: f.host})
 	if err != nil || got.GetRun().GetClass() != hostrun.ClassSuccess || len(got.GetRun().GetResult()) != 0 {
 		f.t.Fatalf("GetRun: %v %v", got, err)
@@ -335,7 +358,7 @@ func TestFimScanLeaseLockDuringDurableJob(t *testing.T) {
 	f.waitJobFinished(id)
 	f.svc.ReconcileOnce(ctx)
 	f.requireOpen(id) // locked: the reconciler does not touch the host
-	if _, err := f.svc.keys.Unlock([]byte(testPassphrase)); err != nil {
+	if err := f.unlock(); err != nil {
 		t.Fatal(err)
 	}
 	f.requireScanCollected(ctx, f.reconcileUntilFinished(id))
@@ -478,7 +501,7 @@ func TestFimScanCollectAbortedAtLockResumesAfterUnlock(t *testing.T) {
 	f.requireOpen(id)
 
 	restore()
-	if _, err := f.svc.keys.Unlock([]byte(testPassphrase)); err != nil {
+	if err := f.unlock(); err != nil {
 		t.Fatal(err)
 	}
 	f.requireScanCollected(ctx, f.reconcileUntilFinished(id))
@@ -816,7 +839,7 @@ func TestReconcileLockAtHostOpStartsNoHostCommand(t *testing.T) {
 				f.requireOpen(id)
 			}
 
-			if _, err := f.svc.keys.Unlock([]byte(testPassphrase)); err != nil {
+			if err := f.unlock(); err != nil {
 				t.Fatal(err)
 			}
 			if op == "collect" {
@@ -850,7 +873,7 @@ func TestReconcilePassStopsAtLock(t *testing.T) {
 			t.Fatalf("run %s: a Lock counted as %d failed attempts", id, n)
 		}
 	}
-	if _, err := f.svc.keys.Unlock([]byte(testPassphrase)); err != nil {
+	if err := f.unlock(); err != nil {
 		t.Fatal(err)
 	}
 	f.svc.ReconcileOnce(ctx)
