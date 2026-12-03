@@ -29,6 +29,7 @@ import (
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/deployprofile"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executions"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/executor"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executorclient"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/inventory"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/ipam"
@@ -195,9 +196,17 @@ const (
 	maxDeploySuggestions = 5
 	// maxDeployField is the longest free-text form value.
 	maxDeployField = 253
-	// deployDefaultCredential is the keyring reference of the NOS
-	// automation key cloud-init installs and the join uses.
-	deployDefaultCredential = "nebula-default"
+	// deployAutomationCredential is the keyring reference of the NOS
+	// automation key: cloud-init installs its public key into the new
+	// guest and the join logs in with it. It is the executor's own value
+	// (the executor refuses any other ref for provisioning), not a copy;
+	// enrollment of existing hosts (ADR 0013) keeps nebula-default.
+	deployAutomationCredential = executor.PveAutomationCredentialRef
+	// deployAutomationKeyMissingRefusal is the executor's answer (with
+	// codes.NotFound) when its keyring does not hold the automation key
+	// (pveGuestProvisionRPCError in internal/executor/pve_rpc.go;
+	// TestAutomationKeyMissingMatchesTheExecutor pins the copy).
+	deployAutomationKeyMissingRefusal = "pve guest provision: the NOS automation credential is not in the keyring"
 	// deployDefaultCIUser is the default cloud-init user.
 	deployDefaultCIUser = "nebula"
 	// deployDisk is the disk slot provisioning resizes.
@@ -1182,7 +1191,7 @@ func (h *Handler) handleDeployPropose(w http.ResponseWriter, r *http.Request) {
 		Disk: deployDisk, DiskGib: uint64(form.Size.DiskGiB),
 		Nic:    &pb.PVEProvisionNIC{Bridge: form.Bridge, Vlan: uint32(form.VLAN)},
 		CiUser: form.CIUser, Nameservers: form.Nameservers, PasswordId: form.PasswordID, Start: true,
-		AutomationCredentialRef: deployDefaultCredential,
+		AutomationCredentialRef: deployAutomationCredential,
 	}
 	if form.SearchDomain != "" {
 		spec.SearchDomains = []string{form.SearchDomain}
@@ -1253,7 +1262,11 @@ func (h *Handler) handleDeployPropose(w http.ResponseWriter, r *http.Request) {
 		switch st.Code() {
 		case codes.InvalidArgument, codes.FailedPrecondition, codes.PermissionDenied, codes.ResourceExhausted,
 			codes.AlreadyExists, codes.NotFound, codes.Aborted:
-			http.Error(w, "the executor refused: "+cleanText(st.Message())+keep("", "executor_refusal", 0), http.StatusConflict)
+			msg := "the executor refused: " + cleanText(st.Message())
+			if automationKeyMissing(err) {
+				msg = deployAutomationKeyHint
+			}
+			http.Error(w, msg+keep("", "executor_refusal", 0), http.StatusConflict)
 		default:
 			http.Error(w, "the executor did not confirm the proposal (unavailable or busy); its outcome is unknown"+keep("", "unknown_outcome", 0), http.StatusBadGateway)
 		}
@@ -1362,6 +1375,26 @@ func proposeRefused(err error) bool {
 	}
 	st, ok := status.FromError(err)
 	return ok && st.Code() == codes.InvalidArgument && st.Message() == proposeSpecRefusal
+}
+
+// deployAutomationKeyHint replaces the executor's refusal when its keyring
+// lacks the NOS automation key: it names the file and how to create it
+// (admin guide section 3.4, docs/operator/proxmox.md).
+const deployAutomationKeyHint = "the executor's keyring has no NOS automation key " + deployAutomationCredential + ".key: " +
+	"create it next to nebula-default.key with the same passphrase (sudo -u nebula-executor ssh-keygen -t ed25519 -C " +
+	deployAutomationCredential + " -f /var/lib/nebula/executor/keys/" + deployAutomationCredential + ".key, " +
+	"see the admin guide section 3.4), then run nebula unlock again"
+
+// automationKeyMissing reports whether err is the executor's NotFound
+// answer for a keyring without the NOS automation key, as sent by the
+// executor or as wrapped by executorclient.
+func automationKeyMissing(err error) bool {
+	var ce *executorclient.Error
+	if errors.As(err, &ce) {
+		err = ce.Unwrap()
+	}
+	st, ok := status.FromError(err)
+	return ok && st.Code() == codes.NotFound && st.Message() == deployAutomationKeyMissingRefusal
 }
 
 // deployInputError answers a form error as 400 and anything else as 500.
@@ -1609,7 +1642,7 @@ func (h *Handler) handleDeployJoin(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := h.deployJoin.Propose(ctx, pveinventory.GuestJoinProposal{
 		RemoteID: run.form.Remote, Node: run.form.Node, VMID: run.vmid, Generation: g.Generation, GuestName: run.form.Name,
-		HostID: run.form.Name, Endpoint: endpoint, SSHUser: run.form.CIUser, CredentialRef: deployDefaultCredential,
+		HostID: run.form.Name, Endpoint: endpoint, SSHUser: run.form.CIUser, CredentialRef: deployAutomationCredential,
 	})
 	if err != nil {
 		if _, isStatus := status.FromError(err); isStatus && status.Code(err) != codes.Unknown {
@@ -1695,7 +1728,7 @@ func (h *Handler) checkJoin(resp *pb.ProposeGuestJoinResponse, run deployRun, en
 		guest.GetGeneration() != generation || guest.GetGuestName() != run.form.Name {
 		j.mismatch = append(j.mismatch, "the executor bound another guest than the provisioned one")
 	}
-	if host.GetCredentialRef() != deployDefaultCredential {
+	if host.GetCredentialRef() != deployAutomationCredential {
 		j.mismatch = append(j.mismatch, "the executor bound another credential than the automation key")
 	}
 	if bound.Risk != risk {
@@ -1803,7 +1836,7 @@ func (h *Handler) commitDeployJoin(r *http.Request, run deployRun, user string) 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), deployJoinTimeout)
 	defer cancel()
 	host := inventory.Host{ID: run.form.Name, DisplayName: run.form.Name, Environment: inventory.Environment(run.form.Environment),
-		Endpoints: []inventory.Endpoint{{Address: run.join.endpoint, Port: deploySSHPort}}, CredentialRef: deployDefaultCredential}
+		Endpoints: []inventory.Endpoint{{Address: run.join.endpoint, Port: deploySSHPort}}, CredentialRef: deployAutomationCredential}
 	res, err := h.deployJoin.Commit(ctx, run.join.resp, host, user)
 	now := h.clockNow()
 	if err != nil {

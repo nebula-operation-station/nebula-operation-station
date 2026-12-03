@@ -32,6 +32,7 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/canonical"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/deployprofile"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executions"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/executor"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/inventory"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/ipam"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/modulelock"
@@ -594,7 +595,7 @@ func TestDeployReviewShowsFrozenPlanAndExecutorRisk(t *testing.T) {
 	if spec.GetIpam().GetAddress() != "192.168.10.50" || spec.GetIpam().GetGateway() != "192.168.10.1" ||
 		spec.GetTemplate().GetVmid() != dpTemplate || spec.GetTemplate().GetGeneration() != 1 || spec.GetTemplate().GetSourceSha256() != dpImageSHA ||
 		spec.GetCores() != 1 || spec.GetMemoryMib() != 1024 || spec.GetDiskGib() != 16 || !spec.GetStart() || spec.GetVmid() != 0 ||
-		spec.GetAutomationCredentialRef() != "nebula-default" {
+		spec.GetAutomationCredentialRef() != executor.PveAutomationCredentialRef {
 		t.Errorf("proposed spec %v", spec)
 	}
 	// The address is held by the IPAM reservation.
@@ -682,6 +683,38 @@ func TestDeployProposeRefusalReleasesTheAddress(t *testing.T) {
 	}
 }
 
+// TestDeployProposeWithoutAutomationKeyNamesTheKeyFile: when the
+// executor's keyring lacks nos-automation.key the wizard says which file
+// is missing and how to create it, instead of the executor's raw text.
+// Other NotFound answers still pass through as they are.
+func TestDeployProposeWithoutAutomationKeyNamesTheKeyFile(t *testing.T) {
+	e := newDPEnv(t)
+	e.prov.proposeErr = status.Error(codes.NotFound, "pve guest provision: the NOS automation credential is not in the keyring")
+	code, body, _ := e.do(t, http.MethodPost, "/deployments/propose", gpFormCT, dpForm().Encode())
+	if code != http.StatusConflict {
+		t.Fatalf("propose without the automation key = %d %q, want 409", code, body)
+	}
+	for _, want := range []string{
+		"no NOS automation key", "nos-automation.key", "same passphrase",
+		"ssh-keygen -t ed25519 -C nos-automation -f /var/lib/nebula/executor/keys/nos-automation.key",
+		"admin guide section 3.4", "nebula unlock",
+	} {
+		if !strings.Contains(html.UnescapeString(body), want) {
+			t.Errorf("the hint lacks %q: %s", want, body)
+		}
+	}
+	if strings.Contains(body, "the executor refused") || strings.Contains(body, "is not in the keyring") {
+		t.Errorf("the raw executor message is passed through: %s", body)
+	}
+
+	other := newDPEnv(t)
+	other.prov.proposeErr = status.Error(codes.NotFound, "pve remote not found")
+	code, body, _ = other.do(t, http.MethodPost, "/deployments/propose", gpFormCT, dpForm().Encode())
+	if code != http.StatusConflict || !strings.Contains(body, "the executor refused: pve remote not found") || strings.Contains(body, "nos-automation.key") {
+		t.Fatalf("another NotFound = %d %q, want the executor's text", code, body)
+	}
+}
+
 func TestDeployTakenAddressIsRefused(t *testing.T) {
 	e := newDPEnv(t)
 	if _, err := e.ipam.Reserve(context.Background(), "bob", "lan", "servers", netip.MustParseAddr("192.168.10.50"), "x"); err != nil {
@@ -764,7 +797,7 @@ func TestDeployEndToEndEnrollsProvisionedGuestWithPinnedKey(t *testing.T) {
 		t.Fatalf("join = %d %q", code, body)
 	}
 	jp := e.join.proposed[0]
-	if jp.GetHost().GetHostId() != "web1" || jp.GetHost().GetEndpoint() != "192.168.10.50" || jp.GetHost().GetCredentialRef() != "nebula-default" ||
+	if jp.GetHost().GetHostId() != "web1" || jp.GetHost().GetEndpoint() != "192.168.10.50" || jp.GetHost().GetCredentialRef() != executor.PveAutomationCredentialRef ||
 		jp.GetGuest().GetVmid() != dpVMID || jp.GetGuest().GetGeneration() != 1 || jp.GetGuest().GetNode() != dpNode {
 		t.Fatalf("join proposal %v", jp)
 	}
@@ -789,7 +822,7 @@ func TestDeployEndToEndEnrollsProvisionedGuestWithPinnedKey(t *testing.T) {
 		t.Fatalf("link = %+v, %v", link, err)
 	}
 	host, err := inventory.New(e.db).Get(ctx, "web1")
-	if err != nil || host.CredentialRef != "nebula-default" || len(host.Endpoints) != 1 || host.Endpoints[0].Address != "192.168.10.50" ||
+	if err != nil || host.CredentialRef != executor.PveAutomationCredentialRef || len(host.Endpoints) != 1 || host.Endpoints[0].Address != "192.168.10.50" ||
 		host.Environment != inventory.EnvQA || host.Criticality != inventory.CriticalityHigh {
 		t.Fatalf("host = %+v, %v", host, err)
 	}
