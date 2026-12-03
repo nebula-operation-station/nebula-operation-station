@@ -7,9 +7,10 @@ and in the D-sections. Q11 (ND-07 allowlist additions) stays open; until
 it is answered the D2 fail-safe rule applies and NS-04 does not start.
 Amendment 2026-12-01 (firewall layer in the traffic map, D5 and D8): the
 layer itself is a maintainer decision on an accepted ADR; its derived
-detail rules and the open questions FW-1 and FW-2 await the maintainer's
-review (previously: the amendment as a whole read as decided); the status
-stays Accepted.
+detail rules and the open questions FW-1, FW-2 and FW-3 await the
+maintainer's review (previously: "the open questions FW-1 and FW-2";
+before that: the amendment as a whole read as decided); the status stays
+Accepted.
 Tickets: `docs/implementation/network-security.md`.
 
 History:
@@ -63,6 +64,17 @@ History:
   the ADR 0009 D3 windows, no `30d` window (previously: "the full 30
   days"); open questions FW-1 (matching older internal addresses) and
   FW-2 (collective node vs. unmapped count) added. No new decision.
+- 2026-12-03: amendment carry-over (ticket ns-tm01g, follow-up #939;
+  review fix round 1 ticket ns-tm01gf1): the D5 bullets marked "carried
+  over" quote spec 12 v31-12-05 in full: map data for an admin web
+  session only, never in `GET /api/v1/trafficmap` (previously: "visible
+  to admins only"); no copy-out of addresses and no link from device
+  text (previously: "no export, not in the backup" only); the "no new
+  authority" and rendering wording. The navigation-link allowance is
+  marked derived (links only from NOS's own identifiers) and open
+  question FW-3 added (previously: "Navigation links to existing views
+  are allowed"); the status line and the D8 summary name FW-3. No new
+  decision.
 
 ## Context
 
@@ -1022,10 +1034,13 @@ policy, NAT or management of the firewall.
   "Firewall" under the rules of D5 "Amendment 2026-12-01" (source
   labelled, internal ends only on internal map endpoints, external
   addresses never on nodes of their own, 30-day dataset retention within
-  the ADR 0009 D3 windows, no export, not in the backup, no action or
-  approval; the layer itself is the maintainer's decision, the endpoint
-  rules are derived and open questions FW-1 and FW-2 stay open;
-  previously: "known endpoints plus Internet/extern only"). The
+  the ADR 0009 D3 windows, no export, no copy-out of addresses, no link
+  from device text, not in the backup, no action or approval; the layer
+  itself is the maintainer's decision, the endpoint rules and the
+  navigation-link limit are derived and open questions FW-1, FW-2 and
+  FW-3 stay open; previously: "no export, not in the backup" and "open
+  questions FW-1 and FW-2 stay open"; before that: "known endpoints plus
+  Internet/extern only"). The
   admin-only, export and backup rules of this section apply to it
   unchanged (previously the map overlay carried reachability and
   reputation hits only).
