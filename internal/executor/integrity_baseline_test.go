@@ -483,10 +483,12 @@ func TestBaselineDigestServerCannotWrite(t *testing.T) {
 			t.Errorf("%s may compare baseline lists", r)
 		}
 	}
-	// The only baseline method on the service is the list comparison, and
-	// its request has no digest field.
+	// The only baseline methods on the service are the list comparison,
+	// whose request has no digest field, and the I2 proposal and approval
+	// methods (IG-06), whose requests TestBaselineServerRequestsNameOnlyPaths
+	// pins.
 	for _, m := range allServiceMethods(t) {
-		if strings.Contains(strings.ToLower(m), "baseline") && m != cmp {
+		if strings.Contains(strings.ToLower(m), "baseline") && m != cmp && !i2BaselineApprovalMethods[m] {
 			t.Errorf("unexpected baseline method %s", m)
 		}
 	}

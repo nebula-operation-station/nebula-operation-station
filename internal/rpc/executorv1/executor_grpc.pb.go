@@ -169,6 +169,10 @@ const (
 	ExecutorService_GetIntegrityStatus_FullMethodName              = "/nebula.executor.v1.ExecutorService/GetIntegrityStatus"
 	ExecutorService_AckIntegrityFinding_FullMethodName             = "/nebula.executor.v1.ExecutorService/AckIntegrityFinding"
 	ExecutorService_CompareBaselineList_FullMethodName             = "/nebula.executor.v1.ExecutorService/CompareBaselineList"
+	ExecutorService_ProposeBaseline_FullMethodName                 = "/nebula.executor.v1.ExecutorService/ProposeBaseline"
+	ExecutorService_ListPendingBaselines_FullMethodName            = "/nebula.executor.v1.ExecutorService/ListPendingBaselines"
+	ExecutorService_CommitBaselineProposal_FullMethodName          = "/nebula.executor.v1.ExecutorService/CommitBaselineProposal"
+	ExecutorService_ApproveBaselineCLI_FullMethodName              = "/nebula.executor.v1.ExecutorService/ApproveBaselineCLI"
 )
 
 // ExecutorServiceClient is the client API for ExecutorService service.
@@ -771,6 +775,42 @@ type ExecutorServiceClient interface {
 	// and never changes the stored digest. There is deliberately no RPC that
 	// sets a baseline digest: only the executor's own approval paths write it.
 	CompareBaselineList(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[CompareBaselineListRequest, CompareBaselineListResponse], error)
+	// I2 baseline proposal and approval (ADR 0015 D7 "The executor alone
+	// decides what goes into a baseline", "Critical-class entries are
+	// approved only in the executor-local CLI"; IG-06). The executor alone
+	// builds a proposal and computes its digest. No request of these methods
+	// carries a record value, a list or a digest the executor would approve:
+	// the server only names paths.
+	//
+	// Role: server, admin. Builds and stores one proposal for a host: the
+	// digest-checked approved list plus, for each named path, the record
+	// values of the executor's own retained run, or removal of the entry
+	// where that run shows the path absent. An initial proposal is the whole
+	// retained run and names no paths. Returns the proposal rendered from
+	// executor data and, when a browser may approve it, the challenge
+	// (domain `nebula-fim-baseline-v1`) bound to the host ID, the previous
+	// approved digest and the new executor-computed digest.
+	ProposeBaseline(ctx context.Context, in *ProposeBaselineRequest, opts ...grpc.CallOption) (*ProposeBaselineResponse, error)
+	// Role: server, admin. Lists the stored proposals of a host
+	// (`nebula integrity pending <host>`), or renders one stored proposal in
+	// full from the executor's proposal store. Approves nothing.
+	ListPendingBaselines(ctx context.Context, in *ListPendingBaselinesRequest, opts ...grpc.CallOption) (*ListPendingBaselinesResponse, error)
+	// Role: server, admin. Browser approval: relays a fresh user-verified
+	// assertion over the challenge ProposeBaseline returned. The executor
+	// approves the stored proposal that challenge is bound to, only if its
+	// approved digest is still the bound previous digest and the difference
+	// touches no critical-class entry; it never takes a digest from the
+	// request. Never an initial proposal.
+	CommitBaselineProposal(ctx context.Context, in *CommitBaselineProposalRequest, opts ...grpc.CallOption) (*CommitBaselineProposalResponse, error)
+	// Role: admin only; there is no server or browser path.
+	// `nebula integrity approve [--initial] <host> <digest>`: approves the
+	// stored proposal with this digest after the CLI rendered it and the
+	// admin confirmed on the terminal. The digest only selects a stored
+	// proposal; the executor refuses an unknown digest, a stale previous
+	// digest, `initial` while it holds an approved digest and its absence
+	// while it holds none. The only approval path for critical-class
+	// entries and for the initial baseline.
+	ApproveBaselineCLI(ctx context.Context, in *ApproveBaselineCLIRequest, opts ...grpc.CallOption) (*ApproveBaselineCLIResponse, error)
 }
 
 type executorServiceClient struct {
@@ -2264,6 +2304,46 @@ func (c *executorServiceClient) CompareBaselineList(ctx context.Context, opts ..
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type ExecutorService_CompareBaselineListClient = grpc.ClientStreamingClient[CompareBaselineListRequest, CompareBaselineListResponse]
 
+func (c *executorServiceClient) ProposeBaseline(ctx context.Context, in *ProposeBaselineRequest, opts ...grpc.CallOption) (*ProposeBaselineResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ProposeBaselineResponse)
+	err := c.cc.Invoke(ctx, ExecutorService_ProposeBaseline_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *executorServiceClient) ListPendingBaselines(ctx context.Context, in *ListPendingBaselinesRequest, opts ...grpc.CallOption) (*ListPendingBaselinesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListPendingBaselinesResponse)
+	err := c.cc.Invoke(ctx, ExecutorService_ListPendingBaselines_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *executorServiceClient) CommitBaselineProposal(ctx context.Context, in *CommitBaselineProposalRequest, opts ...grpc.CallOption) (*CommitBaselineProposalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CommitBaselineProposalResponse)
+	err := c.cc.Invoke(ctx, ExecutorService_CommitBaselineProposal_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *executorServiceClient) ApproveBaselineCLI(ctx context.Context, in *ApproveBaselineCLIRequest, opts ...grpc.CallOption) (*ApproveBaselineCLIResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ApproveBaselineCLIResponse)
+	err := c.cc.Invoke(ctx, ExecutorService_ApproveBaselineCLI_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // ExecutorServiceServer is the server API for ExecutorService service.
 // All implementations must embed UnimplementedExecutorServiceServer
 // for forward compatibility.
@@ -2864,6 +2944,42 @@ type ExecutorServiceServer interface {
 	// and never changes the stored digest. There is deliberately no RPC that
 	// sets a baseline digest: only the executor's own approval paths write it.
 	CompareBaselineList(grpc.ClientStreamingServer[CompareBaselineListRequest, CompareBaselineListResponse]) error
+	// I2 baseline proposal and approval (ADR 0015 D7 "The executor alone
+	// decides what goes into a baseline", "Critical-class entries are
+	// approved only in the executor-local CLI"; IG-06). The executor alone
+	// builds a proposal and computes its digest. No request of these methods
+	// carries a record value, a list or a digest the executor would approve:
+	// the server only names paths.
+	//
+	// Role: server, admin. Builds and stores one proposal for a host: the
+	// digest-checked approved list plus, for each named path, the record
+	// values of the executor's own retained run, or removal of the entry
+	// where that run shows the path absent. An initial proposal is the whole
+	// retained run and names no paths. Returns the proposal rendered from
+	// executor data and, when a browser may approve it, the challenge
+	// (domain `nebula-fim-baseline-v1`) bound to the host ID, the previous
+	// approved digest and the new executor-computed digest.
+	ProposeBaseline(context.Context, *ProposeBaselineRequest) (*ProposeBaselineResponse, error)
+	// Role: server, admin. Lists the stored proposals of a host
+	// (`nebula integrity pending <host>`), or renders one stored proposal in
+	// full from the executor's proposal store. Approves nothing.
+	ListPendingBaselines(context.Context, *ListPendingBaselinesRequest) (*ListPendingBaselinesResponse, error)
+	// Role: server, admin. Browser approval: relays a fresh user-verified
+	// assertion over the challenge ProposeBaseline returned. The executor
+	// approves the stored proposal that challenge is bound to, only if its
+	// approved digest is still the bound previous digest and the difference
+	// touches no critical-class entry; it never takes a digest from the
+	// request. Never an initial proposal.
+	CommitBaselineProposal(context.Context, *CommitBaselineProposalRequest) (*CommitBaselineProposalResponse, error)
+	// Role: admin only; there is no server or browser path.
+	// `nebula integrity approve [--initial] <host> <digest>`: approves the
+	// stored proposal with this digest after the CLI rendered it and the
+	// admin confirmed on the terminal. The digest only selects a stored
+	// proposal; the executor refuses an unknown digest, a stale previous
+	// digest, `initial` while it holds an approved digest and its absence
+	// while it holds none. The only approval path for critical-class
+	// entries and for the initial baseline.
+	ApproveBaselineCLI(context.Context, *ApproveBaselineCLIRequest) (*ApproveBaselineCLIResponse, error)
 	mustEmbedUnimplementedExecutorServiceServer()
 }
 
@@ -3317,6 +3433,18 @@ func (UnimplementedExecutorServiceServer) AckIntegrityFinding(context.Context, *
 }
 func (UnimplementedExecutorServiceServer) CompareBaselineList(grpc.ClientStreamingServer[CompareBaselineListRequest, CompareBaselineListResponse]) error {
 	return status.Error(codes.Unimplemented, "method CompareBaselineList not implemented")
+}
+func (UnimplementedExecutorServiceServer) ProposeBaseline(context.Context, *ProposeBaselineRequest) (*ProposeBaselineResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ProposeBaseline not implemented")
+}
+func (UnimplementedExecutorServiceServer) ListPendingBaselines(context.Context, *ListPendingBaselinesRequest) (*ListPendingBaselinesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListPendingBaselines not implemented")
+}
+func (UnimplementedExecutorServiceServer) CommitBaselineProposal(context.Context, *CommitBaselineProposalRequest) (*CommitBaselineProposalResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CommitBaselineProposal not implemented")
+}
+func (UnimplementedExecutorServiceServer) ApproveBaselineCLI(context.Context, *ApproveBaselineCLIRequest) (*ApproveBaselineCLIResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ApproveBaselineCLI not implemented")
 }
 func (UnimplementedExecutorServiceServer) mustEmbedUnimplementedExecutorServiceServer() {}
 func (UnimplementedExecutorServiceServer) testEmbeddedByValue()                         {}
@@ -5992,6 +6120,78 @@ func _ExecutorService_CompareBaselineList_Handler(srv interface{}, stream grpc.S
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type ExecutorService_CompareBaselineListServer = grpc.ClientStreamingServer[CompareBaselineListRequest, CompareBaselineListResponse]
 
+func _ExecutorService_ProposeBaseline_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ProposeBaselineRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorServiceServer).ProposeBaseline(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorService_ProposeBaseline_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorServiceServer).ProposeBaseline(ctx, req.(*ProposeBaselineRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ExecutorService_ListPendingBaselines_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListPendingBaselinesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorServiceServer).ListPendingBaselines(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorService_ListPendingBaselines_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorServiceServer).ListPendingBaselines(ctx, req.(*ListPendingBaselinesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ExecutorService_CommitBaselineProposal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CommitBaselineProposalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorServiceServer).CommitBaselineProposal(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorService_CommitBaselineProposal_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorServiceServer).CommitBaselineProposal(ctx, req.(*CommitBaselineProposalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ExecutorService_ApproveBaselineCLI_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ApproveBaselineCLIRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorServiceServer).ApproveBaselineCLI(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorService_ApproveBaselineCLI_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorServiceServer).ApproveBaselineCLI(ctx, req.(*ApproveBaselineCLIRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // ExecutorService_ServiceDesc is the grpc.ServiceDesc for ExecutorService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -6586,6 +6786,22 @@ var ExecutorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "AckIntegrityFinding",
 			Handler:    _ExecutorService_AckIntegrityFinding_Handler,
+		},
+		{
+			MethodName: "ProposeBaseline",
+			Handler:    _ExecutorService_ProposeBaseline_Handler,
+		},
+		{
+			MethodName: "ListPendingBaselines",
+			Handler:    _ExecutorService_ListPendingBaselines_Handler,
+		},
+		{
+			MethodName: "CommitBaselineProposal",
+			Handler:    _ExecutorService_CommitBaselineProposal_Handler,
+		},
+		{
+			MethodName: "ApproveBaselineCLI",
+			Handler:    _ExecutorService_ApproveBaselineCLI_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

@@ -949,6 +949,42 @@ func (c *Client) CompareBaselineList(ctx context.Context, opts ...grpc.CallOptio
 	return st, mapCallError(ctx, err)
 }
 
+// ProposeBaseline asks the executor to build an I2 baseline proposal for
+// a host from its own retained run; the server names only paths.
+func (c *Client) ProposeBaseline(ctx context.Context, in *pb.ProposeBaselineRequest, opts ...grpc.CallOption) (*pb.ProposeBaselineResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.defaultTimeout)
+	defer cancel()
+	resp, err := c.rpc.ProposeBaseline(ctx, in, opts...)
+	return resp, mapCallError(ctx, err)
+}
+
+// ListPendingBaselines reads the executor's stored baseline proposals of a
+// host; it approves nothing.
+func (c *Client) ListPendingBaselines(ctx context.Context, in *pb.ListPendingBaselinesRequest, opts ...grpc.CallOption) (*pb.ListPendingBaselinesResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.defaultTimeout)
+	defer cancel()
+	resp, err := c.rpc.ListPendingBaselines(ctx, in, opts...)
+	return resp, mapCallError(ctx, err)
+}
+
+// CommitBaselineProposal relays a browser assertion over the challenge the
+// executor issued for a host's stored proposal; it carries no digest.
+func (c *Client) CommitBaselineProposal(ctx context.Context, in *pb.CommitBaselineProposalRequest, opts ...grpc.CallOption) (*pb.CommitBaselineProposalResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.defaultTimeout)
+	defer cancel()
+	resp, err := c.rpc.CommitBaselineProposal(ctx, in, opts...)
+	return resp, mapCallError(ctx, err)
+}
+
+// ApproveBaselineCLI is admin-only on the executor; the server role is
+// always refused. It exists so the client implements the interface.
+func (c *Client) ApproveBaselineCLI(ctx context.Context, in *pb.ApproveBaselineCLIRequest, opts ...grpc.CallOption) (*pb.ApproveBaselineCLIResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.defaultTimeout)
+	defer cancel()
+	resp, err := c.rpc.ApproveBaselineCLI(ctx, in, opts...)
+	return resp, mapCallError(ctx, err)
+}
+
 // Compile-time check: the client must implement the generated interface so
 // that a generated-code change breaks the build here.
 var _ pb.ExecutorServiceClient = (*Client)(nil)

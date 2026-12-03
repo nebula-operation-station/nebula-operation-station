@@ -495,18 +495,20 @@ func TestNetDevBaselineRequiresExecutorComputedDigest(t *testing.T) {
 // gRPC method and no role entry: they may only be wired together with the
 // executor-computed digest check of ND-14 (see netdev_baseline.go).
 //
-// The one exempt method is the read-only I2 host baseline digest
-// comparison (ADR 0015 D7 item 2, IG-06), which is not a network device
-// baseline and writes nothing; integrity_baseline_test.go pins it.
+// The exempt methods are the read-only I2 host baseline digest comparison
+// (ADR 0015 D7 item 2, IG-06), which writes nothing and which
+// integrity_baseline_test.go pins, and the I2 host baseline proposal and
+// approval methods (i2BaselineApprovalMethods, roles_test.go pins them).
+// None of them is a network device baseline.
 func TestNetDevBaselineRPCNotWired(t *testing.T) {
 	const i2Compare = pb.ExecutorService_CompareBaselineList_FullMethodName
 	for _, m := range allServiceMethods(t) {
-		if m != i2Compare && strings.Contains(strings.ToLower(m), "baseline") {
+		if m != i2Compare && !i2BaselineApprovalMethods[m] && strings.Contains(strings.ToLower(m), "baseline") {
 			t.Errorf("baseline RPC %s is wired before ND-14", m)
 		}
 	}
 	for m := range MethodRoles() {
-		if m != i2Compare && strings.Contains(strings.ToLower(m), "baseline") {
+		if m != i2Compare && !i2BaselineApprovalMethods[m] && strings.Contains(strings.ToLower(m), "baseline") {
 			t.Errorf("baseline method %s has a role before ND-14", m)
 		}
 	}
