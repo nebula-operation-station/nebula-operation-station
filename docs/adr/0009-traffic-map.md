@@ -4,8 +4,9 @@ Status: proposed, 2026-11-04; the Firewall layer itself decided
 2026-12-01 (maintainer decision recorded in ADR 0012 D5 "Amendment
 2026-12-01"; only that a separate, switchable "Firewall" layer exists is
 decided, its detail rules are carried over or derived there and open
-questions FW-1 and FW-2 stay open; previously: "the Firewall layer
-paragraph of D1" decided as a whole). Awaiting the maintainer's decision
+questions FW-1, FW-2 and FW-3 stay open; previously: "open questions
+FW-1 and FW-2 stay open"; before that: "the Firewall layer paragraph of
+D1" decided as a whole). Awaiting the maintainer's decision
 on the open questions below; do not merge before that discussion.
 
 History:
@@ -22,6 +23,12 @@ History:
   never attach to an observed endpoint and that the layer uses the D3
   windows; D3, D7 and the privacy item refer to the layer's 30-day
   exception (previously stated in D1 only). No new decision.
+- 2026-12-03, amendment carry-over (ticket ns-tm01g, follow-up #939;
+  review fix round 1 ticket ns-tm01gf1): D1 carries over the full export
+  rule of spec 12 v31-12-05: no export, no copy-out of addresses, no link
+  from device text, not in the backup (previously: "no export, not in
+  the backup"); D1 names the derived navigation-link limit and ADR 0012
+  FW-3; the status names FW-3. No new decision.
 
 ## Context
 
@@ -88,12 +95,17 @@ create no observed endpoints (D2). The rules are those of ADR 0012 D5
 internal ends only on internal managed hosts, IPAM assets or observed
 endpoints; external addresses always fold into one collective node
 "Internet/extern", even when an observed endpoint of D2 carries the same
-address (derived, open for review; previously: "edges only between known
-map endpoints", which included external observed endpoints); the windows
-of D3 (no `30d` window) over the dataset's 30-day retention and prefix
-reduction; no export, not in the backup; no action or permit follows
-from the layer. How older internal log addresses are matched to
-endpoints is open (ADR 0012 FW-1).
+address (derived, open for review, ADR 0012 FW-2; previously: "edges
+only between known map endpoints", which included external observed
+endpoints); the windows of D3 (no `30d` window) over the dataset's
+30-day retention and prefix reduction; no export, no copy-out of
+addresses, no link from device text, not in the backup (previously: "no
+export, not in the backup"); no action or permit follows from the layer;
+navigation links from the layer to existing NOS views only where NOS
+builds the link target from its own identifiers (host, asset, endpoint
+or device ID) (derived, open for review, ADR 0012 FW-3; previously not
+stated here). How older internal log addresses are matched to endpoints
+is open (ADR 0012 FW-1).
 
 ### D2: Observed endpoints are facts, not inventory
 

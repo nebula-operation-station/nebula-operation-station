@@ -1372,11 +1372,10 @@ func (s *pveE2EServer) approvePrepare(t *testing.T, e *pveE2EExecutor, id string
 // committed with every write carrying the action token; the page then
 // shows the record with generation 1. A replay of the committed
 // preparation (page approve, page run, socket commit of the same digest)
-// is refused and sends nothing. The wizard offers that template. The
-// wizard's provisioning proposal over HTTP (PV-03h) is not tested here: it
-// is open, blocked by the credential ref mismatch nebula-default vs
-// nos-automation, and follows with the fix ticket after a maintainer
-// decision.
+// is refused and sends nothing. The wizard offers that template, and its
+// provisioning proposal over HTTP (PV-03h) binds the record: a 303 to the
+// run page, the provisioning permit registered and pending in the
+// executor, a VMID other than the template's, and no PVE write.
 func TestImagePrepareEndToEndFromImagesPageToWizard(t *testing.T) {
 	e, h := pveE2ESetup(t, true, pveE2EExtensionPerms, pveE2EScope())
 	s := startPveE2EServer(t, e, h)
@@ -1438,6 +1437,45 @@ func TestImagePrepareEndToEndFromImagesPageToWizard(t *testing.T) {
 		}
 	}
 	h.checkWrites(t)
+
+	// PV-03h "wizard acceptance" over HTTP: the wizard's proposal (with the
+	// executor's automation credential ref nos-automation) binds the record
+	// and succeeds, a 303 to its run page with a provisioning permit
+	// registered and pending in the executor, a VMID reserved other than
+	// the template's, and no PVE write.
+	code, body, loc := s.postForm(t, "/deployments/propose", wizardForm(sha))
+	if code != http.StatusSeeOther || !strings.HasPrefix(loc, "/deployments/") {
+		t.Fatalf("wizard provisioning proposal = %d to %q: %s; log: %s", code, loc, body, s.log.text())
+	}
+	run := s.page(t, loc)
+	m := regexp.MustCompile(`<dt>Digest</dt><dd class="mono">([0-9a-f]{64})</dd>`).FindStringSubmatch(run)
+	if m == nil {
+		t.Fatalf("the run page shows no execution digest:\n%s", run)
+	}
+	if st, ok := e.permitState(t, m[1]); !ok || st != permit.StatePending {
+		t.Fatalf("provisioning permit %v %v, want registered and pending (the server never approves)", st, ok)
+	}
+	rec, ok := templateRecord(e.listImages(t))
+	if !ok {
+		t.Fatal("no template record")
+	}
+	if n := s.log.count(logIs("audit", map[string]string{"kind": "deployment_proposed"})); n != 1 {
+		t.Fatalf("%d deployment proposals logged, want 1; log: %s", n, s.log.text())
+	}
+	if s.log.count(logIs("audit", map[string]string{"kind": "deployment_proposed", "vmid": fmt.Sprint(rec.GetVmid())})) != 0 {
+		t.Fatal("the wizard reserved the template's VMID for the guest")
+	}
+	if got := h.writesSeen(); len(got) != len(pveE2EPrepareWrites) {
+		t.Fatalf("PVE writes after the provisioning proposal %v", got)
+	}
+	h.checkWrites(t)
+}
+
+// wizardForm is the wizard's form for one guest from the prepared template.
+func wizardForm(sha string) url.Values {
+	return url.Values{"remote": {pveE2ERemote}, "node": {pveE2ENode}, "storage": {"local-lvm"}, "image": {pveE2EImage},
+		"template_vmid": {fmt.Sprint(pveE2ETpl)}, "template_sha256": {sha}, "size": {"S"}, "name": {"web1"},
+		"environment": {"DEV"}, "bridge": {"vmbr0"}, "ip_mode": {"dhcp"}}
 }
 
 // TestImagePrepareWithoutAssertionOverHTTPSendsNothing: over the server's
@@ -1527,15 +1565,12 @@ func TestImagePrepareConfigReadFailureRefusesProposal(t *testing.T) {
 	if _, err := proposeImagePrepare(ctx, e.client, &pb.ProposePVEImagePrepareRequest{Spec: pveE2ESpec()}); !errors.Is(err, ErrImageTryAgain) {
 		t.Fatalf("proposal while the config read fails: %v, want ErrImageTryAgain", err)
 	}
-	// The Images page refuses the same proposal. Today it answers every
-	// executor Unavailable through guestPowerRefusal
-	// (internal/web/ui/guestactions.go) as 502 "executor unavailable",
-	// although the executor answered and "try again" would be right. That
-	// is an open product defect outside this test's path (pi14f2 report);
-	// its fix changes this exact status and adds the "try again" text.
+	// The Images page refuses the same proposal with 503 and the "try
+	// again" text: the executor answered, so it is not "executor
+	// unavailable" (maintainer decision 2026-12-03).
 	code, body, _ := s.postForm(t, "/deploy/images/prepare", prepareForm())
-	if code != http.StatusBadGateway {
-		t.Fatalf("proposal while the template could not be read = %d %s, want 502 (current behaviour, see pi14f2 report)", code, body)
+	if code != http.StatusServiceUnavailable || !strings.Contains(body, "Proxmox antwortet gerade nicht, bitte erneut versuchen") || strings.Contains(body, "executor unavailable") {
+		t.Fatalf("proposal while the template could not be read = %d %s, want 503 with \"Proxmox antwortet gerade nicht, bitte erneut versuchen\"", code, body)
 	}
 	if got := h.writesSeen(); fmt.Sprint(got) != fmt.Sprint(pveE2EPrepareWrites) {
 		t.Fatalf("PVE writes %v, want the first preparation's only", got)

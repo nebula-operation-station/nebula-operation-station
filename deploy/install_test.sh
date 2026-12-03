@@ -2998,6 +2998,30 @@ ops_result "--remove-ops-agent deletes no user or group" $?
 
 rm -rf -- "$ops_base"
 
+# --- Executor keys in the next steps (pi15) ----------------------------------
+# install.sh does not create keys (ssh-keygen asks for the passphrase); its
+# closing next steps tell the operator to. They must name both key files,
+# nebula-default.key (enrollment, ADR 0013) and nos-automation.key (the
+# executor's designated automation key for guest provisioning, ADR 0008),
+# created the same way with one passphrase. The real heredoc is printed
+# with placeholder values.
+next_steps=$(awk '/^# --- Next steps ---/{f=1;next} f{print} f&&/^EOF$/{exit}' "$install_sh")
+next_out=$( (
+  group_name=nebula-admins admin_users_norm=alice rp_id=nebula.example.org
+  var_lib=/var/lib/nebula drop_in_dir=/etc/systemd/system/nebula-executor.service.d
+  drop_in="$drop_in_dir/10-install.conf"
+  eval "$next_steps"
+) 2>&1)
+key_cmd() {
+  printf '       sudo -u nebula-executor ssh-keygen -t ed25519 -C %s \\\n         -f /var/lib/nebula/executor/keys/%s.key\n' "$1" "$1"
+}
+[[ "$next_out" == *"$(key_cmd nebula-default)"* && "$next_out" == *"$(key_cmd nos-automation)"* ]]
+ops_result "next steps create nebula-default.key and nos-automation.key with the same command" $?
+[[ "$next_out" == *"same"*"passphrase"* && "$next_out" == *"nebula unlock opens all keys"* ]]
+ops_result "next steps ask for one passphrase for both keys" $?
+grep -qx 'const PveAutomationCredentialRef = "nos-automation"' "$(dirname -- "$install_sh")/../internal/executor/pve_rpc.go"
+ops_result "next steps name the executor's automation ref nos-automation" $?
+
 echo
 echo "install_test.sh: ${pass} passed, ${fail} failed"
 if [[ "$fail" -gt 0 ]]; then
