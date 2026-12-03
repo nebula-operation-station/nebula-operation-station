@@ -271,6 +271,37 @@ type DeployImagePreparer interface {
 	CommitPVEImagePrepare(ctx context.Context, in *pb.CommitPVEImagePrepareRequest, opts ...grpc.CallOption) (*pb.CommitPVEImagePrepareResponse, error)
 }
 
+// ErrImagePrepareTryAgain is the error class of an executor answer that it
+// could not read the prepared template or its records right now (for
+// example PVE could not read the template config). The executor is
+// reachable; the user can try again later. The server's image error
+// classification (cmd/nebula-server, ErrImageTryAgain) returns it.
+var ErrImagePrepareTryAgain = errors.New("the executor could not read the image records right now; try again later")
+
+// ImagePrepareErrorClassifier is implemented by a DeployImagePreparer that
+// maps a ProposePVEImagePrepare error to its error class. The returned
+// error wraps ErrImagePrepareTryAgain for a "try again" answer; other
+// errors may be returned unchanged.
+type ImagePrepareErrorClassifier interface {
+	ClassifyImagePrepareError(err error) error
+}
+
+// imagePrepareTryAgainText is the Images page's answer (503) when the
+// executor could not read the template right now (maintainer decision
+// 2026-12-03).
+const imagePrepareTryAgainText = "Proxmox antwortet gerade nicht, bitte erneut versuchen"
+
+// imagePrepareTryAgain reports whether err, the executor's answer to a
+// preparation proposal, is gRPC Unavailable and classified by prep as
+// ErrImagePrepareTryAgain. Without a classifier it is never "try again".
+func imagePrepareTryAgain(prep DeployImagePreparer, err error) bool {
+	if status.Code(err) != codes.Unavailable {
+		return false
+	}
+	c, ok := prep.(ImagePrepareErrorClassifier)
+	return ok && errors.Is(c.ClassifyImagePrepareError(err), ErrImagePrepareTryAgain)
+}
+
 const (
 	// maxImagePrepares bounds the preparations the page keeps in memory.
 	maxImagePrepares = 32
@@ -498,6 +529,13 @@ func (h *Handler) handleImagePrepare(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, err := prep.ProposePVEImagePrepare(ctx, &pb.ProposePVEImagePrepareRequest{Spec: spec})
 	if err != nil {
+		if imagePrepareTryAgain(prep, err) {
+			// The executor answered: PVE could not read the template
+			// right now. Nothing was proposed; the user can try again.
+			h.log.Warn("propose image prepare: try again", "remote", spec.GetRemoteId(), "error", err)
+			http.Error(w, imagePrepareTryAgainText, http.StatusServiceUnavailable)
+			return
+		}
 		h.guestPowerRefusal(w, "propose image prepare", err)
 		return
 	}
