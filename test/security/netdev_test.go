@@ -2457,26 +2457,45 @@ var ndCompareOnlyBaselineRoles = []peercred.Role{peercred.RoleServer, peercred.R
 // The CLI approval (ApproveBaselineCLI) is not in this list.
 var ndI2ServerBaselineMethods = []string{"ProposeBaseline", "ListPendingBaselines", "CommitBaselineProposal"}
 
+// ndI2AdminOnlyBaselineMethod is the admin-only I2 CLI approval (ADR 0015
+// D7 and the `nebula integrity approve` CLI, Entscheidung 03.12.2026
+// 17:47). It is a separate exemption from ndI2ServerBaselineMethods: its
+// MethodRoles entry must be exactly [admin], so any server or collector
+// role is still a violation and the server gets no baseline write right.
+const ndI2AdminOnlyBaselineMethod = "ApproveBaselineCLI"
+
+// ndI2AdminOnlyBaselineRoles is the exact role entry the admin-only
+// exemption allows.
+var ndI2AdminOnlyBaselineRoles = []peercred.Role{peercred.RoleAdmin}
+
 // ndBaselineNameViolations applies the ND-21 4 name rule: every service
 // method and every MethodRoles entry whose name contains "baseline" is a
 // violation, except ndCompareOnlyBaselineMethod and
 // ndI2ServerBaselineMethods granted to no role outside
-// ndCompareOnlyBaselineRoles. methods are bare method names; roles is keyed
-// by full gRPC method name.
+// ndCompareOnlyBaselineRoles, and ndI2AdminOnlyBaselineMethod granted to
+// exactly ndI2AdminOnlyBaselineRoles. methods are bare method names; roles
+// is keyed by full gRPC method name.
 func ndBaselineNameViolations(service string, methods []string, roles map[string][]peercred.Role) []string {
 	exempt := map[string]bool{"/" + service + "/" + ndCompareOnlyBaselineMethod: true}
 	for _, n := range ndI2ServerBaselineMethods {
 		exempt["/"+service+"/"+n] = true
 	}
+	adminOnly := "/" + service + "/" + ndI2AdminOnlyBaselineMethod
 	var out []string
 	for _, name := range methods {
 		if strings.Contains(strings.ToLower(name), "baseline") && name != ndCompareOnlyBaselineMethod &&
-			!slices.Contains(ndI2ServerBaselineMethods, name) {
+			!slices.Contains(ndI2ServerBaselineMethods, name) && name != ndI2AdminOnlyBaselineMethod {
 			out = append(out, "method "+name+" exposes a baseline")
 		}
 	}
 	for m, rs := range roles {
 		if !strings.Contains(strings.ToLower(m), "baseline") {
+			continue
+		}
+		if m == adminOnly {
+			if !slices.Equal(rs, ndI2AdminOnlyBaselineRoles) {
+				out = append(out, fmt.Sprintf("MethodRoles grants %s to %v, want exactly %v", m, rs, ndI2AdminOnlyBaselineRoles))
+			}
 			continue
 		}
 		if !exempt[m] {
@@ -2598,14 +2617,18 @@ func TestNetDevBaselineNameRuleRejects(t *testing.T) {
 		{"exempt method for a collector", nil,
 			map[string][]peercred.Role{full("CompareBaselineList"): {peercred.RoleServer, peercred.RoleNetDevCollector}}, 1},
 		// ADR 0015 D7, Entscheidung 03.12.2026: exactly the three server-side
-		// I2 methods are exempt; the CLI approval is not.
+		// I2 methods are exempt for server and admin.
 		{"I2 server methods for server and admin", ndI2ServerBaselineMethods, map[string][]peercred.Role{
 			full("ProposeBaseline"): ndCompareOnlyBaselineRoles, full("ListPendingBaselines"): ndCompareOnlyBaselineRoles,
 			full("CommitBaselineProposal"): ndCompareOnlyBaselineRoles}, 0},
 		{"I2 server method for a collector", nil,
 			map[string][]peercred.Role{full("ProposeBaseline"): {peercred.RoleServer, peercred.RolePVECollector}}, 1},
-		{"CLI approval not exempt", []string{"ApproveBaselineCLI"},
-			map[string][]peercred.Role{full("ApproveBaselineCLI"): {peercred.RoleAdmin}}, 2},
+		// Entscheidung 03.12.2026 17:47: the CLI approval is exempt only with
+		// a role entry of exactly [admin].
+		{"CLI approval admin-only", []string{"ApproveBaselineCLI"},
+			map[string][]peercred.Role{full("ApproveBaselineCLI"): {peercred.RoleAdmin}}, 0},
+		{"CLI approval with server role", []string{"ApproveBaselineCLI"},
+			map[string][]peercred.Role{full("ApproveBaselineCLI"): {peercred.RoleAdmin, peercred.RoleServer}}, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := ndBaselineNameViolations(svc, tc.methods, tc.roles); len(got) != tc.want {
@@ -2826,8 +2849,10 @@ func TestNetDevCompareOnlyBaselineWritesNothing(t *testing.T) {
 // approval for it through ProposeExecution (reserved action namespace);
 // and even in-process the executor refuses a baseline whose raw_digest it
 // did not compute itself, so a server-chosen digest can never become the
-// baseline. No method or role entry may name a baseline, with exactly one
-// exception (ndCompareOnlyBaselineMethod, compare-only, enum answer).
+// baseline. No method or role entry may name a baseline, except
+// ndCompareOnlyBaselineMethod (compare-only, enum answer), the I2
+// ndI2ServerBaselineMethods (server and admin) and
+// ndI2AdminOnlyBaselineMethod (exactly admin).
 func TestNetDevBaselineNotSettableByServer(t *testing.T) {
 	svcDesc := pb.File_nebula_executor_v1_executor_proto.Services().ByName("ExecutorService")
 	var methods []string
