@@ -7,9 +7,10 @@ and in the D-sections. Q11 (ND-07 allowlist additions) stays open; until
 it is answered the D2 fail-safe rule applies and NS-04 does not start.
 Amendment 2026-12-01 (firewall layer in the traffic map, D5 and D8): the
 layer itself is a maintainer decision on an accepted ADR; its derived
-detail rules and the open questions FW-1 and FW-2 await the maintainer's
-review (previously: the amendment as a whole read as decided); the status
-stays Accepted.
+detail rules and the open questions FW-1, FW-2 and FW-3 await the
+maintainer's review (previously: "the open questions FW-1 and FW-2";
+before that: the amendment as a whole read as decided); the status stays
+Accepted.
 Tickets: `docs/implementation/network-security.md`.
 
 History:
@@ -63,6 +64,17 @@ History:
   the ADR 0009 D3 windows, no `30d` window (previously: "the full 30
   days"); open questions FW-1 (matching older internal addresses) and
   FW-2 (collective node vs. unmapped count) added. No new decision.
+- 2026-12-03: amendment carry-over (ticket ns-tm01g, follow-up #939;
+  review fix round 1 ticket ns-tm01gf1): the D5 bullets marked "carried
+  over" quote spec 12 v31-12-05 in full: map data for an admin web
+  session only, never in `GET /api/v1/trafficmap` (previously: "visible
+  to admins only"); no copy-out of addresses and no link from device
+  text (previously: "no export, not in the backup" only); the "no new
+  authority" and rendering wording. The navigation-link allowance is
+  marked derived (links only from NOS's own identifiers) and open
+  question FW-3 added (previously: "Navigation links to existing views
+  are allowed"); the status line and the D8 summary name FW-3. No new
+  decision.
 
 ## Context
 
@@ -703,10 +715,16 @@ marks (previously all bullets read as part of the decision):
 
 In detail:
 
-- **Admin-only** *[carried over: D8, Q2, spec 12 v31-12-05]*. The layer
-  and its data are visible to admins only. The server leaves firewall
-  data out of the map model for every other session (filtered on the server, not only hidden in the browser); it is
-  not in the read-only API and gets no API scope. Switching the layer on
+- **Admin-only** *[carried over: D8, Q2, spec 12 v31-12-05]*. Spec 12
+  v31-12-05 words it: "The layer's data is put into the map model only
+  for an admin web session; for every other user and in `GET
+  /api/v1/trafficmap` it is absent, not just hidden (never in the
+  read-only API, ADR 0012 D8)". So the server puts firewall data into
+  the map model only for an **admin web session** and leaves it out for
+  every other session and for every `GET /api/v1/trafficmap` request,
+  also an admin's (filtered on the server, not only hidden in the
+  browser); it gets no API scope (previously: "visible to admins only",
+  "left out ... for every other session"). Switching the layer on
   or off changes only the view, never the collection or retention.
 - **Source always labelled "Firewall"** *[carried over: spec 12
   v31-12-05, which words the label "firewall log"]*. Every edge, count
@@ -753,16 +771,30 @@ In detail:
   window reached). Aggregates between day 21 and day 30 stay visible only
   on the admin pages of this ADR. A `30d` map window would need a new
   decision.
-- **No export, not in the backup** *[carried over: D8, Q2]*. No map,
-  CSV, image or API export
+- **No export, no copy-out, no link from device text, not in the
+  backup** *[carried over: D8, Q2, spec 12 v31-12-05]*. Spec 12
+  v31-12-05 words it: "The layer has no export, no copy-out of addresses
+  and no link from device text". So no map, CSV, image or API export
   contains firewall-layer data (D8 rule for log-derived evidence
-  unchanged); the data stays excluded from the instance backup (Q2).
+  unchanged); the layer offers **no copy-out of addresses** (no copy
+  button or other copy action for an address, a list of addresses or an
+  edge detail); and **no link is built from device text** (no link
+  target, URL or link label is taken from a log- or host-supplied
+  string, ADR 0009 D4). The data stays excluded from the instance backup
+  (Q2). (Previously: "No map, CSV, image or API export contains
+  firewall-layer data", without the copy-out and link rules.)
 - **No action or approval follows from the layer** *[carried over: this
-  ADR's advisory rule, spec 12 v31-12-05 "no new authority"]*. It is
-  advisory like
+  ADR's advisory rule, spec 12 v31-12-05 "no new authority"]*. Spec 12
+  v31-12-05 words it: the layer "changes nothing in the reachability
+  model, priorities or findings, and adds no read". It is advisory like
   the rest of this ADR and like map data in ADR 0009: nothing on the layer
   starts or prefills an action, permit, approval, proposal, notification
-  or EDL entry. Navigation links to existing views are allowed.
+  or EDL entry. *[derived, open for review]* Navigation links from the
+  layer to existing NOS views are allowed only where NOS builds the link
+  target from its own identifiers (host, asset, endpoint or device ID);
+  no link is built from device text (above). (Previously: "Navigation
+  links to existing views are allowed", without that limit; the spec
+  neither names nor forbids such links, see FW-3.)
 - **Honest scope** *[derived, open for review; the `incomplete` marking
   is carried over from spec 12 v31-12-05]*. The layer says that it shows
   only traffic the firewall logged; in the flat lab network most internal
@@ -776,8 +808,10 @@ In detail:
   text label and not by colour alone. A denied-only key is never drawn
   or described like an established connection, and denied sessions and
   bytes are never added to allowed ones.
-- **Bounded like the map** *[carried over: ADR 0009 D7]*. Layer data in
-  the map model is subject to the
+- **Bounded like the map** *[carried over: ADR 0009 D7; applying the
+  caps to the "Internet/extern" node and to the external-address lists
+  of edge details is derived, open for review, because D7 predates the
+  layer]*. Layer data in the map model is subject to the
   caps of ADR 0009 D7 (per-node edge counts, map API response size; the
   "Internet/extern" node and the external-address lists of edge details
   included). Where a cap cuts layer data, the model and the layer say so
@@ -785,7 +819,10 @@ In detail:
   the per-hour key cap above and its `incomplete` marking stay in force
   beside these caps.
 - Rendering follows ADR 0009 D4 (sandboxed renderer, text only) and
-  spec 09 for every log-derived string *[carried over]*.
+  spec 09 for every log-derived string *[carried over: ADR 0009 D4, spec
+  12 v31-12-05]*. Spec 12 v31-12-05 words it: the layer "renders in the
+  ADR 0009 D4 sandboxed iframe with text set by `fillText` or
+  `textContent`".
 
 **Open questions to the maintainer (round 2, not decided).**
 
@@ -812,9 +849,17 @@ In detail:
   external addresses off their own nodes and neither loosens a
   carried-over rule; which of the two the layer shows is the
   maintainer's choice.
+- **FW-3: navigation links from the layer** (added in ticket ns-tm01g).
+  Spec 12 v31-12-05 forbids a "link from device text" but neither names
+  nor forbids navigation links that NOS builds from its own identifiers
+  (for example from an edge end to the host, asset or endpoint page).
+  This amendment allows only those (see "No action or approval follows
+  from the layer"). Options for the maintainer: (a) keep them as stated;
+  (b) the layer has no links at all. Until answered, an implementation
+  that offers no links satisfies both options.
 
 The spec text of the layer is spec 12 v31-12-05 (spec revision #934);
-it needs a follow-up revision once FW-1 and FW-2 are answered. The
+it needs a follow-up revision once FW-1, FW-2 and FW-3 are answered. The
 implementation tickets follow in a separate ticket; this amendment
 changes no code.
 
@@ -989,10 +1034,13 @@ policy, NAT or management of the firewall.
   "Firewall" under the rules of D5 "Amendment 2026-12-01" (source
   labelled, internal ends only on internal map endpoints, external
   addresses never on nodes of their own, 30-day dataset retention within
-  the ADR 0009 D3 windows, no export, not in the backup, no action or
-  approval; the layer itself is the maintainer's decision, the endpoint
-  rules are derived and open questions FW-1 and FW-2 stay open;
-  previously: "known endpoints plus Internet/extern only"). The
+  the ADR 0009 D3 windows, no export, no copy-out of addresses, no link
+  from device text, not in the backup, no action or approval; the layer
+  itself is the maintainer's decision, the endpoint rules and the
+  navigation-link limit are derived and open questions FW-1, FW-2 and
+  FW-3 stay open; previously: "no export, not in the backup" and "open
+  questions FW-1 and FW-2 stay open"; before that: "known endpoints plus
+  Internet/extern only"). The
   admin-only, export and backup rules of this section apply to it
   unchanged (previously the map overlay carried reachability and
   reputation hits only).
