@@ -234,19 +234,22 @@ on the machine is root over Nebula.
    three containers run, and `docker compose logs executor` shows
    `"locked":true`.
 
-4. **Install the SSH key.** The image contains no `ssh-keygen`. Create
-   the key on the Docker host (section 3.4 explains the requirements) and
-   copy it into the executor's volume with a short-lived helper container
-   that sets the executor's UID and mode:
+4. **Install the SSH keys.** The image contains no `ssh-keygen`. Create
+   both keys (`nebula-default` and `nos-automation`, section 3.4 explains
+   what each is for and the requirements) on the Docker host, with the
+   same passphrase, and copy them into the executor's volume with a
+   short-lived helper container that sets the executor's UID and mode:
 
    ```
    ssh-keygen -t ed25519 -C nebula-default -f ./nebula-default.key
+   ssh-keygen -t ed25519 -C nos-automation -f ./nos-automation.key
    docker run --rm -v nebula_executor-data:/data -v "$PWD:/k:ro" debian:12-slim \
-     install -o 10001 -g 10001 -m 0600 /k/nebula-default.key /data/keys/nebula-default.key
-   shred -u ./nebula-default.key    # the copy in the volume is the one Nebula uses
+     install -o 10001 -g 10001 -m 0600 /k/nebula-default.key /k/nos-automation.key /data/keys/
+   shred -u ./nebula-default.key ./nos-automation.key    # the copies in the volume are the ones Nebula uses
    ```
 
-   Keep `nebula-default.key.pub`; it is the public key. The volume name is
+   Keep `nebula-default.key.pub` and `nos-automation.key.pub`; they are
+   the public keys. The volume name is
    `<project>_executor-data`; the project is `nebula`
    (`docker volume ls` shows it).
 
@@ -272,13 +275,30 @@ Backups of a container install are volume copies (section 12.4);
 The executor logs in to managed hosts with keys in
 `/var/lib/nebula/executor/keys/`, one file per credential reference:
 `<ref>.key`, where the reference is lowercase letters, digits, `_` and
-`-`. The default reference is `nebula-default`. Create it as the executor
-user, with the long passphrase from your password manager:
+`-`. Two references have a fixed purpose:
+
+| File | Reference | Used for |
+|---|---|---|
+| `nebula-default.key` | `nebula-default` | The default key for enrolling and running actions on existing hosts (sections 7.1 and 7.4). |
+| `nos-automation.key` | `nos-automation` | The NOS automation key of guest provisioning: the deploy wizard has its public key installed into every new guest and enrolls the guest with it. The executor accepts no other reference for provisioning ([Proxmox guide](../operator/proxmox.md#nos-automation-key-guest-provisioning)). |
+
+`setup-nebula.sh` creates both and keeps a file that already exists.
+After `install.sh` or a manual install, create them as the executor user,
+with the same long passphrase from your password manager for both. If a
+file already exists, skip its command (`ssh-keygen` would ask to
+overwrite it):
 
 ```
 sudo -u nebula-executor ssh-keygen -t ed25519 -C nebula-default \
   -f /var/lib/nebula/executor/keys/nebula-default.key
+sudo -u nebula-executor ssh-keygen -t ed25519 -C nos-automation \
+  -f /var/lib/nebula/executor/keys/nos-automation.key
 ```
+
+When `nos-automation.key` is missing, the deploy wizard refuses a new
+deployment with "the executor's keyring has no NOS automation key
+nos-automation.key". Create the key as above, with the passphrase of the
+existing keys, and run `nebula unlock` again.
 
 The executor refuses a key that does not meet these rules:
 

@@ -17,9 +17,15 @@ sudo install -m 0644 deploy/systemd/nebula-executor.service /etc/systemd/system/
 sudoedit /etc/systemd/system/nebula-executor.service   # -admin-users, -rp-id, -origin
 sudo systemctl daemon-reload && sudo systemctl enable --now nebula-executor
 
-# Key for the managed hosts, passphrase from your password manager:
+# Keys for the managed hosts, both with the same passphrase from your
+# password manager (nebula unlock opens all keys with one passphrase):
+# nebula-default enrolls existing hosts, nos-automation is the key guest
+# provisioning installs into new guests (the executor accepts no other
+# ref for that). Skip a key whose file already exists.
 sudo -u nebula-executor ssh-keygen -t ed25519 -C nebula-default \
   -f /var/lib/nebula/executor/keys/nebula-default.key
+sudo -u nebula-executor ssh-keygen -t ed25519 -C nos-automation \
+  -f /var/lib/nebula/executor/keys/nos-automation.key
 
 nebula status
 nebula unlock
