@@ -1,7 +1,27 @@
 # ADR 0009: Traffic map, observed endpoints and software symbols
 
-Status: proposed, 2026-11-04. Awaiting the maintainer's decision on the open
-questions below; do not merge before that discussion.
+Status: proposed, 2026-11-04; the Firewall layer itself decided
+2026-12-01 (maintainer decision recorded in ADR 0012 D5 "Amendment
+2026-12-01"; only that a separate, switchable "Firewall" layer exists is
+decided, its detail rules are carried over or derived there and open
+questions FW-1 and FW-2 stay open; previously: "the Firewall layer
+paragraph of D1" decided as a whole). Awaiting the maintainer's decision
+on the open questions below; do not merge before that discussion.
+
+History:
+
+- 2026-11-04: first draft, status proposed.
+- amended 2026-12-01: the hourly firewall log aggregates of ADR 0012 D5
+  may appear as a separate, switchable, admin-only "Firewall" layer
+  (D1 "Firewall layer"), not a fourth tier, with the ADR 0012 D5
+  retention, no export and no backup (previously the traffic map had no
+  firewall-log data). Recorded 2026-12-02 (ticket ns-tm01). Status
+  otherwise unchanged (previously: proposed, 2026-11-04).
+- 2026-12-02, review fix round 2 (ticket ns-tm01f2): the status names
+  only the layer itself as decided; D1 states that external addresses
+  never attach to an observed endpoint and that the layer uses the D3
+  windows; D3, D7 and the privacy item refer to the layer's 30-day
+  exception (previously stated in D1 only). No new decision.
 
 ## Context
 
@@ -57,6 +77,24 @@ it renders 100 hosts (172 nodes, 575 flows, 738 beams, 1,224 particles) at
 Active scanning stays the existing approved discovery job (Nmap). The traffic
 map never triggers scans on its own.
 
+**Firewall layer (added 2026-12-01; the layer itself is the maintainer's
+decision, the rules below are carried over or derived in ADR 0012).** The
+hourly firewall log aggregates of
+[ADR 0012](0012-network-security-advisor.md) D5 may appear as a separate,
+switchable, admin-only layer "Firewall". They are not a fourth tier: they
+are not merged into the flows of D3, not stored in the traffic store and
+create no observed endpoints (D2). The rules are those of ADR 0012 D5
+"Amendment 2026-12-01" and D8: source always labelled "Firewall";
+internal ends only on internal managed hosts, IPAM assets or observed
+endpoints; external addresses always fold into one collective node
+"Internet/extern", even when an observed endpoint of D2 carries the same
+address (derived, open for review; previously: "edges only between known
+map endpoints", which included external observed endpoints); the windows
+of D3 (no `30d` window) over the dataset's 30-day retention and prefix
+reduction; no export, not in the backup; no action or permit follows
+from the layer. How older internal log addresses are matched to
+endpoints is open (ADR 0012 FW-1).
+
 ### D2: Observed endpoints are facts, not inventory
 
 Every neighbor or peer seen in tier 1–3 becomes an **observed endpoint**
@@ -78,7 +116,9 @@ from this ADR creates placements, assets or hosts by inference.
   resets and vanished sockets handled); snapshot volumes are a lower bound and
   are labeled as such. UDP volumes exist only with the sensor tier.
 - **Retention is 21 days**, pruned hourly. Admins may shorten it; a longer
-  retention needs a new decision.
+  retention needs a new decision. This covers the flows of this ADR; the
+  separate firewall log dataset shown by the D1 Firewall layer keeps its
+  own 30 days (ADR 0012 D5, Q2) and is not stored here.
 - **Top connections:** per node, the five largest flows by inbound plus
   outbound bytes in the selected window (1 h, 24 h, 7 d, 21 d). The overview
   shows the union of all per-node top-5 sets, so small devices keep their
@@ -172,7 +212,10 @@ from this ADR creates placements, assets or hosts by inference.
 ### D7: Privacy and bounds
 
 The map stores metadata only. DNS names from the sensor tier are off by
-default (they reveal browsing; open question Q5). Retention is 21 days.
+default (they reveal browsing; open question Q5). Retention is 21 days
+(flows, D3; the D1 Firewall layer shows the separate ADR 0012 D5 dataset
+with its 30 days and prefix reduction, admin-only, within the D3
+windows).
 Per-host observation counts, per-node flow counts and the map API response
 size are capped; a truncated model says so instead of silently dropping data.
 
@@ -208,6 +251,9 @@ size are capped; a truncated model says so instead of silently dropping data.
   hourly; the browser draws a bounded, server-computed model.
 - **Privacy:** a communication history is personal data in many homes;
   metadata only, 21-day retention, DNS names off by default, no export.
+  The D1 Firewall layer adds no exception to "no export"; its data keeps
+  the 30-day retention and prefix reduction of ADR 0012 D5, admin-only,
+  excluded from the backup.
 
 ## Required specification changes
 
