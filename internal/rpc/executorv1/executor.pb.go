@@ -29789,18 +29789,22 @@ func (x *CompareBaselineListHeader) GetMountCount() uint32 {
 // One baseline record in its stored form (ADR 0015 D6 record fields,
 // content hashes keyed except on the plain-hash allowlist).
 type BaselineListEntry struct {
-	state      protoimpl.MessageState `protogen:"open.v1"`
-	Path       []byte                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
-	Type       BaselineEntryType      `protobuf:"varint,2,opt,name=type,proto3,enum=nebula.executor.v1.BaselineEntryType" json:"type,omitempty"`
-	Size       int64                  `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
-	Mode       uint32                 `protobuf:"varint,4,opt,name=mode,proto3" json:"mode,omitempty"`
-	Uid        uint32                 `protobuf:"varint,5,opt,name=uid,proto3" json:"uid,omitempty"`
-	Gid        uint32                 `protobuf:"varint,6,opt,name=gid,proto3" json:"gid,omitempty"`
-	Inode      uint64                 `protobuf:"varint,7,opt,name=inode,proto3" json:"inode,omitempty"`
-	Mtime      int64                  `protobuf:"varint,8,opt,name=mtime,proto3" json:"mtime,omitempty"`
-	Ctime      int64                  `protobuf:"varint,9,opt,name=ctime,proto3" json:"ctime,omitempty"`
-	HashKind   BaselineHashKind       `protobuf:"varint,10,opt,name=hash_kind,json=hashKind,proto3,enum=nebula.executor.v1.BaselineHashKind" json:"hash_kind,omitempty"`
-	HashSecret bool                   `protobuf:"varint,11,opt,name=hash_secret,json=hashSecret,proto3" json:"hash_secret,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Path     []byte                 `protobuf:"bytes,1,opt,name=path,proto3" json:"path,omitempty"`
+	Type     BaselineEntryType      `protobuf:"varint,2,opt,name=type,proto3,enum=nebula.executor.v1.BaselineEntryType" json:"type,omitempty"`
+	Size     int64                  `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
+	Mode     uint32                 `protobuf:"varint,4,opt,name=mode,proto3" json:"mode,omitempty"`
+	Uid      uint32                 `protobuf:"varint,5,opt,name=uid,proto3" json:"uid,omitempty"`
+	Gid      uint32                 `protobuf:"varint,6,opt,name=gid,proto3" json:"gid,omitempty"`
+	Inode    uint64                 `protobuf:"varint,7,opt,name=inode,proto3" json:"inode,omitempty"`
+	Mtime    int64                  `protobuf:"varint,8,opt,name=mtime,proto3" json:"mtime,omitempty"`
+	Ctime    int64                  `protobuf:"varint,9,opt,name=ctime,proto3" json:"ctime,omitempty"`
+	HashKind BaselineHashKind       `protobuf:"varint,10,opt,name=hash_kind,json=hashKind,proto3,enum=nebula.executor.v1.BaselineHashKind" json:"hash_kind,omitempty"`
+	// The path is a named secret-bearing path of ADR 0015 D6 (fixed path
+	// list, fimscan.SecretPath): its hash is keyed and only "content
+	// changed" is shown. A classification of the path, no secret material
+	// (renamed from hash_secret; same field number and type).
+	SecretBearingPath bool `protobuf:"varint,11,opt,name=secret_bearing_path,json=secretBearingPath,proto3" json:"secret_bearing_path,omitempty"`
 	// 32 bytes when hash_kind is not NONE, empty otherwise.
 	HashSum []byte `protobuf:"bytes,12,opt,name=hash_sum,json=hashSum,proto3" json:"hash_sum,omitempty"`
 	// Symlink target; empty for every other type.
@@ -29909,9 +29913,9 @@ func (x *BaselineListEntry) GetHashKind() BaselineHashKind {
 	return BaselineHashKind_BASELINE_HASH_KIND_UNSPECIFIED
 }
 
-func (x *BaselineListEntry) GetHashSecret() bool {
+func (x *BaselineListEntry) GetSecretBearingPath() bool {
 	if x != nil {
-		return x.HashSecret
+		return x.SecretBearingPath
 	}
 	return false
 }
@@ -32883,7 +32887,7 @@ const file_nebula_executor_v1_executor_proto_rawDesc = "" +
 	"\ventry_count\x18\x03 \x01(\rR\n" +
 	"entryCount\x12\x1f\n" +
 	"\vmount_count\x18\x04 \x01(\rR\n" +
-	"mountCount\"\x83\x03\n" +
+	"mountCount\"\x92\x03\n" +
 	"\x11BaselineListEntry\x12\x12\n" +
 	"\x04path\x18\x01 \x01(\fR\x04path\x129\n" +
 	"\x04type\x18\x02 \x01(\x0e2%.nebula.executor.v1.BaselineEntryTypeR\x04type\x12\x12\n" +
@@ -32895,9 +32899,8 @@ const file_nebula_executor_v1_executor_proto_rawDesc = "" +
 	"\x05mtime\x18\b \x01(\x03R\x05mtime\x12\x14\n" +
 	"\x05ctime\x18\t \x01(\x03R\x05ctime\x12A\n" +
 	"\thash_kind\x18\n" +
-	" \x01(\x0e2$.nebula.executor.v1.BaselineHashKindR\bhashKind\x12\x1f\n" +
-	"\vhash_secret\x18\v \x01(\bR\n" +
-	"hashSecret\x12\x19\n" +
+	" \x01(\x0e2$.nebula.executor.v1.BaselineHashKindR\bhashKind\x12.\n" +
+	"\x13secret_bearing_path\x18\v \x01(\bR\x11secretBearingPath\x12\x19\n" +
 	"\bhash_sum\x18\f \x01(\fR\ahashSum\x12\x12\n" +
 	"\x04link\x18\r \x01(\fR\x04link\"@\n" +
 	"\x11BaselineListMount\x12\x12\n" +

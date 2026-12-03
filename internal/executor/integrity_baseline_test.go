@@ -41,7 +41,7 @@ func approvedList() (*pb.CompareBaselineListRequest, []*pb.CompareBaselineListRe
 			Inode: 3, Mtime: 1700000000, Ctime: 1700000000,
 			HashKind: pb.BaselineHashKind_BASELINE_HASH_KIND_KEYED, HashSum: sum("passwd")},
 		{Path: []byte("/etc/shadow"), Type: pb.BaselineEntryType_BASELINE_ENTRY_TYPE_FILE, Size: 900, Mode: 0o640,
-			Gid: 42, Inode: 4, HashKind: pb.BaselineHashKind_BASELINE_HASH_KIND_KEYED, HashSecret: true, HashSum: sum("shadow")},
+			Gid: 42, Inode: 4, HashKind: pb.BaselineHashKind_BASELINE_HASH_KIND_KEYED, SecretBearingPath: true, HashSum: sum("shadow")},
 		{Path: []byte("/etc/localtime"), Type: pb.BaselineEntryType_BASELINE_ENTRY_TYPE_SYMLINK, Mode: 0o777, Inode: 5,
 			HashKind: pb.BaselineHashKind_BASELINE_HASH_KIND_NONE, Link: []byte("/usr/share/zoneinfo/UTC")},
 	}
@@ -70,7 +70,7 @@ func digestOfChunks(t *testing.T, header *pb.CompareBaselineListRequest, body []
 			r := fimscan.Record{Path: e.GetPath(), Type: fimscan.Type(e.GetType()), Size: e.GetSize(), Mode: e.GetMode(),
 				UID: e.GetUid(), GID: e.GetGid(), Inode: e.GetInode(), Mtime: e.GetMtime(), Ctime: e.GetCtime()}
 			r.Hash.Kind = fimscan.HashKind(e.GetHashKind() - 1)
-			r.Hash.Secret = e.GetHashSecret()
+			r.Hash.Secret = e.GetSecretBearingPath()
 			copy(r.Hash.Sum[:], e.GetHashSum())
 			if len(e.GetLink()) > 0 {
 				r.Link = e.GetLink()
@@ -179,7 +179,7 @@ func TestRewrittenBaselineListIsTamper(t *testing.T) {
 		"mode":         func(b []*pb.CompareBaselineListRequest) { b[0].Entries[1].Mode = 0o4755 },
 		"owner":        func(b []*pb.CompareBaselineListRequest) { b[1].Entries[0].Uid = 1000 },
 		"link target":  func(b []*pb.CompareBaselineListRequest) { b[1].Entries[1].Link = []byte("/tmp/evil") },
-		"secret flag":  func(b []*pb.CompareBaselineListRequest) { b[1].Entries[0].HashSecret = false },
+		"secret flag":  func(b []*pb.CompareBaselineListRequest) { b[1].Entries[0].SecretBearingPath = false },
 		"mount fstype": func(b []*pb.CompareBaselineListRequest) { b[1].Mounts[0].FsType = "ext4" },
 		"entry removed": func(b []*pb.CompareBaselineListRequest) {
 			b[0].Entries = b[0].Entries[:1]

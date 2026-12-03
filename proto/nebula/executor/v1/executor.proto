@@ -4538,7 +4538,11 @@ message BaselineListEntry {
   int64 mtime = 8;
   int64 ctime = 9;
   BaselineHashKind hash_kind = 10;
-  bool hash_secret = 11;
+  // The path is a named secret-bearing path of ADR 0015 D6 (fixed path
+  // list, fimscan.SecretPath): its hash is keyed and only "content
+  // changed" is shown. A classification of the path, no secret material
+  // (renamed from hash_secret; same field number and type).
+  bool secret_bearing_path = 11;
   // 32 bytes when hash_kind is not NONE, empty otherwise.
   bytes hash_sum = 12;
   // Symlink target; empty for every other type.
