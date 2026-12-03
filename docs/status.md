@@ -1,6 +1,6 @@
 # Project status
 
-Last updated 2026-12-02 (evening; previously 2026-12-01 evening)
+Last updated 2026-12-03 (evening; previously 2026-12-02 evening)
 
 This page is the short, frequently updated view of where Nebula Operation Station stands. The
 [README roadmap](../README.md#roadmap) gives the area overview; the ADRs in [docs/adr](adr/) hold
@@ -13,42 +13,43 @@ the decisions, and [docs/implementation](implementation/) the per-area plans.
 | Release 0.9 (milestones 0–10) | – | code complete; release draft v0.9.0-beta.1 prepared on 2026-11-04, not yet published; running in the reference lab since then, formal integration run on clean VMs pending |
 | Proxmox VE phase 1 / phase 2 | [0006](adr/0006-proxmox-integration.md) | phase 1 wired; PVE inventory retention runs beside the spool import (#786); collector call timeout covers the read budget (#794); phase 2 guest power and snapshot controls wired in nebula-server; backup, migration and node reboot executor code only, no RPC |
 | Approval ergonomics | [0007](adr/0007-approval-ergonomics.md) | merged; reject pending proposals complete (#687, #753, #755); read grants with network device targets compare those targets (#795) and need CLI approval in every mode (#813, rule A1-0b) |
-| Guest provisioning | [0008](adr/0008-guest-provisioning.md) | image preparation available: amendment 2 (PV-03j, #871) and the PV-03 chain merged (PV-03a–i: #891, #900–#902, #905, #907, #908, #910, #912, #915); the Images page under `/deploy/images` prepares a template with HIGH approval, and the wizard provisions from the prepared records; **chain pi 13/14 plus follow-ups:** the maintainer decided the PVE privileges for image preparation (2026-11-29); local image RPCs stay integrity-locked (#914, pi04g); spec 06 image preparation extension for the PVE action token, narrowly scoped and off by default (#920); per-remote opt-in in executor and CLI in review (#924, pi14t, protected); pi14 (end-to-end acceptance) waits behind it; preset host keys (amendment 1) still proposed (previously: "pi14 blocked on PVE privileges") |
-| Traffic map | [0009](adr/0009-traffic-map.md) | proposed; API and pages mounted in nebula-server; end-to-end test from real `net.facts` output to the map API (#798) |
-| Network devices | [0010](adr/0010-network-devices.md) | accepted; read chain nx complete (11/11): device importer and device pages mounted in nebula-server (#878), end-to-end test (#886); the executor `ReadNetworkDevice` RPC itself still answers `Unimplemented` (ND-14); **chain nd23:** PAN-OS device reads (zones, objects, rules, NAT, hit counts) in review (#935, nd23af2, protected); NAT fail-closed follow-up nd23ag and CBS switch reads nd23b queued |
-| Vulnerability management | [0011](adr/0011-vulnerability-management.md) | accepted; package inventory stored on the server and exported (`vuln-inventory-v1`); chains iv (12/12) and img (9/9) complete; host criticality used in the vulnerability tier (#889) and in the ops finding score (#899, uf17g); **security key chain va complete (6/6)**: maintainer decisions accepted with a login assertion bound to the decision digest (#903), human states re-checked in every sweep and mark resets notified (#909), basis errors count as unknown unless they are a named transient error (#916), admin guide updated (#913), end-to-end test over real HTTP with a real executor and a virtual security key (#917); reference lab still needs an approved `package.list_installed` read lease (0 subjects) and an upgrade for image package reads |
-| Network security advisor | [0012](adr/0012-network-security-advisor.md) | accepted; pure libraries merged, none imported by nebula-server (not wired); **chain ns (firewall logs):** spec revision for ADR 0012 (log aggregates, retention, methods, scopes) in review (#934, ns02f2, protected `docs/spec/`, review verdict CHANGES); budgets follow-up ns02g, typed log reads ns12, collector and store ns13 and the traffic-map layer (ns-tm01/02) queued |
+| Guest provisioning | [0008](adr/0008-guest-provisioning.md) | image preparation available; **chain pi complete (14/14):** per-remote opt-in for the image preparation extension (#924, pi14t) and the end-to-end test from the Images page through a real executor to a PVE fake and provisioning in the wizard (#942, pi14); follow-ups: the wizard uses the executor's automation credential ref `nos-automation` and the installers create its key (#949, pi15), the Images page answers 503 with a retry hint when PVE cannot read the template config (#951, pi15b); pi16 (per-remote permission profile for guest provisioning) queued; preset host keys (amendment 1) still proposed (previously: "#924 in review, pi14 queued") |
+| Traffic map | [0009](adr/0009-traffic-map.md) | proposed; API and pages mounted in nebula-server; end-to-end test from real `net.facts` output to the map API (#798); ADR 0012/0009 amendment for firewall log aggregates as an optional layer merged (#939, export limits #944) |
+| Network devices | [0010](adr/0010-network-devices.md) | accepted; read chain nx complete (11/11); **chain nd23 2/3:** the executor now serves PAN-OS device reads (zones, objects, rules, NAT, hit counts; #935) and NAT rules fail closed on unmapped elements (#943); CBS switch reads in review (#950, nd23b, protected); until then CBS device reads still answer `Unimplemented` (previously: "#935 in review") |
+| Vulnerability management | [0011](adr/0011-vulnerability-management.md) | accepted; package inventory stored on the server and exported (`vuln-inventory-v1`); chains iv (12/12), img (9/9) and va (6/6) complete; host criticality in the vulnerability tier (#889) and the ops finding score (#899); reference lab still needs an approved `package.list_installed` read lease (0 subjects) and an upgrade for image package reads |
+| Network security advisor | [0012](adr/0012-network-security-advisor.md) | accepted; pure libraries merged, none imported by nebula-server (not wired); **chain ns (firewall logs):** spec revision for log aggregates, retention, methods and scopes merged (#934), with budgets, endpoint retention and memory bound (#940) and reputation link caps and truncated restart (#945); follow-up ns02e (origin snapshot per hit and feed) in review (#947, protected), waits for a maintainer decision; ns12 and ns13 queued (previously: "#934 in review") |
 | One-step enrollment | [0013](adr/0013-one-step-enrollment.md) | accepted; dialog switched on in nebula-server (#782, #785); public `GET /enroll/<offer-id>` route outside the session gate (#841, ADR 0013 D7); NetBird option still open |
 | Help assistant | [0014](adr/0014-help-assistant.md) | accepted; AS-09 libraries merged, service and wiring open |
-| Integrity monitoring | [0015](adr/0015-integrity-monitoring.md) | accepted; I1/I2 wiring decided 2026-11-21; **chain fi 7/15 plus follow-ups**: `fim.scan` limits, catalog and result limit (#870, #881, #879); `fim.scan` from a read lease as a durable job (#884); proposed and run through read leases (#896, #904); `/integrity/status` with two labelled sources (#893); notification gate wired to the notifier (#906); the read-lease page offers `fim.scan` with a required mode (#919, fi05h); D6 installation key in the vault and per-host `k_host` via HKDF (#921); fi06 (`fim.scan` result intake, #923, protected) in a fix round; fi09–fi15 wait behind it (previously: "fi06 on hold for a maintainer decision") |
+| Integrity monitoring | [0015](adr/0015-integrity-monitoring.md) | accepted; **chain fi 8/15:** the executor parses each `fim.scan` result and retains the validated records of the latest complete run per host (#923, fi06, ADR 0015 D7); fi09 (executor RPCs for the I2 baseline proposal and approval) running after the maintainer decision on the ND-21 exception for the admin-only approval; fi10–fi15 queued behind it (previously: "fi06 in a fix round") |
 | Ops agent | [0016](adr/0016-ops-agent.md) | accepted; implementation chain (27/27) and live chain uh (11/11) complete and wired (#880, #883, #887, #894, #895) |
-| Web UI look and tables (chain nl) | – | **chain nl complete (6/6):** Nebula theme, page headers and button levels, grouped sidebar navigation, one filter bar (#926, #928, #929, #931); per-user table layout stored on the server (#933) and column menu, resize, reorder, density and auto-hide for all tables (#937) |
-| Read lease mismatch notice (ls01) | – | refused read lease runs (`artifact_mismatch`) shown in the UI with a Refresh offer; executions back off and throttle their logs (#936) |
+| Web UI look and tables (chain nl) | – | complete (6/6): theme, page headers, sidebar navigation, filter bar, per-user table layout, column menu (#926, #928, #929, #931, #933, #937) |
+| Read lease mismatch notice (ls01) | – | refused read lease runs (`artifact_mismatch`) shown in the UI with a Refresh offer (#936) |
 | Quickstart TLS | – | `setup-nebula.sh` can use an operator-provided certificate instead of Caddy's internal CA (#927) |
-| Segment watch and management address directory | 0017 (proposed, #922) | ADR proposed (new devices per segment, management address directory); waits for maintainer review; follow-up sw01g queued |
+| Segment watch and management address directory | [0017](adr/0017-segment-watch.md) (proposed) | ADR merged as proposed (#922) with limits for the directory seen table (#941) and the baseline share across re-baselines (#946); not implemented; follow-up sw01e (count the baseline share by creating source, maintainer decision) in review (#948, protected) (previously: "ADR in review (#922)") |
 
-### Landed since the last update (3 PRs, 2026-12-01 18:59 to 2026-12-02 13:03 UTC)
+### Landed since the last update (15 PRs, 2026-12-02 13:03 to 2026-12-03 15:53 UTC)
 
-- **Web UI (chain nl, complete 6/6):** per-user table layout stored on the server: columns,
-  order, widths, density (#933, nl05a); column menu, resize, reorder, density and auto-hide for
-  all NOS tables (#937, nl05b with fix round nl05bf1).
-- **Read leases:** a run refused because the lease no longer matches its action
-  (`artifact_mismatch`) is shown with a Refresh offer; refused runs back off and throttle their
-  logs (#936, ls01).
-- **New PRs in review:** PAN-OS device reads for ND-14 (#935, nd23af2) and the spec revision for
-  ADR 0012 firewall logs (#934, ns02f2); both protected.
-- No change in the pi, fi and sw chains: #924, #923 and #922 still wait (see below).
+- **Guest provisioning (pi, complete 14/14):** per-remote opt-in for the image preparation
+  extension in executor and CLI (#924); end-to-end test of image preparation and provisioning
+  (#942); automation credential ref `nos-automation` in wizard and installers, PV-03h runs end to
+  end (#949); Images page 503 with a retry hint when PVE cannot read the template config (#951).
+- **Network devices (nd23):** PAN-OS device reads for ND-14 (#935); NAT rules fail closed on
+  unmapped elements (#943).
+- **Integrity monitoring (fi):** `fim.scan` result intake in the executor (#923, fi06).
+- **Firewall logs (ns, ns-tm):** spec revision for ADR 0012 (#934) with follow-ups #940 and #945;
+  ADR 0012/0009 amendment for the firewall layer on the traffic map (#939) and its export limits
+  (#944).
+- **Segment watch:** ADR 0017 merged as proposed (#922), follow-ups #941 and #946.
 
 ### Landed in the last 7 days
 
-Merged per day (UTC): 16 (11-26), 12 (11-27), 7 (11-28), 1 (11-29), 4 (11-30), 6 (12-01), 3
-(12-02, until 13:03). Main themes: image preparation (ADR 0008 PV-03) available in the UI and its
-PVE privileges decided; integrity check wiring (ADR 0015) with the D6 installation key; maintainer
-decisions with a security key assertion complete (ADR 0011 Q4); web UI redesign complete (theme,
-navigation, filter bar, per-user table layout); quickstart with an operator-provided certificate;
-first PAN-OS device reads and the firewall log spec in review.
+Merged per day (UTC): 12 (11-27), 7 (11-28), 1 (11-29), 4 (11-30), 6 (12-01), 8 (12-02), 11
+(12-03, until 15:53). Main themes: image preparation complete end to end (ADR 0008 PV-03, chain
+pi); integrity check wiring with the D6 installation key and `fim.scan` result intake (ADR 0015);
+first executor device reads for PAN-OS (ADR 0010 ND-14); firewall log spec and traffic-map
+amendment (ADR 0012/0009); ADR 0017 proposed; web UI redesign complete.
 
-## Wired in nebula-server (re-checked 2026-11-21 evening; network devices and ops agent re-checked 2026-11-26; integrity status and image RPCs 2026-11-27; vulnerability decisions 2026-11-28)
+## Wired in nebula-server (updated from merged PRs 2026-12-03; re-checked 2026-11-21 evening; network devices and ops agent re-checked 2026-11-26; integrity status and image RPCs 2026-11-27; vulnerability decisions 2026-11-28)
 
 "Merged" in the table above means code is on `main`, not that the server uses it. Per area:
 
@@ -61,13 +62,13 @@ first PAN-OS device reads and the firewall log spec in review.
 | Attack paths (vulnerability management) | yes: pages mounted; paths computed from stored data every 15 minutes (#849, ADR 0011 D10); rendering not checked in a browser | `cmd/nebula-server/attackpaths.go`, `cmd/nebula-server/attackpaths_source.go` |
 | Vulnerability inventory export | yes: served from the stored package inventory (#792) | PR #792 |
 | Vulnerability maintainer decisions | yes: accepted with a login assertion bound to the decision digest (#903); human states re-checked in every sweep (#909, #916); end-to-end test over real HTTP (#917) | `cmd/nebula-server/vuln.go`, PR #917 |
-| Network devices (import and device pages) | yes: spool importer started as a server background run and device and PAN-OS firewall pages mounted (#878); end-to-end test (#886). The executor device read RPC still answers `Unimplemented` (ND-14); the decided read path is the collector spool (variant 1) | `cmd/nebula-server/netdev.go` (`startNetDevImport`, `mountNetDevPages`), `internal/executor/netdev_read.go:112` |
+| Network devices (import and device pages) | yes: spool importer started as a server background run and device and PAN-OS firewall pages mounted (#878); end-to-end test (#886). The executor device read RPC serves PAN-OS reads since #935 and #943 (ND-14); CBS reads are in review (#950); the decided read path is the collector spool (variant 1) | `cmd/nebula-server/netdev.go` (`startNetDevImport`, `mountNetDevPages`), `internal/executor/netdev_read.go:112` |
 | Network security advisor (netreach, netadvisor, edl, reputation) | no: libraries exist, nothing outside their own packages imports them | `internal/netadvisor/`, `internal/edl/`, `internal/reputation/` |
 | One-step enrollment | yes, the dialog: `Enroll: exec`, and `lazyExecutor` implements `ui.EnrollOffers` (#785); the executor installs the loaded configuration (#782); the public `GET /enroll/<offer-id>` route sits outside the session gate (#841). The NetBird option still waits for EN-16g | `cmd/nebula-server/main.go`, `cmd/nebula-server/executor_onestep.go` |
 | Help assistant | panel routes mounted; the `internal/helpassist` libraries are not imported | `internal/web/ui/assistant.go`, `internal/web/ui/ui.go` |
 | Ops agent | yes: API wired; projection gets stored findings (#883) and listeners from stored socket facts (#880); Ops tab set (`o.AssistantOps`, #887); end-to-end test (#895) | `cmd/nebula-server/ops_assistant.go` (`wireOpsAssistant`), `cmd/nebula-server/main.go:672` |
-| Integrity monitoring | partly: the server self-check (I1) runs at start and on an interval and serves `/integrity/status` with the executor status labelled by source (#893); `fim.scan` is proposed and run through read leases (#896); the notification gate is wired to the notifier (#906). the D6 installation key is merged (#921); `fim.scan` result parsing is in review (#923) | `cmd/nebula-server/integrity.go` |
-| Image preparation (PV-03) | yes: the Images page (`/deploy/images`) proposes, approves and runs preparations, and the wizard offers the prepared records; server forwarding (#910, PV-03g) and the Images page (#912, PV-03h) merged; the image preparation token extension is merged, off by default (#920); the per-remote opt-in is in review (#924, pi14t) | `cmd/nebula-server/executor.go` (`ProposePVEImagePrepare`, `CommitPVEImagePrepare`, `ListPVEImages`), `internal/web/ui/deploy_images.go` |
+| Integrity monitoring | partly: the server self-check (I1) runs at start and on an interval and serves `/integrity/status` with the executor status labelled by source (#893); `fim.scan` is proposed and run through read leases (#896); the notification gate is wired to the notifier (#906). the D6 installation key is merged (#921); the executor parses and retains `fim.scan` results (#923); the baseline proposal and approval (fi09–fi14) are open | `cmd/nebula-server/integrity.go` |
+| Image preparation (PV-03) | yes: the Images page (`/deploy/images`) proposes, approves and runs preparations, and the wizard offers the prepared records; server forwarding (#910, PV-03g) and the Images page (#912, PV-03h) merged; the image preparation token extension is merged, off by default (#920); the per-remote opt-in is merged (#924) and the chain has an end-to-end test (#942) | `cmd/nebula-server/executor.go` (`ProposePVEImagePrepare`, `CommitPVEImagePrepare`, `ListPVEImages`), `internal/web/ui/deploy_images.go` |
 
 Not re-checked in this pass: release 0.9, approval ergonomics. The
 [wiring audit](implementation/wiring-audit.md) (2026-11-21) still lists the network device pages
@@ -77,59 +78,53 @@ and the Ops tab as gaps; both are closed since #878 and #887.
 
 | Chain | Topic | Progress | Running now |
 | --- | --- | --- | --- |
-| pi | Image preparation wiring (ADR 0008 PV-03) | 13/14 | pi01–pi13 merged plus follow-ups pi04g (#914) and pi14s (#920); pi14t (#924, protected) waits for the maintainer; pi14 queued behind it |
-| fi | Integrity check wiring (ADR 0015 I1/I2) | 7/15 | fi01–fi05, fi07, fi08 merged plus fi05g (#904), fi05h (#919) and the D6 key (#921); fi06 (#923) has review findings, fix round fi06f1 queued behind pi14t (path conflict: both add executor migration 0030); fi09–fi15 queued |
-| nd23 | Network device reads in the executor (ADR 0010 ND-14 device I/O) | 0/3 | nd23a PAN-OS reads in PR #935 (round 2, local review APPROVE with one MEDIUM: NAT rules not fail-closed); nd23ag (NAT fail-closed) and nd23b (CBS switch reads) queued behind it |
-| ns | Firewall logs (ADR 0012 NS-02, NS-12, NS-13) | 0/4 | ns02 spec revision in PR #934 (round 2, local review CHANGES: executor memory budget, endpoint retention 30 vs 21 days, missing D8 budgets); ns02g, ns12, ns13 queued |
-| ns-tm | Firewall layer on the traffic map (ADR 0012/0009 amendment) | 0/2 | ns-tm01 (ADR amendment) waits for a path conflict with sw01f2; ns-tm02 after ns13 |
-| sw | Segment watch (ADR 0017, proposed) | ADR in review | sw01 (#922, protected `docs/adr/`) waits for the maintainer; sw01g queued |
-| nl | Web UI look and tables | complete (6/6) | #926, #928, #929, #931, #933, #937 |
-| ls | Read lease mismatch notice | complete (1/1) | #936 |
-| va / uf / nx / uh / iv / img / ug / vf | earlier chains | complete | see changelog |
+| fi | Integrity check wiring (ADR 0015 I1/I2) | 8/15 | fi01–fi08 merged plus follow-ups (#904, #919, #921); fi09 (I2 baseline proposal and approval RPCs) running; fi10–fi15 queued behind it |
+| nd23 | Network device reads in the executor (ADR 0010 ND-14 device I/O) | 2/3 | PAN-OS reads (#935) and NAT fail-closed (#943) merged; nd23b CBS switch reads in PR #950 (local review APPROVE, protected `test/security/`), waits for the maintainer merge |
+| ns | Firewall logs (ADR 0012 NS-02, NS-12, NS-13) | 2/4 | ns02 (#934) and ns02g (#940, plus #945) merged; ns02e in PR #947 (round 5, CI green, open MEDIUM findings tied to a maintainer question); ns12 (typed PAN-OS log reads) waits for a path conflict with fi09, ns13 after ns12 |
+| ns-tm | Firewall layer on the traffic map (ADR 0012/0009 amendment) | 1/2 | ns-tm01 merged (#939, #944); ns-tm02 (toggle, admin-only) after ns13 |
+| sw | Segment watch (ADR 0017, proposed) | ADR merged as proposed | #922, #941, #946 merged; sw01e in PR #948 (one MEDIUM), round 2 sw01ef2 queued behind #947 (path conflict on `docs/threat-model.md`) |
+| pi | Image preparation and guest provisioning (ADR 0008) | complete (14/14) | follow-ups pi15 (#949) and pi15b (#951) merged; pi16 (permission profile for guest provisioning) queued, path conflict with fi09 |
+| nl / ls / va / uf / nx / uh / iv / img / ug / vf | earlier chains | complete | see changelog |
 
-Nothing is running in the autopilot right now: four chains wait on protected PRs (#922, #924,
-#934, #935), 17 tickets are queued behind them.
+Autopilot: one agent running (fi09), 11 tickets queued, two PRs open (#947, #950).
 
 ## Next
 
-- **Image preparation (pi):** merge #924 (per-remote opt-in), then pi14 (end-to-end acceptance).
-- **Integrity check (fi, 7/15):** after #924, fi06f1 fixes the #923 findings on top of the new
-  migration numbering; fi09–fi15 follow fi06.
-- **Network device reads (nd23):** after #935, nd23ag makes PAN-OS NAT rules fail closed on
-  unmapped elements, then nd23b adds CBS switch reads; ns12 also waits for #935.
-- **Firewall logs (ns):** after #934, ns02g (budgets, endpoint retention, memory bound), then
-  ns12 (typed PAN-OS log reads) and ns13 (collector schedule, 30-day aggregates); ns-tm02 adds
-  the traffic-map layer.
-- **Segment watch (ADR 0017):** sw01g starts once #922 is accepted.
-- **Release 0.9 Beta:** beta.2 was planned after the iv chain and vf04; both are merged, and the va
-  and nl chains are complete too.
+- **Integrity check (fi, 8/15):** fi09 adds the I2 baseline RPCs; fi10 builds the proposal in the
+  executor, fi11 adds `nebula integrity pending/approve`, fi12 sends the approved baseline list
+  from fimstore, fi13 the approval screen, fi14 removes the server-computed digest, fi15 the
+  end-to-end test.
+- **Network device reads (nd23):** merge #950 (CBS switch reads) to complete the chain.
+- **Firewall logs (ns):** finish #947 after the maintainer decision; then ns12 (typed PAN-OS log
+  reads, after fi09), ns13 (collector schedule, 30-day aggregates), ns-tm02 (traffic-map layer).
+- **Segment watch (ADR 0017):** sw01ef2 closes #948 once #947 frees `docs/threat-model.md`.
+- **Guest provisioning:** pi16 starts after fi09.
+- **Release 0.9 Beta:** beta.2 was planned after the iv chain and vf04; both are merged, and the
+  pi, va and nl chains are complete too.
 
 ## Blocked / needs maintainer
 
-- **#924 (pi14t, protected: `internal/executor/`, `proto/`, `cmd/nebula/`):** per-remote opt-in
-  for the image preparation extension (storage IDs, template pool or VMID range); CI green apart
-  from the protected-change label. Merge it first: #923 adds a migration with the same number
-  (0030).
-- **#922 (sw01, protected `docs/adr/`):** ADR 0017 segment watch and management address directory
-  (proposed); needs review and a decision before sw01g.
-- **#935 (nd23af2, protected `internal/executor/`):** PAN-OS device reads; local review
-  APPROVE with one MEDIUM (NAT fail-closed), handled by the queued follow-up nd23ag. Needs the
-  protected-change merge; nd23ag, nd23b and ns12 wait for it.
-- **#934 (ns02f2, protected `docs/spec/`, `docs/threat-model.md`):** spec revision for ADR 0012
-  firewall logs; local review CHANGES with three MEDIUM findings (executor memory budget,
-  `fwlog_endpoints` retention 30 days vs 21-day flow retention of ADR 0009 D3, missing D8 budgets).
-  Decide: merge with the follow-up ns02g, or another fix round first. The 30 vs 21 day retention
-  for endpoints also seen only in flows may need a maintainer decision.
-- **#923 (fi06, protected `internal/executor/`):** not ready yet; review findings go into fi06f1,
-  which runs after #924.
-- **fi05 follow-up:** the mode selection is done (#919); whether `fim.scan` belongs in
-  `ReadGrantActionIDs` was not re-checked in this pass.
+- **#950 (nd23b, protected `internal/executor/`, `test/security/`):** CBS switch reads; local
+  review APPROVE; changes `test/security/netdev_test.go`. Needs the protected-change merge by the
+  maintainer.
+- **#947 (ns02e, protected `docs/spec/`, `docs/threat-model.md`):** reputation links keep their
+  origin snapshot; after five rounds four MEDIUM findings remain, three of them tied to the open
+  design question whether a purge recalculates categories and totals. Needs a maintainer decision
+  before a last round; it also holds sw01ef2 (#948) through the shared path.
+- **#948 (sw01e, protected `docs/adr/`):** ADR 0017 baseline share by creating source; one MEDIUM
+  ("segment full" display vs counting by creating source), round 2 queued behind #947.
+- **ADR 0017:** still "proposed"; implementation waits for the maintainer's acceptance.
+- **fi05 follow-up:** whether `fim.scan` belongs in `ReadGrantActionIDs` was not re-checked in this
+  pass.
 - **Open PRs:** dependabot #647, #648, #867 and #930 (modernc.org/sqlite 1.63.0) wait for review.
 - **Vulnerability inventory, open questions Q1–Q3 and Q6:** see
   [vuln-inventory-decisions.md](implementation/vuln-inventory-decisions.md).
 - **ADR 0009 (traffic map):** still "proposed".
 - **ADR 0008 amendment 1 (preset host keys):** still "proposed"; see
   [preset-host-key.md](implementation/preset-host-key.md).
+- **Implementation notes:** [pve-image-prepare-wiring.md](implementation/pve-image-prepare-wiring.md)
+  still names pi14 as open in its header and section 7; pi14 is merged (#942). Not changed here
+  because the note carries maintainer decisions.
 - **Wiring gaps:** help assistant service; network security advisor libraries; PVE backup,
   migration and node reboot RPCs.
 - **Read lease for `package.list_installed` on the reference lab:** needs approval; until then the
@@ -139,6 +134,10 @@ Nothing is running in the autopilot right now: four chains wait on protected PRs
 
 ## Changelog
 
+- **2026-12-03 (evening):** 15 PRs; chain pi complete (#924, #942, follow-ups #949, #951); PAN-OS
+  device reads (#935, #943); `fim.scan` result intake (#923); firewall log spec (#934, #940, #945)
+  and traffic-map amendment (#939, #944); ADR 0017 proposed (#922, #941, #946). Open: #950, #947,
+  #948.
 - **2026-12-02 (evening):** 3 PRs; web UI chain nl complete 6/6 (per-user table layout #933,
   column menu and resize #937); read lease mismatch notice (#936). New in review: #935 (PAN-OS
   device reads, nd23) and #934 (ADR 0012 firewall log spec, ns). Still open: #924, #923, #922.
@@ -196,6 +195,3 @@ Nothing is running in the autopilot right now: four chains wait on protected PRs
   and deployed, missing package inventory found (iv chain started); end-to-end and lab-VM tests;
   ops agent chain and reject-pending complete; help assistant AS-09 libraries merged, service and
   wiring open.
-- **2026-11-19 (evening):** 31 PRs; ag chain 24/27 (settings, notifications list, admin answers,
-  browser tests, operator docs); registry redirect decision resolved by ADR 0006 amendment (#717);
-  uc wave 7/8; ud chain (help assistant service) started.
