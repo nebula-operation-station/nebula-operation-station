@@ -285,14 +285,34 @@ fi
 # --- 7. SSH key for managed hosts ---------------------------------------------------
 say "SSH key for managed hosts"
 keydir=/var/lib/nebula/executor/keys
+# begin: executor keys
+# nebula-default: the key enrollment uses for existing hosts (ADR 0013).
+# nos-automation: the NOS automation key guest provisioning installs into
+# new guests and the wizard's join logs in with (ADR 0008; the executor
+# accepts only this ref). nebula unlock decrypts every key file with one
+# passphrase, so both must use the same one. An existing file is kept.
 install -d -m 0700 -o nebula-executor -g nebula-executor "$keydir"
-if [[ -e "$keydir/nebula-default.key" ]]; then
-  echo "  $keydir/nebula-default.key exists; keeping it"
-else
-  echo "  Choose a long passphrase and store it in your password manager."
-  echo "  You type it again after every restart (nebula unlock)."
-  sudo -u nebula-executor ssh-keygen -q -t ed25519 -C nebula-default -f "$keydir/nebula-default.key"
-fi
+passphrase_told=0
+for keyref in nebula-default nos-automation; do
+  if [[ -e "$keydir/$keyref.key" ]]; then
+    echo "  $keydir/$keyref.key exists; keeping it"
+    continue
+  fi
+  if [[ $passphrase_told -eq 0 ]]; then
+    if compgen -G "$keydir/*.key" >/dev/null; then
+      echo "  Use the passphrase of the existing keys in $keydir:"
+      echo "  nebula unlock opens all keys with one passphrase."
+    else
+      echo "  Choose a long passphrase and store it in your password manager."
+      echo "  You type it again after every restart (nebula unlock)."
+      echo "  Use the same passphrase for every key: nebula unlock opens them all at once."
+    fi
+    passphrase_told=1
+  fi
+  echo "  $keyref.key:"
+  sudo -u nebula-executor ssh-keygen -q -t ed25519 -C "$keyref" -f "$keydir/$keyref.key"
+done
+# end: executor keys
 
 # --- 8. Caddy: internal CA, or your own certificate ---------------------------------
 if [[ $with_caddy -eq 1 ]]; then

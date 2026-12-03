@@ -1539,11 +1539,16 @@ Next steps:
   2. Make sure both services are enabled and running:
        systemctl enable --now nebula-executor nebula-server
 
-  3. Create the SSH key for the managed hosts (passphrase from your
-     password manager):
+  3. Create the SSH keys for the managed hosts, both with the same
+     passphrase from your password manager (nebula unlock opens all keys
+     with one passphrase). nebula-default enrolls existing hosts;
+     nos-automation is the key guest provisioning installs into new
+     guests. Skip a key whose file already exists:
        sudo -u nebula-executor mkdir -p ${var_lib}/executor/keys
        sudo -u nebula-executor ssh-keygen -t ed25519 -C nebula-default \\
          -f ${var_lib}/executor/keys/nebula-default.key
+       sudo -u nebula-executor ssh-keygen -t ed25519 -C nos-automation \\
+         -f ${var_lib}/executor/keys/nos-automation.key
 
   4. Unlock the executor (it starts locked after every restart):
        nebula unlock

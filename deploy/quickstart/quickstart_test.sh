@@ -1070,6 +1070,115 @@ else
   bad "TLS: an unrecognised tls line reads as unknown"
 fi
 
+# --- 8. Executor keys: nebula-default and nos-automation (pi15) -------------
+# The real "executor keys" block of setup-nebula.sh runs in a sandbox with
+# stubs for install, sudo and ssh-keygen (no root, no real key): it must
+# create nebula-default.key (enrollment, ADR 0013) and nos-automation.key
+# (the automation key of guest provisioning, ADR 0008) with the same
+# command, as the executor user, and keep every existing file.
+keybox="$sandbox/keys"
+mkdir -p "$keybox"
+mapfile -t keys_block < <(sed -n '/^# begin: executor keys$/,/^# end: executor keys$/p' "$setup_sh" | grep -v '^# \(begin\|end\): executor keys$')
+# run_keys_block <keydir>: runs the block, prints its output; the stubs
+# log to $keybox/calls (one line per call).
+run_keys_block() (
+  keydir=$1
+  install() { echo "install $*" >> "$keybox/calls"; mkdir -p -- "${@: -1}"; }
+  sudo() {
+    local user=root
+    if [[ "${1:-}" == -u ]]; then user=$2; shift 2; fi
+    echo "sudo-user $user" >> "$keybox/calls"
+    "$@"
+  }
+  ssh-keygen() {
+    local f="" c="" a=("$@") i
+    for ((i = 0; i < ${#a[@]}; i++)); do
+      case "${a[i]}" in
+        -f) f=${a[i + 1]} ;;
+        -C) c=${a[i + 1]} ;;
+      esac
+    done
+    echo "ssh-keygen ${*//$keydir/KEYDIR}" >> "$keybox/calls"
+    printf 'stub key %s\n' "$c" > "$f"
+    chmod 0600 "$f"
+  }
+  eval "$(printf '%s\n' "${keys_block[@]}")"
+)
+if [[ ${#keys_block[@]} -eq 0 ]]; then
+  bad "keys: setup-nebula.sh has an executor keys block"
+else
+  ok "keys: setup-nebula.sh has an executor keys block"
+  # (a) A new installation gets both keys, created the same way.
+  kd="$keybox/new"
+  : > "$keybox/calls"
+  out=$(run_keys_block "$kd" 2>&1)
+  if [[ -f "$kd/nebula-default.key" && -f "$kd/nos-automation.key" ]]; then
+    ok "keys: a new installation creates nebula-default.key and nos-automation.key"
+  else
+    bad "keys: a new installation creates nebula-default.key and nos-automation.key (got: $(ls "$kd" 2>&1))"
+  fi
+  mapfile -t gens < <(grep '^ssh-keygen ' "$keybox/calls")
+  if [[ ${#gens[@]} -eq 2 \
+        && "${gens[0]}" == "ssh-keygen -q -t ed25519 -C nebula-default -f KEYDIR/nebula-default.key" \
+        && "${gens[1]}" == "ssh-keygen -q -t ed25519 -C nos-automation -f KEYDIR/nos-automation.key" ]]; then
+    ok "keys: both keys use the same ssh-keygen command (ed25519, OpenSSH format, passphrase prompt)"
+  else
+    bad "keys: both keys use the same ssh-keygen command (got: ${gens[*]})"
+  fi
+  if [[ "$(grep -c '^sudo-user nebula-executor$' "$keybox/calls")" -eq 2 ]] && ! grep -q '^sudo-user root$' "$keybox/calls"; then
+    ok "keys: both keys are created as the executor user"
+  else
+    bad "keys: both keys are created as the executor user ($(grep '^sudo-user' "$keybox/calls" | tr '\n' ' '))"
+  fi
+  if grep -qx "install -d -m 0700 -o nebula-executor -g nebula-executor $kd" "$keybox/calls"; then
+    ok "keys: the key directory is 0700 and owned by the executor user"
+  else
+    bad "keys: the key directory is 0700 and owned by the executor user"
+  fi
+  if [[ "$out" == *"same passphrase for every key"* ]]; then
+    ok "keys: a new installation asks for one passphrase for both keys"
+  else
+    bad "keys: a new installation asks for one passphrase for both keys (output: $out)"
+  fi
+  # (b) A second run keeps both files and creates nothing.
+  before=$(cat "$kd/nebula-default.key" "$kd/nos-automation.key")
+  : > "$keybox/calls"
+  out=$(run_keys_block "$kd" 2>&1)
+  if ! grep -q '^ssh-keygen ' "$keybox/calls" && [[ "$(cat "$kd/nebula-default.key" "$kd/nos-automation.key")" == "$before" ]] \
+     && [[ "$out" == *"nebula-default.key exists; keeping it"* && "$out" == *"nos-automation.key exists; keeping it"* ]]; then
+    ok "keys: a second run keeps both keys and creates nothing"
+  else
+    bad "keys: a second run keeps both keys and creates nothing (calls: $(tr '\n' ' ' < "$keybox/calls"))"
+  fi
+  # (c) An upgrade with only nebula-default.key adds nos-automation.key
+  # and leaves the existing key untouched.
+  kd="$keybox/upgrade"
+  mkdir -p "$kd"
+  printf 'existing key\n' > "$kd/nebula-default.key"
+  : > "$keybox/calls"
+  out=$(run_keys_block "$kd" 2>&1)
+  mapfile -t gens < <(grep '^ssh-keygen ' "$keybox/calls")
+  if [[ ${#gens[@]} -eq 1 && "${gens[0]}" == *"-C nos-automation -f KEYDIR/nos-automation.key" \
+        && "$(cat "$kd/nebula-default.key")" == "existing key" && -f "$kd/nos-automation.key" ]]; then
+    ok "keys: an upgrade adds nos-automation.key and keeps nebula-default.key"
+  else
+    bad "keys: an upgrade adds nos-automation.key and keeps nebula-default.key (calls: ${gens[*]})"
+  fi
+  if [[ "$out" == *"passphrase of the existing keys"* ]]; then
+    ok "keys: an upgrade asks for the passphrase of the existing keys"
+  else
+    bad "keys: an upgrade asks for the passphrase of the existing keys (output: $out)"
+  fi
+fi
+# The ref the block creates is the executor's designated automation ref
+# (executor.PveAutomationCredentialRef), not a second, drifting value.
+if grep -qx 'const PveAutomationCredentialRef = "nos-automation"' "$real_repo/internal/executor/pve_rpc.go" \
+   && printf '%s\n' "${keys_block[@]}" | grep -qx 'for keyref in nebula-default nos-automation; do'; then
+  ok "keys: setup-nebula.sh creates the executor's automation ref nos-automation"
+else
+  bad "keys: setup-nebula.sh creates the executor's automation ref nos-automation"
+fi
+
 echo
 echo "quickstart_test: ${pass} passed, ${fail} failed"
 [[ $fail -eq 0 ]]

@@ -191,6 +191,15 @@ that names any other reference is refused with `PermissionDenied`, and one
 whose keyring lacks `nos-automation.key` fails with `NotFound`. The file name
 is fixed by the implementation, not by the ADR.
 
+The deploy wizard sends this reference (it uses the executor's value, not a
+copy) for the provisioning and for the guest's enrollment afterwards. When
+the key is missing, the wizard says so and names the file and the
+`ssh-keygen` command instead of showing the executor's raw answer.
+`setup-nebula.sh` creates `nos-automation.key` next to `nebula-default.key`
+and keeps either file if it exists; after `install.sh` create it as the
+installer's next steps and section 3.4 of the admin guide show. Enrollment of
+existing hosts keeps using `nebula-default`.
+
 ## Adding a remote with the nebula CLI
 
 Run these commands on the **executor host** as the configured local admin
