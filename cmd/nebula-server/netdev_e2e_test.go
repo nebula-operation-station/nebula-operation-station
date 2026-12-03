@@ -42,8 +42,8 @@ import (
 // a spool in a temporary directory, and the server started by runServer with
 // its importer and its pages served over loopback HTTP. No device is dialed
 // and no network is used: the executor registry rows are written directly,
-// and the device read itself is still Unimplemented (ND-14), so the collector
-// stops at the spool.
+// and the executor vault stays locked, so the CBS device read (ND-14) stops
+// before any credential or dial and the collector stops at the spool.
 
 // netdevE2EOrigin is the public origin of the test server.
 const netdevE2EOrigin = "https://netdev.example.test"
@@ -429,15 +429,17 @@ func TestNetDevChainEndToEndToPage(t *testing.T) {
 
 	// One cycle: two listed devices, one metadata record for the active device,
 	// and the blocked device skipped. The collector reads every CBS read of the
-	// active device; the executor answers the lease's read (ND-14: Unimplemented)
+	// active device; the executor answers the lease's read (ND-14: locked vault)
 	// and refuses the others, which the cycle's log shows read by read.
 	rep, logs := runCollectorCycle(t, r, spool, time.Now)
 	if rep.Devices != 2 || rep.MetadataWritten != 1 || rep.Skipped != 1 {
 		t.Fatalf("cycle report = %+v, want 2 devices, 1 metadata record, 1 skipped", rep)
 	}
 	// Every dispatched read logged one failure: none was spooled, the lease's
-	// read reached the device step (the client reports the executor's
-	// Unimplemented as "internal"), the four reads the lease does not cover
+	// read reached the device step (the rig's executor vault is locked, so
+	// the CBS read stops there with "precondition_failed" before any
+	// credential or dial; before ND-14 CBS device I/O it was Unimplemented,
+	// reported as "internal"), the four reads the lease does not cover
 	// were refused, and the blocked device was never read.
 	failed := strings.Count(logs, `msg="netdev read failed"`)
 	if failed != rep.Dispatched || rep.Dispatched == 0 {
@@ -446,7 +448,7 @@ func TestNetDevChainEndToEndToPage(t *testing.T) {
 	if n := strings.Count(logs, `msg="netdev read spooled"`); n != 0 {
 		t.Fatalf("%d reads were spooled, want none (the device step is not implemented)\n%s", n, logs)
 	}
-	if !strings.Contains(logs, "device=sw1 read=cbs_version code=executor:internal") {
+	if !strings.Contains(logs, "device=sw1 read=cbs_version code=executor:precondition_failed") {
 		t.Fatalf("the leased read did not reach the device step\n%s", logs)
 	}
 	if n := strings.Count(logs, "code=executor:permission_denied"); n != failed-1 {
@@ -456,7 +458,7 @@ func TestNetDevChainEndToEndToPage(t *testing.T) {
 		t.Fatalf("the blocked device was read\n%s", logs)
 	}
 	// Only the metadata record of the active device is spooled: the read
-	// ended Unimplemented and wrote nothing, and the blocked device has no record.
+	// ended at the locked vault and wrote nothing, and the blocked device has no record.
 	names := spoolNames(t, spool)
 	if len(names) != rep.MetadataWritten {
 		t.Fatalf("spool holds %d files, want the %d metadata record(s): %v", len(names), rep.MetadataWritten, names)
@@ -536,7 +538,8 @@ func TestNetDevChainEndToEndToPage(t *testing.T) {
 // read without an approved lease is refused before any device access; the
 // server role may not propose a device lease, and its CommitReadGrant for the
 // admin's pending digest is refused with the CLI-approval code; after the admin
-// approves, the leased read reaches the Unimplemented step and a read outside
+// approves, the leased read reaches the device step (stopped there by the
+// locked executor vault) and a read outside
 // the lease is refused.
 func TestNetDevLeaseRulesOnRealPath(t *testing.T) {
 	r := newNetDevE2ERig(t)
@@ -572,8 +575,11 @@ func TestNetDevLeaseRulesOnRealPath(t *testing.T) {
 	}
 
 	r.approveAsAdmin(t, lease)
-	if _, err := r.collector.ReadNetDeviceByID(ctx, "sw1", pb.NetDeviceRead_NET_DEVICE_READ_CBS_VERSION); status.Code(err) != codes.Unimplemented {
-		t.Fatalf("leased read = %v, want Unimplemented (device reads are ND-14)", err)
+	// Authorized: the read reaches the CBS device step (ND-14), which stops
+	// at the rig's locked executor vault before any credential or dial.
+	if _, err := r.collector.ReadNetDeviceByID(ctx, "sw1", pb.NetDeviceRead_NET_DEVICE_READ_CBS_VERSION); status.Code(err) != codes.FailedPrecondition ||
+		!strings.Contains(status.Convert(err).Message(), "the executor vault is locked") {
+		t.Fatalf("leased read = %v, want the locked-vault refusal of the device step", err)
 	}
 	if _, err := r.collector.ReadNetDeviceByID(ctx, "sw1", pb.NetDeviceRead_NET_DEVICE_READ_CBS_VLANS); status.Code(err) != codes.PermissionDenied {
 		t.Fatalf("read outside the lease = %v, want PermissionDenied", err)
