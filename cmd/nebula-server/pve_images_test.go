@@ -20,6 +20,7 @@ import (
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executorclient"
 	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui"
 )
 
 // imageFake is the executor stand-in for the image RPCs. It records every
@@ -431,6 +432,43 @@ func TestLazyExecutorRefusesUnapprovedCommit(t *testing.T) {
 	}
 	if f.callCount() != 0 {
 		t.Errorf("executor received %d calls, want none", f.callCount())
+	}
+}
+
+// TestLazyExecutorClassifiesTryAgainForTheUI: the UI gets the raw executor
+// error from the lazy executor and asks it for the error class. Only the
+// executor's "could not read" answers are ui.ErrImagePrepareTryAgain; busy,
+// transport and refusal answers are not.
+func TestLazyExecutorClassifiesTryAgainForTheUI(t *testing.T) {
+	var x any = new(lazyExecutor)
+	if _, ok := x.(ui.ImagePrepareErrorClassifier); !ok {
+		t.Fatal("lazyExecutor does not classify image preparation errors for the UI")
+	}
+	if !errors.Is(ErrImageTryAgain, ui.ErrImagePrepareTryAgain) {
+		t.Fatal("ErrImageTryAgain is not the UI's ErrImagePrepareTryAgain")
+	}
+	cases := []struct {
+		name string
+		err  error
+		want bool
+	}{
+		{"template could not be read", execUnread, true},
+		{"template or job records unavailable", execRecords, true},
+		{"node busy with another mutation", execBusy, false},
+		{"transport", status.Error(codes.Unavailable, "connection reset"), false},
+		{"template already prepared", status.Error(codes.AlreadyExists, "pve image prepare: the image is already prepared on this storage"), false},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			l := imageLazy(t, &imageFake{proposeErr: tc.err})
+			_, err := l.ProposePVEImagePrepare(t.Context(), &pb.ProposePVEImagePrepareRequest{Spec: imageSpec()})
+			if err == nil {
+				t.Fatal("propose succeeded, want an error")
+			}
+			if got := errors.Is(l.ClassifyImagePrepareError(err), ui.ErrImagePrepareTryAgain); got != tc.want {
+				t.Errorf("try again = %v, want %v (err: %v)", got, tc.want, err)
+			}
+		})
 	}
 }
 

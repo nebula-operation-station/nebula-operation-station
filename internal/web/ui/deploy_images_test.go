@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,6 +17,8 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/canonical"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/permit"
@@ -23,6 +26,7 @@ import (
 	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/auth"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/middleware"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui"
 )
 
 // PV-03h (ADR 0008 amendment 2, D4a/D4b): the Images page under /deploy and
@@ -75,6 +79,9 @@ func (f *fakeProvision) ProposePVEImagePrepare(_ context.Context, in *pb.Propose
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.prepProposed = append(f.prepProposed, in.GetSpec())
+	if f.prepErr != nil {
+		return nil, f.prepErr
+	}
 	target, err := permit.ProviderMutationTarget{RemoteID: in.GetSpec().GetRemoteId(), TrustPin: dpPin, Kind: "node", Node: in.GetSpec().GetNode()}.RiskTarget()
 	if err != nil {
 		return nil, err
@@ -100,6 +107,15 @@ func (f *fakeProvision) ProposePVEImagePrepare(_ context.Context, in *pb.Propose
 		Permit: &pb.ProposeExecutionResponse{ExecutionDigest: hex.EncodeToString(sum[:]), CanonicalRequest: c,
 			ApprovalRequirement: f.requirement, RiskClass: pb.RiskClass_RISK_CLASS_HIGH,
 			ChallengeExpiryUnix: time.Now().Add(5 * time.Minute).Unix(), RequestOptionsJson: []byte(`{"challenge":"cHJlcA"}`)}}, nil
+}
+
+// ClassifyImagePrepareError stands in for the server's classification
+// (cmd/nebula-server pve_images.go).
+func (f *fakeProvision) ClassifyImagePrepareError(err error) error {
+	if f.prepClassify == nil {
+		return err
+	}
+	return f.prepClassify(err)
 }
 
 // CommitPVEImagePrepare answers the record the preparation wrote.
@@ -596,5 +612,55 @@ func TestImagesPreparationsAreBoundedPerUser(t *testing.T) {
 	}
 	if code := prepare(bob); code != http.StatusSeeOther {
 		t.Errorf("bob prepare = %d: alice's preparations block other users", code)
+	}
+}
+
+// imagePrepareTryAgainText is the Images page's 503 text when PVE could not
+// read the template config (maintainer decision 2026-12-03).
+const imagePrepareTryAgainText = "Proxmox antwortet gerade nicht, bitte erneut versuchen"
+
+// TestImagePrepareTryAgainAnswers503: when the executor answers Unavailable
+// and the server classifies it as "try again" (PVE could not read the
+// template config), the Images page answers 503 with the "try again" text.
+// Every other error class keeps the guestPowerRefusal answer.
+func TestImagePrepareTryAgainAnswers503(t *testing.T) {
+	tryAgain := status.Error(codes.Unavailable, "pve image prepare: the prepared template could not be read")
+	tryAgainInternal := status.Error(codes.Internal, "pve image prepare: internal")
+	classify := func(err error) error {
+		if err == tryAgain || err == tryAgainInternal {
+			return fmt.Errorf("%w: %w", ui.ErrImagePrepareTryAgain, err)
+		}
+		return err
+	}
+	cases := map[string]struct {
+		err      error
+		classify func(error) error
+		code     int
+		want     string
+		hidden   string
+	}{
+		"try again":                        {tryAgain, classify, http.StatusServiceUnavailable, imagePrepareTryAgainText, "executor unavailable"},
+		"try again class, not unavailable": {tryAgainInternal, classify, http.StatusBadGateway, "executor unavailable", imagePrepareTryAgainText},
+		"unavailable, other class":         {status.Error(codes.Unavailable, "pve image prepare: another mutation of the node is in progress"), classify, http.StatusBadGateway, "executor unavailable", imagePrepareTryAgainText},
+		"transport":                        {status.Error(codes.Unavailable, "connection reset"), classify, http.StatusBadGateway, "executor unavailable", imagePrepareTryAgainText},
+		"refusal":                          {status.Error(codes.FailedPrecondition, "pve image prepare: already prepared on this storage"), classify, http.StatusConflict, "the executor refused", imagePrepareTryAgainText},
+		"no classifier":                    {tryAgain, nil, http.StatusBadGateway, "executor unavailable", imagePrepareTryAgainText},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			e := newDPEnv(t)
+			e.prov.prepErr = c.err
+			e.prov.prepClassify = c.classify
+			code, body, _ := e.do(t, http.MethodPost, "/deploy/images/prepare", gpFormCT, dpPrepareForm().Encode())
+			if code != c.code || !strings.Contains(body, c.want) || strings.Contains(body, c.hidden) {
+				t.Fatalf("prepare = %d %q, want %d with %q", code, body, c.code, c.want)
+			}
+			if p, a, cm := e.prov.prepCounts(); p != 1 || a != 0 || cm != 0 {
+				t.Fatalf("proposals %d assertions %d commits %d, want 1 0 0", p, a, cm)
+			}
+			if _, page, _ := e.do(t, http.MethodGet, "/deploy/images", "", ""); prepareIDRe.MatchString(page) {
+				t.Fatal("the refused proposal offers an approval")
+			}
+		})
 	}
 }

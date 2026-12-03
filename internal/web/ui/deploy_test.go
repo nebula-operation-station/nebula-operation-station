@@ -99,6 +99,11 @@ type fakeProvision struct {
 	prepCommits  []*pb.CommitPVEImagePrepareRequest
 	prepMutate   func(*canonical.Request)
 	prepSHA      string
+	// prepErr fails ProposePVEImagePrepare; prepClassify is the server's
+	// error classification (nil: errors stay unclassified)
+	// (deploy_images_test.go).
+	prepErr      error
+	prepClassify func(error) error
 }
 
 func (f *fakeProvision) ProposePVEGuestProvision(_ context.Context, in *pb.ProposePVEGuestProvisionRequest, _ ...grpc.CallOption) (*pb.ProposePVEGuestProvisionResponse, error) {
