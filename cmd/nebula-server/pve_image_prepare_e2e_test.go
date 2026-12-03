@@ -1565,15 +1565,12 @@ func TestImagePrepareConfigReadFailureRefusesProposal(t *testing.T) {
 	if _, err := proposeImagePrepare(ctx, e.client, &pb.ProposePVEImagePrepareRequest{Spec: pveE2ESpec()}); !errors.Is(err, ErrImageTryAgain) {
 		t.Fatalf("proposal while the config read fails: %v, want ErrImageTryAgain", err)
 	}
-	// The Images page refuses the same proposal. Today it answers every
-	// executor Unavailable through guestPowerRefusal
-	// (internal/web/ui/guestactions.go) as 502 "executor unavailable",
-	// although the executor answered and "try again" would be right. That
-	// is an open product defect outside this test's path (pi14f2 report);
-	// its fix changes this exact status and adds the "try again" text.
+	// The Images page refuses the same proposal with 503 and the "try
+	// again" text: the executor answered, so it is not "executor
+	// unavailable" (maintainer decision 2026-12-03).
 	code, body, _ := s.postForm(t, "/deploy/images/prepare", prepareForm())
-	if code != http.StatusBadGateway {
-		t.Fatalf("proposal while the template could not be read = %d %s, want 502 (current behaviour, see pi14f2 report)", code, body)
+	if code != http.StatusServiceUnavailable || !strings.Contains(body, "Proxmox antwortet gerade nicht, bitte erneut versuchen") || strings.Contains(body, "executor unavailable") {
+		t.Fatalf("proposal while the template could not be read = %d %s, want 503 with \"Proxmox antwortet gerade nicht, bitte erneut versuchen\"", code, body)
 	}
 	if got := h.writesSeen(); fmt.Sprint(got) != fmt.Sprint(pveE2EPrepareWrites) {
 		t.Fatalf("PVE writes %v, want the first preparation's only", got)

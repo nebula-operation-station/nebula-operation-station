@@ -14,6 +14,7 @@ import (
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executorclient"
 	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui"
 )
 
 // The server forwards the image preparation RPCs (ADR 0008 amendment 2,
@@ -47,8 +48,9 @@ var (
 	ErrImageBusy = errors.New("the node is busy with another change; try again later")
 	// ErrImageTryAgain: the executor answered that it could not read the
 	// prepared template or its records right now. The executor is reachable;
-	// try again later.
-	ErrImageTryAgain = errors.New("the executor could not read the image records right now; try again later")
+	// try again later. It is the UI's ui.ErrImagePrepareTryAgain, so the
+	// Images page can tell this class apart (see ClassifyImagePrepareError).
+	ErrImageTryAgain = ui.ErrImagePrepareTryAgain
 	// ErrImageOutcomeUnknown: a commit was sent and the answer is missing or
 	// uncertain, so the executor may or may not have prepared the image.
 	// Check the image status before retrying.
@@ -88,6 +90,17 @@ func proposeImagePrepare(ctx context.Context, x pveImageExecutor, in *pb.Propose
 		return nil, classifyImageError(err)
 	}
 	return out, nil
+}
+
+// The UI's DeployImagePreparer is the lazy executor; it classifies the
+// executor's proposal errors for the Images page.
+var _ ui.ImagePrepareErrorClassifier = (*lazyExecutor)(nil)
+
+// ClassifyImagePrepareError maps an error of ProposePVEImagePrepare to its
+// image sentinel (classifyImageError), so the Images page can tell a "try
+// again" answer (ErrImageTryAgain) from an unreachable executor.
+func (l *lazyExecutor) ClassifyImagePrepareError(err error) error {
+	return classifyImageError(err)
 }
 
 // commitImagePrepare forwards the run of an approved preparation. It refuses
