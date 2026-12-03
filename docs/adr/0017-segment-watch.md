@@ -128,6 +128,18 @@ History:
   report; purging a source no longer frees those (D7). SW-05 and SW-16
   get acceptance cases for the decided rule. `docs/threat-model.md`
   does not mirror this T1 and is unchanged.
+- 2026-12-03, maintainer decision, review round 1 (Claude): the bound
+  of the baseline share is limited to rows with entry kind `silent` or
+  `late` (D7, T1; previously "every non-evictable 365-day baseline row
+  that the admin has not acknowledged"). A row with entry kind `new`
+  that a re-baseline turned into `baseline` and that a second source
+  also reports is outside the share; D7 and T1 name it as residual and
+  Q16 asks the maintainer. D7 states that such rows a source created
+  survive its purge when another source reports them (previously "until
+  the admin purges the source ... or acknowledges them"). SW-05 gets
+  cases that a co-reporting source loses none of its own share and that
+  rows flagged `unconfirmed baseline` count while entry kind `new` does
+  not.
 
 ## Context
 
@@ -661,14 +673,26 @@ these kinds:
   - **Bound.** This gives the bound that holds: in one segment, at any
     time, at most **2,048** live, unacknowledged `silent` or `late` rows
     per creating source, summed over its first-enable window, its late
-    window and every re-baseline window. Every non-evictable 365-day
-    baseline row that the admin has not acknowledged is such a row, so
-    each source can hold at most 2,048 of them per segment, whoever
-    else reports them later. Co-reporting by a second source (a second
-    compromised reporter, or an honest switch learning sprayed or
+    window and every re-baseline window. Every live, unacknowledged row
+    with entry kind `silent` or `late` counts for exactly one creating
+    source, so each source can hold at most 2,048 of them per segment,
+    whoever else reports them later. Co-reporting by a second source (a
+    second compromised reporter, or an honest switch learning sprayed or
     spoofed frames) does not free the share, and a source purge of that
     second source (below) does not move rows into or out of anyone's
-    count. Two limits of this bound remain:
+    count. Three limits of this bound remain:
+    - It covers only entry kind `silent` and `late`. A row with entry
+      kind `new` that a re-baseline turned into `baseline` (D4) is
+      outside the share for every source. While only one source reports
+      it, it stays evictable and under the 30-day rule (above, below).
+      Once a second source also reports it, it is neither evictable nor
+      under the 30-day rule, so it keeps 365 days unacknowledged. Such a
+      row was bounded only when it entered, by the regular flood limits
+      (hourly limit, per-source share and bound across segments, below;
+      a second source's report releases it from the share and the
+      bound), and is bounded afterwards only by the segment cap and the
+      total cap. This is residual (T1); Q16 asks the maintainer whether
+      it should count too.
     - It is per creating source. k compromised sources that each have a
       silent window in the segment can place up to k × 2,048 such rows,
       bounded by the segment cap; the "segment full" finding shows the
@@ -680,9 +704,12 @@ these kinds:
       again only while it has an open silent or late window (at most 7
       days, D4); after that, only after an audited re-baseline.
     The segment cap does not evict these rows (below), so they hold
-    that room until the admin purges the source (the "segment full"
-    finding shows the per-source baseline counts) or acknowledges them;
-    Q12 asks whether the cap should evict them instead.
+    that room until the admin acknowledges them or they are deleted (the
+    "segment full" finding shows the per-source baseline counts).
+    Purging the creating source deletes only the rows whose only source
+    it is; rows it created that another source also reports survive the
+    purge and keep counting for it until acknowledged (below). Q12 asks
+    whether the cap should evict them instead.
 - **Limits** (named constants next to the store code):
 
   | Limit | Value |
@@ -1243,7 +1270,7 @@ renders from that seen table. Sources:
 
 | # | Threat | Mitigation |
 | --- | --- | --- |
-| T1 | A compromised host or an attacker on a segment sprays random MACs (neighbor table, switch CAM) to flood findings and notifications | Per-source hourly limit, per-source share of 1,024 new-entered unconfirmed rows per segment and bound of 4,096 across all segments, all with the `flooding` mark; separate per-source baseline bound of 8,192; flood finding and `segwatch.source_flood`; admin source purge and pause with audit; 30-day retention for unconfirmed single-source rows; rows of a complete silent baseline keep 365 days only when the stored entry kind is `silent` and the creating window closed complete; inside silent windows a baseline share of 2,048 live, unacknowledged rows per creating source and segment (the source derived from the stored creating window; a row leaves the count only by acknowledgement or deletion, never by other sources reporting it or by a purge of another source; maintainer decision of 2026-12-03), cumulative over all its windows so a re-baseline does not reset it, and, after the source's first complete read, the hourly limit, either of which (or the segment cap) closes the window incomplete with the 30-day rule and a finding; segment cap that evicts only rows that entered as `new` from the segment's top holder (chosen by those rows alone, so a large legitimate baseline never makes a source the top holder), with a "segment full" finding showing per-source counts by entry kind, and caps the segment only when the top holder itself or no evictable row is left; total cap that throttles and evicts only the top holder by the same rule and caps only the segment of a refused sighting; notification limit, burst rule and digest (D4, D7, D10). Residual: one compromised reporter can still fill its share and bound and hide new devices it alone would have reported, until the admin purges or pauses it; in its silent windows at enable and at re-baseline it can create silent rows that keep 365 days, but at any time at most 2,048 live, unacknowledged ones per segment that it created, over its first enable and all re-baselines (all may be placed in reads up to its first complete read of a window; co-reporting by a second compromised reporter or by an honest switch learning spoofed frames does not free that share, and purging such a second source does not raise it), which hold half the segment and are not evicted by the cap until the admin purges the source or acknowledges them (Q12); rows of it that another source also reports survive its purge and keep counting for it until acknowledged; the bound is per creating source, so k compromised sources with silent windows in the segment hold up to k × 2,048 such rows, up to the segment cap, and an honest source whose silent window creates rows for sprayed or spoofed MACs spends its own share on them; a row deleted by retention or purge can be refilled only in an open window of its source, after that only after an audited re-baseline; by filling the segment cap while windows are open it closes every open window of the segment incomplete, so honest sources' rows from that window are downgraded to `unconfirmed baseline` with the 30-day rule until the admin acknowledges them; other sources and segments stay open (Q11) |
+| T1 | A compromised host or an attacker on a segment sprays random MACs (neighbor table, switch CAM) to flood findings and notifications | Per-source hourly limit, per-source share of 1,024 new-entered unconfirmed rows per segment and bound of 4,096 across all segments, all with the `flooding` mark; separate per-source baseline bound of 8,192; flood finding and `segwatch.source_flood`; admin source purge and pause with audit; 30-day retention for unconfirmed single-source rows; rows of a complete silent baseline keep 365 days only when the stored entry kind is `silent` and the creating window closed complete; inside silent windows a baseline share of 2,048 live, unacknowledged rows per creating source and segment (the source derived from the stored creating window; a row leaves the count only by acknowledgement or deletion, never by other sources reporting it or by a purge of another source; maintainer decision of 2026-12-03), cumulative over all its windows so a re-baseline does not reset it, and, after the source's first complete read, the hourly limit, either of which (or the segment cap) closes the window incomplete with the 30-day rule and a finding; segment cap that evicts only rows that entered as `new` from the segment's top holder (chosen by those rows alone, so a large legitimate baseline never makes a source the top holder), with a "segment full" finding showing per-source counts by entry kind, and caps the segment only when the top holder itself or no evictable row is left; total cap that throttles and evicts only the top holder by the same rule and caps only the segment of a refused sighting; notification limit, burst rule and digest (D4, D7, D10). Residual: one compromised reporter can still fill its share and bound and hide new devices it alone would have reported, until the admin purges or pauses it; in its silent windows at enable and at re-baseline it can create silent rows that keep 365 days, but at any time at most 2,048 live, unacknowledged ones per segment that it created, over its first enable and all re-baselines (all may be placed in reads up to its first complete read of a window; co-reporting by a second compromised reporter or by an honest switch learning spoofed frames does not free that share, and purging such a second source does not raise it), which hold half the segment and are not evicted by the cap until the admin purges the source or acknowledges them (Q12); rows of it that another source also reports survive its purge and keep counting for it until acknowledged; the bound is per creating source, so k compromised sources with silent windows in the segment hold up to k × 2,048 such rows, up to the segment cap, and an honest source whose silent window creates rows for sprayed or spoofed MACs spends its own share on them, while a source that only co-reports rows another source created loses none of its share; the share covers only entry kind `silent` and `late`, so a row with entry kind `new` that a re-baseline turned into `baseline` and that a second source also reports is in no share, not evictable and kept 365 days unacknowledged, bounded only by the flood limits at its entry and by the segment cap and total cap (Q16); a row deleted by retention or purge can be refilled only in an open window of its source, after that only after an audited re-baseline; by filling the segment cap while windows are open it closes every open window of the segment incomplete, so honest sources' rows from that window are downgraded to `unconfirmed baseline` with the 30-day rule until the admin acknowledges them; other sources and segments stay open (Q11) |
 | T2 | An attacker clones the MAC of an acknowledged device | Stated limit: segment watch is not access control and cannot see a clone. Hints only: "MAC on several edge ports", address change history |
 | T3 | Hostile device text (DHCP hostname, LLDP system name) attacks the browser or a chat client | Spec 09: bounded, printable UTF-8, escaped text; never a link; never in a notification (D10) |
 | T4 | A compromised host invents neighbors to make an attacker device look `known` | `known` comes only from NOS objects or an admin, never from a reporter's claim; every sighting shows its source |
@@ -1367,6 +1394,18 @@ renders from that seen table. Sources:
     deleted. Counting by the creating source (Q14) would avoid the
     re-entry, so the two questions belong together; none is proposed
     here.
+16. **(Claude) Re-baselined `new` rows that a second source reports.**
+    The baseline share counts only rows with entry kind `silent` or
+    `late` (decided, Q14). A row with entry kind `new` that a
+    re-baseline turned into `baseline` (D4) is in no source's share.
+    Once a second source also reports it, it is not evictable and keeps
+    the 365-day retention while unacknowledged; it is bounded only by
+    the flood limits at entry, which a second source's report releases,
+    and by the segment cap and the total cap (residual in D7, T1).
+    Should such a row also count against a share of the source that
+    first reported it (it has no creating window, D7, so this would
+    need a stored creating source), or is it accepted as residual?
+    Neither is proposed here; the question goes to the maintainer.
 
 ## Implementation steps
 
@@ -1380,7 +1419,7 @@ accepted and the spec revision (SW-02) is merged.
 | SW-02 | Spec revision: segments, device states, retention, limits (spec 03, 12); sighting and directory input rules (spec 09); events `segwatch.*` and daily digest count (spec 13); threat model rows T1–T13; ADR 0016 D11 amendment (Ops line) | `docs/spec/`, `docs/threat-model.md`, `docs/adr/0016-ops-agent.md` | SW-01 accepted | yes |
 | SW-03 | OUI table: generator, embedded reduced table, lookup, `NOTICE` entry | `internal/ouitable/` (new), `NOTICE` (*verify* location) | Q7 | no |
 | SW-04 | Segment model library: rules, mapping order, longest prefix, conflicts, MAC rules (multicast, randomised), `host-if` with host and interface, link-local fallback only within one segment, baseline and late windows with coverage records, state machine; pure, table tests and fuzz | `internal/segwatch/` (new) | SW-02 | no |
-| SW-05 | Store and migration: segments, devices, addresses, sources, baselines with the 7-day bound, coverage records, caps, per-source share and bound across segments counting only new-entered rows, baseline bound per source, baseline share counted by creating source from the stored creating window (cumulative over all windows, not reset by a re-baseline; rows of departed devices from an earlier complete window keep counting until acknowledged or deleted, so an honest re-baseline that reaches the share closes incomplete and acknowledging the earlier rows frees it; tests for the decided rule of Q14 and Q15: a row of A that source B also reports stays in A's count and A still cannot create a row beyond 2,048; purging B leaves A's count unchanged and adds nothing to B's or any other count; purging A deletes only rows whose only source is A, and A's rows that B also reports keep counting for A; acknowledging a row, or deleting it by retention or purge, lowers its creating source's count by one and lets that source create one more row while a window is open) and hourly limit per source and segment that close a window incomplete, entry kind and creating window per row, segment cap and total cap with top-holder eviction, source purge and pause, retention prune (365 days, 30 days for unconfirmed single-source rows, exemption only for entry kind `silent` from a complete window) with injected time | `internal/segwatchstore/` (new), `internal/serverdb/migrations/` | SW-04 | no |
+| SW-05 | Store and migration: segments, devices, addresses, sources, baselines with the 7-day bound, coverage records, caps, per-source share and bound across segments counting only new-entered rows, baseline bound per source, baseline share counted by creating source from the stored creating window (cumulative over all windows, not reset by a re-baseline; rows of departed devices from an earlier complete window keep counting until acknowledged or deleted, so an honest re-baseline that reaches the share closes incomplete and acknowledging the earlier rows frees it; tests for the decided rule of Q14 and Q15: a row of A that source B also reports stays in A's count and A still cannot create a row beyond 2,048; purging B leaves A's count unchanged and adds nothing to B's or any other count; purging A deletes only rows whose only source is A, and A's rows that B also reports keep counting for A; a source B that co-reports rows A created (for example an honest switch co-reporting an attacker's rows) loses none of its own share: B's count is unchanged and B can still create 2,048 rows of its own, only A is charged; A's unacknowledged rows flagged `unconfirmed baseline` count toward A's share, while a row with entry kind `new`, also after a re-baseline turned it into `baseline`, counts toward no source's share; acknowledging a row, or deleting it by retention or purge, lowers its creating source's count by one and lets that source create one more row while a window is open) and hourly limit per source and segment that close a window incomplete, entry kind and creating window per row, segment cap and total cap with top-holder eviction, source purge and pause, retention prune (365 days, 30 days for unconfirmed single-source rows, exemption only for entry kind `silent` from a complete window) with injected time | `internal/segwatchstore/` (new), `internal/serverdb/migrations/` | SW-04 | no |
 | SW-06 | Ingestion S1 and S2: after `trafficingest` sync and PVE import; source states (host staleness by `HostSourceStaleAfter`, D6), incomplete never removes; export of the `hops.go` NUD and MAC filters without behaviour change | `internal/segwatch/`, `internal/trafficingest/` (export only), `cmd/nebula-server/` (wiring file) | SW-05 | no |
 | SW-07 | Ingestion S3 and S4 from `netdevinventory` current tables (tested with store fixtures; real data after ND-14) | `internal/segwatch/` | SW-05 | no |
 | SW-08 | Page `/network/segments`: suggestions, segment editor, device lists, filters, acknowledgement with audit, baseline and flood findings, source purge and pause with audit, 403 for non-admins | `internal/web/ui/`, templates, `cmd/nebula-server/` | SW-06 | no |
