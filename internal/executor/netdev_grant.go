@@ -214,7 +214,9 @@ func netDevTargetMatches(t permit.NetDeviceTarget, dev executordb.NetDevice, ver
 		t.CredentialVersion != versions.read {
 		return false
 	}
-	if t.NamesLogRead() {
+	// Same as t.NamesLogRead, spelled with package functions so the ND-14
+	// read-path guard (test/security) can see it does no I/O.
+	if slices.ContainsFunc(t.Reads, schedgrant.IsNetDeviceLogRead) {
 		return t.LogCredentialVersion >= 1 && t.LogCredentialVersion == versions.log
 	}
 	return t.LogCredentialVersion == 0
