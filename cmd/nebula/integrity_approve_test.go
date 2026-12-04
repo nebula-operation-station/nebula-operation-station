@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -168,12 +169,19 @@ func (e *baselineExecutor) pendingCount(t *testing.T) int {
 	return len(r.GetProposals())
 }
 
+// runIntegrity runs the command with stdin treated as a terminal.
 func runIntegrity(t *testing.T, c pb.ExecutorServiceClient, stdin string, args ...string) (string, error) {
 	t.Helper()
+	saved := stdinIsTerminal
+	stdinIsTerminal = func(io.Reader) bool { return true }
+	defer func() { stdinIsTerminal = saved }()
 	var out bytes.Buffer
 	err := integrityExecutorCmd(leaseCtx(t), c, args, strings.NewReader(stdin), &out)
 	return out.String(), err
 }
+
+// typeHost is the typed confirmation of an initial approval.
+const typeHost = baselineTestHost + "\n"
 
 func requireEscaped(t *testing.T, out string) {
 	t.Helper()
@@ -230,11 +238,13 @@ func TestIntegrityPendingListsAndRendersExecutorProposal(t *testing.T) {
 func TestIntegrityApproveInitialStoresShownDigest(t *testing.T) {
 	e := newBaselineExecutor(t)
 	digest := e.proposeInitial(t).GetProposalDigest()
-	out, err := runIntegrity(t, e.admin, "yes\n", "approve", "--initial", baselineTestHost, digest)
+	out, err := runIntegrity(t, e.admin, typeHost, "approve", "--initial", baselineTestHost, digest)
 	if err != nil {
 		t.Fatalf("approve: %v\n%s", err, out)
 	}
-	for _, want := range []string{"Approve this baseline proposal? (as seen by the executor)", digest, "Type 'yes'",
+	for _, want := range []string{"Approve this baseline proposal? (as seen by the executor)", "WARNING: trust on first scan",
+		"host " + baselineTestHost, "run " + baselineTestRun, digest, "critical-class 4, not critical-class 0",
+		"-- all 4 entries shown.", "Type the host ID (" + baselineTestHost + ") to approve",
 		"approved: " + baselineTestHost + " baseline digest " + digest} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("approve output lacks %q:\n%s", want, out)
@@ -256,7 +266,7 @@ func TestIntegrityApproveInitialStoresShownDigest(t *testing.T) {
 func TestIntegrityApproveChangeAfterVerifiedList(t *testing.T) {
 	e := newBaselineExecutor(t)
 	initial := e.proposeInitial(t)
-	if _, err := runIntegrity(t, e.admin, "yes\n", "approve", "--initial", baselineTestHost, initial.GetProposalDigest()); err != nil {
+	if _, err := runIntegrity(t, e.admin, typeHost, "approve", "--initial", baselineTestHost, initial.GetProposalDigest()); err != nil {
 		t.Fatal(err)
 	}
 	full, err := e.admin.ListPendingBaselines(leaseCtx(t), &pb.ListPendingBaselinesRequest{HostId: baselineTestHost})
@@ -297,19 +307,29 @@ func TestIntegrityApproveChangeAfterVerifiedList(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"changed  critical  /etc/passwd", "old: file size 1200", "new: file size 1300",
-		"previous digest the approved baseline the executor holds"} {
+		"previous digest NOT SHOWN: the executor's rendering does not carry it"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("rendering lacks %q:\n%s", want, out)
 		}
 	}
 	// --initial is refused for a non-initial proposal before any prompt.
-	out, err = runIntegrity(t, e.admin, "yes\n", "approve", "--initial", baselineTestHost, digest)
-	if err == nil || strings.Contains(out, "Type 'yes'") {
+	out, err = runIntegrity(t, e.admin, typeHost, "approve", "--initial", baselineTestHost, digest)
+	if err == nil || strings.Contains(out, "Type ") {
 		t.Fatalf("--initial accepted for a change: %v\n%s", err, out)
+	}
+	// A change is confirmed with 'yes'; the host ID does not confirm it.
+	out, err = runIntegrity(t, e.admin, typeHost, "approve", baselineTestHost, digest)
+	if err == nil || !strings.Contains(out, "Type 'yes' to approve") {
+		t.Fatalf("change approved without 'yes': %v\n%s", err, out)
 	}
 	out, err = runIntegrity(t, e.admin, "yes\n", "approve", baselineTestHost, digest)
 	if err != nil {
 		t.Fatalf("approve: %v\n%s", err, out)
+	}
+	for _, want := range []string{"changed  critical  /etc/passwd", "-- all 1 entries shown.", "previous digest NOT SHOWN"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("approval screen lacks %q:\n%s", want, out)
+		}
 	}
 	got, ok := e.approved(t)
 	if !ok || got.Digest != digest || got.PreviousDigest != initial.GetProposalDigest() || got.Kind != executordb.BaselineApprovalCLI {
@@ -334,7 +354,7 @@ func TestIntegrityApproveRefusesStalePreviousDigest(t *testing.T) {
 		Kind: executordb.BaselineApprovalInitial}); err != nil {
 		t.Fatal(err)
 	}
-	out, err := runIntegrity(t, e.admin, "yes\n", "approve", "--initial", baselineTestHost, digest)
+	out, err := runIntegrity(t, e.admin, typeHost, "approve", "--initial", baselineTestHost, digest)
 	if err == nil || grpcstatus.Code(errors.Unwrap(err)) != codes.FailedPrecondition {
 		t.Fatalf("stale approval: err = %v\n%s", err, out)
 	}
@@ -349,17 +369,18 @@ func TestIntegrityApproveRefusesStalePreviousDigest(t *testing.T) {
 func TestIntegrityApproveNeedsTypedConfirmation(t *testing.T) {
 	e := newBaselineExecutor(t)
 	digest := e.proposeInitial(t).GetProposalDigest()
-	for _, input := range []string{"", "no\n", "y\n", "YES\n", "yes" + strings.Repeat(" ", 300) + "\n", digest + "\n"} {
+	for _, input := range []string{"", "no\n", "yes\n", "y\n", "WEB-1\n", "web-2\n", baselineTestHost, // no newline
+		baselineTestHost + strings.Repeat(" ", 300) + "\n", digest + "\n"} {
 		out, err := runIntegrity(t, e.admin, input, "approve", "--initial", baselineTestHost, digest)
 		if err == nil || !strings.Contains(err.Error(), "not approved") {
 			t.Fatalf("input %q: err = %v\n%s", input, err, out)
 		}
-		if !strings.Contains(out, "Type 'yes'") {
-			t.Fatalf("no typed confirmation asked:\n%s", out)
+		if !strings.Contains(out, "Type the host ID ("+baselineTestHost+") to approve") {
+			t.Fatalf("no typed host ID asked:\n%s", out)
 		}
 	}
 	if _, ok := e.approved(t); ok || e.pendingCount(t) != 1 {
-		t.Fatal("approved without a typed yes")
+		t.Fatal("initial baseline approved without the typed host ID")
 	}
 }
 
@@ -380,11 +401,11 @@ func TestIntegrityApproveSelectsOnlyTheShownProposal(t *testing.T) {
 		{"extra argument", []string{"--initial", baselineTestHost, digest, "x"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			out, err := runIntegrity(t, e.admin, "yes\n", append([]string{"approve"}, tc.args...)...)
+			out, err := runIntegrity(t, e.admin, typeHost, append([]string{"approve"}, tc.args...)...)
 			if err == nil {
 				t.Fatalf("accepted:\n%s", out)
 			}
-			if strings.Contains(out, "Type 'yes'") {
+			if strings.Contains(out, "Type ") {
 				t.Fatalf("asked for confirmation of a proposal that was not selected:\n%s", out)
 			}
 		})
@@ -397,7 +418,7 @@ func TestIntegrityApproveSelectsOnlyTheShownProposal(t *testing.T) {
 func TestIntegrityApproveNonAdminPeerRefused(t *testing.T) {
 	e := newBaselineExecutor(t)
 	digest := e.proposeInitial(t).GetProposalDigest()
-	out, err := runIntegrity(t, e.server, "yes\n", "approve", "--initial", baselineTestHost, digest)
+	out, err := runIntegrity(t, e.server, typeHost, "approve", "--initial", baselineTestHost, digest)
 	if err == nil || grpcstatus.Code(errors.Unwrap(err)) != codes.PermissionDenied {
 		t.Fatalf("server-role peer: err = %v\n%s", err, out)
 	}
@@ -435,18 +456,172 @@ func TestBaselinePathDisplayIsBounded(t *testing.T) {
 	if displayHostBytes([]byte("/etc/passwd")) != "/etc/passwd" {
 		t.Fatal("plain path changed")
 	}
-	// Many entries are cut at the line bound and the rest is counted.
-	p := &pb.BaselineProposal{HostId: baselineTestHost, ProposalDigest: strings.Repeat("b", 64), Initial: true}
-	for i := 0; i < maxRenderedEntries+5; i++ {
-		p.Entries = append(p.Entries, &pb.BaselineProposalEntry{Path: []byte("/x"), Change: pb.BaselineChange_BASELINE_CHANGE_ADDED,
-			NewRecord: &pb.BaselineListEntry{Path: []byte("/x"), Type: pb.BaselineEntryType_BASELINE_ENTRY_TYPE_DIR}})
+}
+
+// manyCriticalRun is a first run with n critical-class files besides the
+// entries of firstRun.
+func manyCriticalRun(n int) []executordb.FIMRecord {
+	run := firstRun()
+	for i := 0; i < n; i++ {
+		run = append(run, fileRecord(fmt.Sprintf("/boot/many-%04d", i), fmt.Sprint(i), int64(2000+i)))
 	}
-	var out bytes.Buffer
-	printBaselineProposal(&out, p, true)
-	if n := strings.Count(out.String(), "\n"); n > maxRenderedEntries*3+20 {
-		t.Fatalf("%d lines printed", n)
+	return run
+}
+
+// proposeLarge retains a first run with more critical-class entries than
+// `pending` prints and returns the executor's full rendering.
+func (e *baselineExecutor) proposeLarge(t *testing.T) *pb.BaselineProposal {
+	t.Helper()
+	e.retain(t, baselineTestRun, manyCriticalRun(maxRenderedEntries+60))
+	resp, err := e.server.ProposeBaseline(leaseCtx(t), &pb.ProposeBaselineRequest{HostId: baselineTestHost, Initial: true})
+	if err != nil {
+		t.Fatalf("propose initial: %v", err)
 	}
-	if !strings.Contains(out.String(), "5 more entries not shown") {
-		t.Fatalf("omission not stated:\n%s", out.String()[len(out.String())-200:])
+	p, err := executorProposal(leaseCtx(t), e.admin, baselineTestHost, resp.GetProposal().GetProposalDigest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.GetEntries()) <= maxRenderedEntries || len(p.GetEntries()) != int(p.GetCriticalClassEntryCount()) {
+		t.Fatalf("large proposal renders %d entries, critical-class %d", len(p.GetEntries()), p.GetCriticalClassEntryCount())
+	}
+	return p
+}
+
+func TestIntegrityPendingStatesOmittedEntries(t *testing.T) {
+	e := newBaselineExecutor(t)
+	p := e.proposeLarge(t)
+	out, err := runIntegrity(t, e.admin, "", "pending", baselineTestHost, p.GetProposalDigest())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := fmt.Sprintf("%d more entries not shown here; `nebula integrity approve` shows every entry", len(p.GetEntries())-maxRenderedEntries)
+	if !strings.Contains(out, want) {
+		t.Fatalf("pending lacks %q", want)
+	}
+	if _, ok := e.approved(t); ok {
+		t.Fatal("pending approved something")
+	}
+}
+
+// TestIntegrityApproveShowsEveryEntryOfLargeProposal approves an initial
+// proposal with more critical-class entries than `pending` prints: every
+// entry is shown, page by page, before the host ID is asked for.
+func TestIntegrityApproveShowsEveryEntryOfLargeProposal(t *testing.T) {
+	e := newBaselineExecutor(t)
+	p := e.proposeLarge(t)
+	digest := p.GetProposalDigest()
+	n := len(p.GetEntries())
+	pages := (n + approvePageEntries - 1) / approvePageEntries
+	out, err := runIntegrity(t, e.admin, strings.Repeat("\n", pages-1)+typeHost, "approve", "--initial", baselineTestHost, digest)
+	if err != nil {
+		t.Fatalf("approve: %v\n%s", err, out)
+	}
+	prompt := strings.Index(out, "Type the host ID")
+	if prompt < 0 {
+		t.Fatalf("no confirmation asked:\n%s", out)
+	}
+	shown := out[:prompt]
+	for _, entry := range p.GetEntries() {
+		line := "added    critical  " + displayHostBytes(entry.GetPath()) + "\n"
+		if !strings.Contains(shown, line) {
+			t.Fatalf("approved entry %q not shown before the confirmation", line)
+		}
+	}
+	if strings.Contains(shown, "more entries not shown") || !strings.Contains(shown, fmt.Sprintf("-- all %d entries shown.", n)) ||
+		strings.Count(shown, "Press Enter for the next page") != pages-1 {
+		t.Fatalf("approval screen is not the complete paged listing:\n%s", shown)
+	}
+	if got, ok := e.approved(t); !ok || got.Digest != digest {
+		t.Fatalf("stored = %+v, %v; want %s", got, ok, digest)
+	}
+}
+
+func TestIntegrityApproveAbortedListingApprovesNothing(t *testing.T) {
+	e := newBaselineExecutor(t)
+	p := e.proposeLarge(t)
+	pages := (len(p.GetEntries()) + approvePageEntries - 1) / approvePageEntries
+	for _, input := range []string{
+		"",                                     // end of input at the first page break
+		strings.Repeat("\n", pages-2),          // one page short
+		"q\n" + typeHost,                       // abort on the first page break
+		"\n" + typeHost + typeHost,             // the host ID typed at a page break
+		strings.Repeat("\n", pages-1),          // every page, no confirmation
+		strings.Repeat("\n", pages) + typeHost, // an extra Enter as confirmation
+	} {
+		out, err := runIntegrity(t, e.admin, input, "approve", "--initial", baselineTestHost, p.GetProposalDigest())
+		if err == nil || !strings.Contains(err.Error(), "not approved") {
+			t.Fatalf("input %q: err = %v", input, err)
+		}
+		if strings.Contains(out, "approved:") {
+			t.Fatalf("input %q reported approved", input)
+		}
+	}
+	if _, ok := e.approved(t); ok || e.pendingCount(t) != 1 {
+		t.Fatal("an aborted listing approved the baseline")
+	}
+}
+
+// TestIntegrityApproveRefusesNonTerminalStdin uses the real terminal check:
+// a pipe (as in `echo web-1 | nebula integrity approve ...`) and a plain
+// reader are refused before anything is rendered.
+func TestIntegrityApproveRefusesNonTerminalStdin(t *testing.T) {
+	e := newBaselineExecutor(t)
+	digest := e.proposeInitial(t).GetProposalDigest()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = r.Close() })
+	if _, err := w.WriteString(typeHost); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+	for name, in := range map[string]io.Reader{"pipe": r, "reader": strings.NewReader(typeHost), "nil": nil} {
+		var out bytes.Buffer
+		err := integrityExecutorCmd(leaseCtx(t), e.admin, []string{"approve", "--initial", baselineTestHost, digest}, in, &out)
+		if !errors.Is(err, errApproveNoTerminal) {
+			t.Fatalf("%s: err = %v\n%s", name, err, out.String())
+		}
+		if out.Len() != 0 {
+			t.Fatalf("%s: rendered before refusing:\n%s", name, out.String())
+		}
+	}
+	if _, ok := e.approved(t); ok || e.pendingCount(t) != 1 {
+		t.Fatal("approved from a non-terminal stdin")
+	}
+}
+
+func TestApprovalRenderingMustCarryEveryEntry(t *testing.T) {
+	crit := func(change pb.BaselineChange, critical bool) *pb.BaselineProposalEntry {
+		return &pb.BaselineProposalEntry{Path: []byte("/x"), Change: change, CriticalClass: critical}
+	}
+	added := pb.BaselineChange_BASELINE_CHANGE_ADDED
+	for _, tc := range []struct {
+		name string
+		p    *pb.BaselineProposal
+		ok   bool
+	}{
+		{"initial complete", &pb.BaselineProposal{Initial: true, EntryCount: 5, CriticalClassEntryCount: 2,
+			Entries: []*pb.BaselineProposalEntry{crit(added, true), crit(added, true)}}, true},
+		{"initial missing critical entries", &pb.BaselineProposal{Initial: true, EntryCount: 5000, CriticalClassEntryCount: 3000,
+			Entries: []*pb.BaselineProposalEntry{crit(added, true), crit(added, true)}}, false},
+		{"initial with extra entry", &pb.BaselineProposal{Initial: true, EntryCount: 5, CriticalClassEntryCount: 1,
+			Entries: []*pb.BaselineProposalEntry{crit(added, true), crit(added, true)}}, false},
+		{"initial non-critical entry", &pb.BaselineProposal{Initial: true, EntryCount: 5, CriticalClassEntryCount: 1,
+			Entries: []*pb.BaselineProposalEntry{crit(added, false)}}, false},
+		{"initial changed entry", &pb.BaselineProposal{Initial: true, EntryCount: 5, CriticalClassEntryCount: 1,
+			Entries: []*pb.BaselineProposalEntry{crit(pb.BaselineChange_BASELINE_CHANGE_CHANGED, true)}}, false},
+		{"critical count above entry count", &pb.BaselineProposal{EntryCount: 1, CriticalClassEntryCount: 2,
+			Entries: []*pb.BaselineProposalEntry{crit(added, true)}}, false},
+		{"change without entries", &pb.BaselineProposal{EntryCount: 4, CriticalClassEntryCount: 4}, false},
+		{"change with entries", &pb.BaselineProposal{EntryCount: 4, CriticalClassEntryCount: 4,
+			Entries: []*pb.BaselineProposalEntry{crit(pb.BaselineChange_BASELINE_CHANGE_REMOVED, true)}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := checkApprovalRenderingComplete(tc.p)
+			if tc.ok != (err == nil) || (err != nil && !errors.Is(err, errApproveIncomplete)) {
+				t.Fatalf("err = %v, want ok=%v", err, tc.ok)
+			}
+		})
 	}
 }
