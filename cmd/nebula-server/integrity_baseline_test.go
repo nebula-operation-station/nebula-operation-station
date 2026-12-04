@@ -450,7 +450,7 @@ func TestBaselineExecutorNotConnectedIsUnavailable(t *testing.T) {
 		t.Fatalf("log:\n%s", s)
 	}
 	due := map[string]bool{fimHost: true}
-	b.tick(testContext(t), due, time.Now().Unix())
+	b.tick(testContext(t), due, newScanWatch(time.Now().Unix()))
 	if !due[fimHost] {
 		t.Fatal("an unavailable host was dropped from the due set")
 	}
@@ -567,7 +567,37 @@ func TestBaselineComparedAtStartAndAfterEachScan(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := testContext(t)
-	for _, h := range []string{fimHost, "otherhost"} {
+	storeEmptyLists(t, b, fimHost, "otherhost")
+
+	start := int64(1_800_000_000)
+	due, err := b.storedHosts(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newScanWatch(start)
+	b.tick(ctx, due, w)
+	if got := send.seen(); len(got) != 2 || len(due) != 0 || w.since != start {
+		t.Fatalf("start: compared %v, due %v, since %d", got, due, w.since)
+	}
+
+	insertScanRun(t, sdb, 1, permit.FimScanActionID, fimHost, "success", start+30)
+	insertScanRun(t, sdb, 2, permit.FimScanActionID, "otherhost", "failure", start+40)
+	insertScanRun(t, sdb, 3, "package.list_installed", "otherhost", "success", start+50)
+	b.tick(ctx, due, w)
+	if got := send.seen(); len(got) != 3 || got[2] != fimHost || w.since != start+30 {
+		t.Fatalf("after scan: compared %v, since %d", got, w.since)
+	}
+	b.tick(ctx, due, w)
+	if got := send.seen(); len(got) != 3 || w.since != start+30 {
+		t.Fatalf("no new scan: compared %v, since %d", got, w.since)
+	}
+}
+
+// storeEmptyLists stores an approved empty list for each host.
+func storeEmptyLists(t *testing.T, b *baselineSync, hosts ...string) {
+	t.Helper()
+	ctx := testContext(t)
+	for _, h := range hosts {
 		id, err := b.hostRow(ctx, h)
 		if err != nil {
 			t.Fatal(err)
@@ -583,27 +613,163 @@ func TestBaselineComparedAtStartAndAfterEachScan(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+}
 
-	start := int64(1_800_000_000)
-	due, err := b.storedHosts(ctx)
+// A fim.scan run committed after a tick whose finish time is at or below
+// the latest one already seen (the same second, or a concurrent execution
+// that committed later) still triggers a comparison, exactly once. A run
+// that finished before the overlap window is not looked at again.
+func TestBaselineLateCommittedScanIsCompared(t *testing.T) {
+	sdb := openBaselineServerDB(t)
+	if _, err := sdb.Exec(`INSERT INTO hosts (name, created_at, updated_at) VALUES ('otherhost', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')`); err != nil {
+		t.Fatal(err)
+	}
+	send := &baselineRecorder{res: pb.BaselineDigestComparison_BASELINE_DIGEST_COMPARISON_MATCH}
+	b, err := newBaselineSync(sdb, send, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	since := b.tick(ctx, due, start)
-	if got := send.seen(); len(got) != 2 || len(due) != 0 || since != start {
-		t.Fatalf("start: compared %v, due %v, since %d", got, due, since)
-	}
+	ctx := testContext(t)
+	storeEmptyLists(t, b, fimHost, "otherhost")
+	start := int64(1_800_000_000)
+	w := newScanWatch(start)
+	due := map[string]bool{}
 
 	insertScanRun(t, sdb, 1, permit.FimScanActionID, fimHost, "success", start+30)
-	insertScanRun(t, sdb, 2, permit.FimScanActionID, "otherhost", "failure", start+40)
-	insertScanRun(t, sdb, 3, "package.list_installed", "otherhost", "success", start+50)
-	since = b.tick(ctx, due, since)
-	if got := send.seen(); len(got) != 3 || got[2] != fimHost || since != start+30 {
-		t.Fatalf("after scan: compared %v, since %d", got, since)
+	b.tick(ctx, due, w)
+	if got := send.seen(); len(got) != 1 || got[0] != fimHost {
+		t.Fatalf("first scan: compared %v", got)
 	}
-	since = b.tick(ctx, due, since)
-	if got := send.seen(); len(got) != 3 || since != start+30 {
-		t.Fatalf("no new scan: compared %v, since %d", got, since)
+
+	// Committed after the tick: the same second as the seen run, and an
+	// earlier finish time inside the overlap window.
+	insertScanRun(t, sdb, 2, permit.FimScanActionID, "otherhost", "success", start+30)
+	insertScanRun(t, sdb, 3, permit.FimScanActionID, fimHost, "success", start+10)
+	b.tick(ctx, due, w)
+	if got := send.seen(); len(got) != 3 || got[1] != fimHost || got[2] != "otherhost" {
+		t.Fatalf("late scans: compared %v", got)
+	}
+	b.tick(ctx, due, w)
+	if got := send.seen(); len(got) != 3 {
+		t.Fatalf("seen runs compared again: %v", got)
+	}
+
+	// Older than the overlap window behind the latest seen finish time.
+	insertScanRun(t, sdb, 4, permit.FimScanActionID, fimHost, "success", start+30-baselineScanOverlap-1)
+	b.tick(ctx, due, w)
+	if got := send.seen(); len(got) != 3 {
+		t.Fatalf("run before the window compared: %v", got)
+	}
+	for k := range w.seen {
+		if k.finishedAt < w.since-baselineScanOverlap {
+			t.Fatalf("seen set keeps a run before the window: %+v", k)
+		}
+	}
+}
+
+// baselineSwapper approves another list for the host after the header was
+// built and before the entries are streamed, as a concurrent approval would.
+type baselineSwapper struct {
+	t        *testing.T
+	b        *baselineSync
+	recs     []fimscan.Record
+	streamd  int
+	abortErr error
+}
+
+func (s *baselineSwapper) SendBaselineList(ctx context.Context, h *pb.CompareBaselineListHeader, _ []*pb.BaselineListMount, entries executorclient.BaselineListEntries) (pb.BaselineDigestComparison, error) {
+	id, err := s.b.hostRow(ctx, h.GetHostId())
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	cur, err := s.b.store.GetApproved(ctx, id)
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	p, err := s.b.store.Propose(ctx, id, &fimscan.Result{ProfileID: fimscan.DefaultProfileID, Mode: fimscan.ModeFull, Records: s.recs})
+	if err != nil {
+		s.t.Fatal(err)
+	}
+	prev := cur.Digest
+	if _, err := s.b.store.Approve(ctx, id, fimstore.Approval{Previous: &prev, Digest: p.Digest}); err != nil {
+		s.t.Fatal(err)
+	}
+	s.abortErr = entries(func(*pb.BaselineListEntry) error { s.streamd++; return nil })
+	if s.abortErr != nil {
+		// The real client cancels the stream; the executor never judges it.
+		return 0, fmt.Errorf("send baseline list: %w", s.abortErr)
+	}
+	return pb.BaselineDigestComparison_BASELINE_DIGEST_COMPARISON_MATCH, nil
+}
+
+func fimRecords(n int, size int64) []fimscan.Record {
+	out := make([]fimscan.Record, 0, n)
+	for i := range n {
+		p := fmt.Appendf(nil, "/etc/fim/f%03d", i)
+		out = append(out, fimscan.Record{Path: p, Type: fimscan.TypeFile, Size: size, Mode: 0o644, Inode: uint64(i + 1),
+			Hash: fimscan.Hash{Kind: fimscan.HashKeyed, Sum: sha256.Sum256(fmt.Appendf(nil, "%s:%d", p, size))}})
+	}
+	return out
+}
+
+// An approval that lands between building the header and streaming the
+// entries aborts the stream before the executor judges it (more or fewer
+// entries than the header declares, or the same count but another list) and
+// leaves the host due for the next tick; it is neither a mismatch nor an
+// error, and the new list stays stored.
+func TestBaselineListChangedDuringComparisonIsRetried(t *testing.T) {
+	cases := map[string][]fimscan.Record{
+		"more entries":  fimRecords(9, 1),
+		"fewer entries": fimRecords(2, 1),
+		"same count":    fimRecords(5, 2),
+	}
+	for name, recs := range cases {
+		t.Run(name, func(t *testing.T) {
+			sdb := openBaselineServerDB(t)
+			logs := &lockedBuffer{}
+			swap := &baselineSwapper{t: t, recs: recs}
+			b, err := newBaselineSync(sdb, swap, slog.New(slog.NewTextHandler(logs, nil)), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			swap.b = b
+			ctx := testContext(t)
+			id, err := b.hostRow(ctx, fimHost)
+			if err != nil {
+				t.Fatal(err)
+			}
+			p, err := b.store.Propose(ctx, id, &fimscan.Result{ProfileID: fimscan.DefaultProfileID, Mode: fimscan.ModeFull, Records: fimRecords(5, 1)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := b.store.Approve(ctx, id, fimstore.Approval{Digest: p.Digest}); err != nil {
+				t.Fatal(err)
+			}
+			out, err := b.compareHost(ctx, fimHost)
+			if err != nil || out != baselineChanged {
+				t.Fatalf("compare: %q, %v; want %q", out, err, baselineChanged)
+			}
+			if !errors.Is(swap.abortErr, errBaselineListChanged) {
+				t.Fatalf("stream not aborted: %v", swap.abortErr)
+			}
+			if swap.streamd > 5 {
+				t.Fatalf("streamed %d entries past the header's 5", swap.streamd)
+			}
+			if s := logs.String(); !strings.Contains(s, baselineChangedMsg) || strings.Contains(s, baselineMismatchMsg) || strings.Contains(s, baselineErrorMsg) {
+				t.Fatalf("log:\n%s", s)
+			}
+			cur, err := b.store.GetApproved(ctx, id)
+			if err != nil || cur.Entries != len(recs) {
+				t.Fatalf("stored list: %+v, %v", cur, err)
+			}
+			due := map[string]bool{fimHost: true}
+			send := &baselineRecorder{res: pb.BaselineDigestComparison_BASELINE_DIGEST_COMPARISON_MATCH}
+			b.exec = send
+			b.tick(ctx, due, newScanWatch(time.Now().Unix()))
+			if got := send.seen(); len(got) != 1 || len(due) != 0 {
+				t.Fatalf("retry: compared %v, due %v", got, due)
+			}
+		})
 	}
 }
 

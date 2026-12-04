@@ -30,7 +30,9 @@ import (
 // docs/implementation/integrity-wiring-decisions.md).
 //
 // The server keeps each host's approved list in fimstore, in the server
-// database, exactly as the executor rendered the approved proposal. It
+// database, exactly as the executor rendered the approved proposal
+// (recordApprovedProposal; it is wired to the approval path in fi13, until
+// then no list is stored and nothing is sent, see there). It
 // sends that list to the executor's CompareBaselineList once at start and
 // after every completed fim.scan run of the host. It sends the list, never
 // a digest: the executor recomputes the digest and compares it with the
@@ -44,7 +46,10 @@ import (
 //     finding about the server's list, never a reason to replace that list;
 //   - unavailable: the executor could not be asked (not connected, busy, its
 //     deadline). This is not a mismatch; the host is asked again on the next
-//     tick.
+//     tick;
+//   - list changed: an approval landed while the list was read; the stream
+//     is aborted before the executor judges it and the host is asked again
+//     on the next tick.
 //
 // The server-side digest of fimstore (Propose/Approve) stays until step 2
 // of option 1 removes it; it is used here only to check that the stored
@@ -57,6 +62,15 @@ const (
 	// baselineWatchMaxHosts bounds the comparisons of one tick; the rest
 	// wait for the next one.
 	baselineWatchMaxHosts = 64
+	// baselineScanOverlap is how far, in seconds, the scan watch looks back
+	// behind the latest finish time it has seen. A run committed after a
+	// tick with a finish time at or below that one (the same second, or a
+	// concurrent execution that committed later) is still found; runs
+	// already seen in the window are not compared again. The window also
+	// bounds what one tick reads: the fim.scan runs of these minutes. (A
+	// row limit is deliberately not used: with more seen runs than the
+	// limit in the window, newer runs would never be read.)
+	baselineScanOverlap = 15 * 60
 )
 
 // Log messages; fixed text, so no host data reaches the message itself.
@@ -66,6 +80,7 @@ const (
 	baselineMismatchMsg    = "integrity baseline: the executor reports a mismatch of the server's list (integrity.baseline_tamper); the stored list is kept"
 	baselineNoListMsg      = "integrity baseline: the server holds no approved list for the host; nothing sent"
 	baselineUnavailableMsg = "integrity baseline: executor not available; comparison retried later"
+	baselineChangedMsg     = "integrity baseline: the approved list changed while it was sent; stream aborted, comparison retried later"
 	baselineErrorMsg       = "integrity baseline: comparison failed"
 )
 
@@ -79,6 +94,9 @@ const (
 	baselineNone        baselineOutcome = "executor_none"
 	baselineNoList      baselineOutcome = "no_server_list"
 	baselineUnavailable baselineOutcome = "unavailable"
+	// baselineChanged: an approval landed while the list was read; the
+	// stream was aborted before the executor judged it.
+	baselineChanged baselineOutcome = "list_changed"
 )
 
 // Errors callers branch on.
@@ -91,6 +109,9 @@ var (
 	// errBaselineUnexpectedResult: the executor answered with no known
 	// result.
 	errBaselineUnexpectedResult = errors.New("integrity baseline: unexpected comparison result")
+	// errBaselineListChanged: the stored list changed between building the
+	// header and streaming the entries; the stream is aborted.
+	errBaselineListChanged = errors.New("integrity baseline: approved list changed during the comparison")
 )
 
 func init() {
@@ -146,7 +167,7 @@ func wireIntegrityBaseline(d serverDeps, _ *http.ServeMux) error {
 // the lists of hosts with a newly completed fim.scan run. A host whose
 // comparison was unavailable stays due until the executor answers.
 func (b *baselineSync) run(ctx context.Context) {
-	since := b.now().Unix()
+	w := newScanWatch(b.now().Unix())
 	due, err := b.storedHosts(ctx)
 	if err != nil {
 		b.log.Error(baselineErrorMsg, "error", err.Error())
@@ -154,7 +175,7 @@ func (b *baselineSync) run(ctx context.Context) {
 	ticker := time.NewTicker(baselineWatchInterval)
 	defer ticker.Stop()
 	for {
-		since = b.tick(ctx, due, since)
+		b.tick(ctx, due, w)
 		select {
 		case <-ctx.Done():
 			return
@@ -163,19 +184,38 @@ func (b *baselineSync) run(ctx context.Context) {
 	}
 }
 
-// tick adds the hosts with a fim.scan run finished after since to due,
-// compares up to baselineWatchMaxHosts of them and returns the new since.
-// A host stays in due only when its comparison was unavailable or the tick
-// limit left it out.
-func (b *baselineSync) tick(ctx context.Context, due map[string]bool, since int64) int64 {
-	scans, next, err := b.finishedScans(ctx, since)
+// scanRun identifies one finished host run of a fim.scan execution. The
+// finish time is part of it: a retried stage finishes the same row again.
+type scanRun struct {
+	execution  string
+	host       string
+	finishedAt int64
+}
+
+// scanWatch remembers which finished fim.scan runs have been seen. since is
+// the latest finish time seen; runs that finished up to baselineScanOverlap
+// seconds before it are still looked at, and seen holds the runs of that
+// window so they trigger a comparison only once.
+type scanWatch struct {
+	since int64
+	seen  map[scanRun]struct{}
+}
+
+func newScanWatch(since int64) *scanWatch {
+	return &scanWatch{since: since, seen: map[scanRun]struct{}{}}
+}
+
+// tick adds the hosts with a newly seen successful fim.scan run to due and
+// compares up to baselineWatchMaxHosts of them. A host stays in due only
+// when its comparison was unavailable, the list changed while it was sent,
+// or the tick limit left it out.
+func (b *baselineSync) tick(ctx context.Context, due map[string]bool, w *scanWatch) {
+	scans, err := b.finishedScans(ctx, w)
 	if err != nil {
 		b.log.Error(baselineErrorMsg, "error", err.Error())
-	} else {
-		since = next
-		for _, h := range scans {
-			due[h] = true
-		}
+	}
+	for _, h := range scans {
+		due[h] = true
 	}
 	hosts := make([]string, 0, len(due))
 	for h := range due {
@@ -186,11 +226,10 @@ func (b *baselineSync) tick(ctx context.Context, due map[string]bool, since int6
 		if i >= baselineWatchMaxHosts || ctx.Err() != nil {
 			break
 		}
-		if out, _ := b.compareHost(ctx, h); out != baselineUnavailable {
+		if out, _ := b.compareHost(ctx, h); out != baselineUnavailable && out != baselineChanged {
 			delete(due, h)
 		}
 	}
-	return since
 }
 
 // storedHosts returns the canonical IDs of the hosts with an approved list.
@@ -214,34 +253,48 @@ func (b *baselineSync) storedHosts(ctx context.Context) (map[string]bool, error)
 	return out, nil
 }
 
-// finishedScans returns the hosts with a successful fim.scan run finished
-// after since, and the latest finish time seen (since when there is none).
-func (b *baselineSync) finishedScans(ctx context.Context, since int64) ([]string, int64, error) {
-	rows, err := b.db.QueryContext(ctx, `SELECT h.host_id, max(h.finished_at) FROM execution_hosts h
+// finishedScans returns the hosts with a successful fim.scan run that w has
+// not seen yet, among the runs finished no earlier than baselineScanOverlap
+// seconds before w.since, and records those runs in w. On an error w is
+// unchanged, so the runs are found again on the next tick.
+func (b *baselineSync) finishedScans(ctx context.Context, w *scanWatch) ([]string, error) {
+	from := w.since - baselineScanOverlap
+	rows, err := b.db.QueryContext(ctx, `SELECT h.execution_id, h.host_id, h.finished_at FROM execution_hosts h
 		JOIN executions e ON e.id = h.execution_id
-		WHERE e.action_id = ? AND h.state = 'finished' AND h.class = 'success' AND h.finished_at > ?
-		GROUP BY h.host_id ORDER BY h.host_id`, permit.FimScanActionID, since)
+		WHERE e.action_id = ? AND h.state = 'finished' AND h.class = 'success' AND h.finished_at >= ?
+		ORDER BY h.finished_at, h.execution_id, h.host_id`, permit.FimScanActionID, from)
 	if err != nil {
-		return nil, since, fmt.Errorf("list finished fim.scan runs: %w", err)
+		return nil, fmt.Errorf("list finished fim.scan runs: %w", err)
 	}
 	defer rows.Close()
-	var hosts []string
-	latest := since
+	var runs []scanRun
 	for rows.Next() {
-		var (
-			h  string
-			at int64
-		)
-		if err := rows.Scan(&h, &at); err != nil {
-			return nil, since, fmt.Errorf("list finished fim.scan runs: %w", err)
+		var r scanRun
+		if err := rows.Scan(&r.execution, &r.host, &r.finishedAt); err != nil {
+			return nil, fmt.Errorf("list finished fim.scan runs: %w", err)
 		}
-		hosts = append(hosts, h)
-		latest = max(latest, at)
+		runs = append(runs, r)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, since, fmt.Errorf("list finished fim.scan runs: %w", err)
+		return nil, fmt.Errorf("list finished fim.scan runs: %w", err)
 	}
-	return hosts, latest, nil
+	var hosts []string
+	for _, r := range runs {
+		if _, ok := w.seen[r]; ok {
+			continue
+		}
+		w.seen[r] = struct{}{}
+		w.since = max(w.since, r.finishedAt)
+		if !slices.Contains(hosts, r.host) {
+			hosts = append(hosts, r.host)
+		}
+	}
+	for r := range w.seen {
+		if r.finishedAt < w.since-baselineScanOverlap {
+			delete(w.seen, r)
+		}
+	}
+	return hosts, nil
 }
 
 // hostRow returns the server database ID of the canonical host ID.
@@ -279,6 +332,8 @@ func (b *baselineSync) compareHost(ctx context.Context, host string) (baselineOu
 		b.log.Warn(baselineMismatchMsg, "host", host)
 	case out == baselineUnavailable:
 		b.log.Warn(baselineUnavailableMsg, "host", host)
+	case out == baselineChanged:
+		b.log.Info(baselineChangedMsg, "host", host)
 	}
 	return out, err
 }
@@ -310,9 +365,41 @@ func (b *baselineSync) compare(ctx context.Context, host string) (baselineOutcom
 	for _, m := range ms {
 		mounts = append(mounts, &pb.BaselineListMount{Path: m.Path, FsType: m.FSType})
 	}
+	// The count, the mounts and the streamed entries are read in separate
+	// read transactions. An approval in between must not reach the
+	// executor as a list that disagrees with its header (refused as
+	// malformed) or as a mix of two lists (a false mismatch): the source
+	// stops before an entry past the header's count, and after the last
+	// entry it checks the count and that the approved list is still the one
+	// the header was built from. Either failure aborts the stream before
+	// CloseSend, so the executor judges nothing, and the host is asked
+	// again on the next tick.
 	res, err := b.exec.SendBaselineList(ctx, hdr, mounts, func(send func(*pb.BaselineListEntry) error) error {
-		return b.store.ForEachApproved(ctx, id, func(r fimscan.Record) error { return send(baselineEntryOf(r)) })
+		sent := 0
+		if err := b.store.ForEachApproved(ctx, id, func(r fimscan.Record) error {
+			if sent == n {
+				return errBaselineListChanged
+			}
+			sent++
+			return send(baselineEntryOf(r))
+		}); err != nil {
+			return err
+		}
+		if sent != n {
+			return errBaselineListChanged
+		}
+		now, err := b.store.GetApproved(ctx, id)
+		if err != nil {
+			return err
+		}
+		if now.Digest != approved.Digest || now.ProfileID != approved.ProfileID {
+			return errBaselineListChanged
+		}
+		return nil
 	})
+	if errors.Is(err, errBaselineListChanged) {
+		return baselineChanged, nil
+	}
 	if baselineExecutorUnavailable(err) {
 		return baselineUnavailable, nil
 	}
@@ -354,6 +441,15 @@ func baselineExecutorUnavailable(err error) bool {
 // difference to the stored list. The rebuilt list must hash to the digest
 // the executor rendered, or nothing is stored (errBaselineNotAsApproved).
 // The digest is only compared here; it is never sent anywhere.
+//
+// Not yet called in production: the server has no path today on which it
+// learns of a completed approval. ApproveBaselineCLI is admin-only and goes
+// from the CLI straight to the executor; the browser approval
+// (CommitBaselineProposal relayed by the server) arrives with the approval
+// page of fi13, which will call this with the proposal it rendered. Until
+// then fim_baselines stays empty in a running server, storedHosts finds
+// nothing and the comparison loop sends no list (it logs
+// baselineNoListMsg for hosts with a finished fim.scan run).
 func (b *baselineSync) recordApprovedProposal(ctx context.Context, host string, p *pb.BaselineProposal) (fimstore.Approved, error) {
 	if p == nil || p.GetHostId() != host {
 		return fimstore.Approved{}, fmt.Errorf("record baseline of %s: %w: proposal of another host", host, errBaselineNotAsApproved)
