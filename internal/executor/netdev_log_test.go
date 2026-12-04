@@ -124,10 +124,17 @@ type fwlogEnv struct {
 
 func newFWLogEnv(t *testing.T) *fwlogEnv {
 	t.Helper()
+	return newFWLogEnvBudget(t, schedgrant.NetDeviceMaxRunBudget)
+}
+
+// newFWLogEnvBudget is newFWLogEnv with a log lease of the given request
+// budget.
+func newFWLogEnvBudget(t *testing.T, budget int64) *fwlogEnv {
+	t.Helper()
 	noFWLogWait(t)
 	pe := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
 	putLogKey(t, pe.netDevGrantEnv, netDevPurposeLog, panosTestLogKey)
-	pe.grant(schedgrant.NetDeviceMaxRunBudget, 900, permit.DefaultReadGrantLifetime,
+	pe.grant(budget, 900, permit.DefaultReadGrantLifetime,
 		pe.target(panosTestDevice, schedgrant.NetDeviceReadPANOSLogTrafficHourly, schedgrant.NetDeviceReadPANOSLogThreatHourly))
 	fw := &fwlogFirewall{status: map[uint64]string{}}
 	pe.srv.setReply(fw.reply)
@@ -371,6 +378,131 @@ func TestReadNetDevicePANOSLogPagesAndKeyCap(t *testing.T) {
 	}
 }
 
+// fwlogFullPages returns n full traffic pages of the hour.
+func fwlogFullPages(hour time.Time, n int) [][]string {
+	out := make([][]string, n)
+	for p := range out {
+		out[p] = make([]string, netdevcontract.FWLogPageRecords)
+		for i := range out[p] {
+			out[p][i] = fwlogEntry(hour, i%60, p*netdevcontract.FWLogPageRecords+i)
+		}
+	}
+	return out
+}
+
+// TestReadNetDevicePANOSLogBooksEveryJobAgainstLease: a call of several
+// pages books exactly one unit of the lease's request budget per log job
+// (spec 07 v31-07-01, spec 09 v31-09-03); polls are not booked.
+func TestReadNetDevicePANOSLogBooksEveryJobAgainstLease(t *testing.T) {
+	e := newFWLogEnv(t)
+	e.fw.pages = append(fwlogFullPages(e.hour, 2), []string{fwlogEntry(e.hour, 1, 1)})
+	e.fw.status[2] = "ACT" // job 2 needs more than one poll
+	polls := 0
+	e.srv.setReply(func(w http.ResponseWriter, r panosRequest) {
+		if r.form.Get("action") == "get" && r.form.Get("job-id") == "2" {
+			if polls++; polls == 3 {
+				e.fw.mu.Lock()
+				delete(e.fw.status, 2)
+				e.fw.mu.Unlock()
+			}
+		}
+		e.fw.reply(w, r)
+	})
+	got, err := e.readLog(fwlogTrafficRead)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h := got.GetPanosLogTrafficHourly(); got.Incomplete || h.PagesRead != 3 || len(e.fw.enqueued) != 3 {
+		t.Fatalf("incomplete %v pages %d jobs %d", got.Incomplete, h.GetPagesRead(), len(e.fw.enqueued))
+	}
+	if n := e.spent(panosTestDevice); n != 3 {
+		t.Fatalf("lease charged %d units for 3 jobs", n)
+	}
+}
+
+// TestReadNetDevicePANOSLogSinglePageBooksOneUnit: a call of one job books
+// only the call's own spend.
+func TestReadNetDevicePANOSLogSinglePageBooksOneUnit(t *testing.T) {
+	e := newFWLogEnv(t)
+	e.fw.pages = [][]string{{fwlogEntry(e.hour, 1, 1)}}
+	if _, err := e.readLog(fwlogTrafficRead); err != nil {
+		t.Fatal(err)
+	}
+	if n := e.spent(panosTestDevice); n != 1 || len(e.fw.enqueued) != 1 {
+		t.Fatalf("lease charged %d units for %d jobs", n, len(e.fw.enqueued))
+	}
+}
+
+// TestReadNetDevicePANOSLogBudgetStopsJobs: with a lease budget of N and an
+// hour of more than N pages, exactly N jobs start; the call then ends with
+// the budget error and returns no hour (fail closed).
+func TestReadNetDevicePANOSLogBudgetStopsJobs(t *testing.T) {
+	const budget = 3
+	e := newFWLogEnvBudget(t, budget)
+	e.fw.pages = fwlogFullPages(e.hour, budget+2)
+	got, err := e.readLog(fwlogTrafficRead)
+	if got != nil || status.Code(err) != codes.ResourceExhausted || !strings.Contains(err.Error(), "budget") {
+		t.Fatalf("reply %v, err %v", got, err)
+	}
+	if len(e.fw.enqueued) != budget {
+		t.Fatalf("%d jobs started under a budget of %d", len(e.fw.enqueued), budget)
+	}
+	if a := e.logs.find("netdev_log_read", ""); len(a) != 0 {
+		t.Fatalf("stopped call audited as served: %v", a)
+	}
+	// The budget is used up: the next call is refused before any request.
+	hits := e.srv.hits.Load()
+	e.clock.Add(time.Hour - time.Minute)
+	e.hour = e.hour.Add(-time.Hour)
+	if _, err := e.readLog(fwlogTrafficRead); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("second call: %v", err)
+	}
+	if e.srv.hits.Load() != hits {
+		t.Fatal("a device request was made with the budget used up")
+	}
+	e.assertNoLogSecret("budget", err.Error())
+}
+
+// TestCollectFWLogHourChargesBeforeEveryLaterJob: the call's own spend pays
+// the first job; every later job is charged before it is enqueued, and a
+// refused charge starts no further job and ends the call with its error.
+func TestCollectFWLogHourChargesBeforeEveryLaterJob(t *testing.T) {
+	noFWLogWait(t)
+	full := fwlogFullPages(fwlogTestHour, 1)[0]
+	errRefused := errors.New("refused")
+	for _, tc := range []struct {
+		name        string
+		allow       int // charges granted before refusing
+		wantJobs    int
+		wantCharges int
+		wantErr     error
+	}{
+		{"enough", netdevcontract.MaxFWLogPagesPerHour, netdevcontract.MaxFWLogPagesPerHour, netdevcontract.MaxFWLogPagesPerHour - 1, nil},
+		{"refused after two", 2, 3, 3, errRefused},
+		{"refused at once", 0, 1, 1, errRefused},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			calls, charges := 0, 0
+			do := fakeFWLogDo(t, func(int) []string { return full }, &calls)
+			charge := func() error {
+				charges++
+				if calls%2 != 0 {
+					t.Fatal("charged while a job is open")
+				}
+				if charges > tc.allow {
+					return errRefused
+				}
+				return nil
+			}
+			o, err := collectFWLogHour(context.Background(), context.Background(), do, charge,
+				netdevcontract.FWLogTraffic, fwlogTestHour, newFWLogAggregator(netdevcontract.FWLogTraffic))
+			if !errors.Is(err, tc.wantErr) || calls/2 != tc.wantJobs || charges != tc.wantCharges {
+				t.Fatalf("err %v jobs %d charges %d (%+v)", err, calls/2, charges, o)
+			}
+		})
+	}
+}
+
 func TestReadNetDevicePANOSLogMarksInvalidRecordsAndSeveralReasons(t *testing.T) {
 	e := newFWLogEnv(t)
 	bad := strings.Replace(fwlogEntry(e.hour, 3, 3), "<proto>tcp</proto>", "<proto>sctp</proto>", 1)
@@ -533,6 +665,10 @@ func fakeFWLogDo(t *testing.T, page func(n int) []string, started *int) fwlogDo 
 	}
 }
 
+// freeFWLogCharge grants every job charge; the tests using it check paging,
+// not the lease budget.
+func freeFWLogCharge() error { return nil }
+
 // TestCollectFWLogHourFullLastPageIsNlogsCap: 20 full pages are read and
 // the hour is incomplete with nlogs_cap; no 21st job is started.
 func TestCollectFWLogHourFullLastPageIsNlogsCap(t *testing.T) {
@@ -544,7 +680,7 @@ func TestCollectFWLogHourFullLastPageIsNlogsCap(t *testing.T) {
 	calls := 0
 	agg := newFWLogAggregator(netdevcontract.FWLogTraffic)
 	o, err := collectFWLogHour(context.Background(), context.Background(),
-		fakeFWLogDo(t, func(int) []string { return full }, &calls), netdevcontract.FWLogTraffic, fwlogTestHour, agg)
+		fakeFWLogDo(t, func(int) []string { return full }, &calls), freeFWLogCharge, netdevcontract.FWLogTraffic, fwlogTestHour, agg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -575,7 +711,7 @@ func TestCollectFWLogHourMemoryCapStopsReading(t *testing.T) {
 				out[i] = fwlogEntry(fwlogTestHour, 1, p*len(full)+i)
 			}
 			return out
-		}, &calls), netdevcontract.FWLogTraffic, fwlogTestHour, agg)
+		}, &calls), freeFWLogCharge, netdevcontract.FWLogTraffic, fwlogTestHour, agg)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -607,7 +743,7 @@ func TestCollectFWLogHourWallClockBudgetIsJobFailed(t *testing.T) {
 		b, err := do(c, r)
 		cancel() // the call's budget ends after the enqueue
 		return b, err
-	}, netdevcontract.FWLogTraffic, fwlogTestHour, agg)
+	}, freeFWLogCharge, netdevcontract.FWLogTraffic, fwlogTestHour, agg)
 	if err != nil || !slices.Equal(o.reasons, []netdevcontract.FWLogReason{netdevcontract.FWLogReasonJobFailed}) || o.pages != 0 {
 		t.Fatalf("%+v %v", o, err)
 	}
@@ -615,7 +751,7 @@ func TestCollectFWLogHourWallClockBudgetIsJobFailed(t *testing.T) {
 	parent, pcancel := context.WithCancel(context.Background())
 	pcancel()
 	calls = 0
-	if _, err := collectFWLogHour(parent, parent, do, netdevcontract.FWLogTraffic, fwlogTestHour, agg); !errors.Is(err, context.Canceled) {
+	if _, err := collectFWLogHour(parent, parent, do, freeFWLogCharge, netdevcontract.FWLogTraffic, fwlogTestHour, agg); !errors.Is(err, context.Canceled) {
 		t.Fatalf("%v", err)
 	}
 }
