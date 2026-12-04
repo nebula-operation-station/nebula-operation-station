@@ -181,7 +181,14 @@ func checkPANOSReadable(dev executordb.NetDevice) error {
 }
 
 // readPANOS runs one authorized PAN-OS read of dev. g is the spent grant.
-func (s *Service) readPANOS(ctx context.Context, dev executordb.NetDevice, g netDeviceGrant, read pb.NetDeviceRead) (*pb.ReadNetDeviceResponse, error) {
+// A log read goes to readPANOSLog with hour (checked by ReadNetDevice);
+// every other read ignores hour, which ValidateReadNetDeviceRequest
+// requires to be unset for it.
+func (s *Service) readPANOS(ctx context.Context, dev executordb.NetDevice, g netDeviceGrant, read pb.NetDeviceRead,
+	hour time.Time) (*pb.ReadNetDeviceResponse, error) {
+	if _, isLog := fwlogReadType(read); isLog {
+		return s.readPANOSLog(ctx, dev, g, read, hour)
+	}
 	spec, ok := panosReadSpecs[read]
 	if !ok {
 		return nil, status.Error(codes.InvalidArgument, "read network device: unknown read")

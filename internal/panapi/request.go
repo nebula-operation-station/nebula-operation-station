@@ -127,6 +127,7 @@ type Request struct {
 	action   string // "show" or "get" for type=config
 	xpath    string
 	cmd      string
+	form     string // type=log only: the fixed form built in logs.go
 	maxBytes int64
 }
 
@@ -134,9 +135,11 @@ type Request struct {
 func (r Request) valid() bool {
 	switch r.typ {
 	case "op":
-		return r.cmd != "" && r.action == "" && r.xpath == "" && r.maxBytes > 0
+		return r.cmd != "" && r.action == "" && r.xpath == "" && r.form == "" && r.maxBytes > 0
 	case "config":
-		return (r.action == "show" || r.action == "get") && r.xpath != "" && r.cmd == "" && r.maxBytes > 0
+		return (r.action == "show" || r.action == "get") && r.xpath != "" && r.cmd == "" && r.form == "" && r.maxBytes > 0
+	case "log":
+		return r.form != "" && r.action == "" && r.xpath == "" && r.cmd == "" && r.maxBytes > 0
 	}
 	return false
 }
@@ -144,6 +147,9 @@ func (r Request) valid() bool {
 // body returns the form-encoded POST body. The API key is never part of it;
 // it travels in the X-PAN-KEY header only.
 func (r Request) body() string {
+	if r.typ == "log" {
+		return r.form
+	}
 	v := url.Values{"type": {r.typ}}
 	if r.typ == "op" {
 		v.Set("cmd", r.cmd)

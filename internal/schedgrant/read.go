@@ -83,8 +83,14 @@ const (
 	NetDeviceReadPANOSSecurityRules = "panos_security_rules"
 	NetDeviceReadPANOSNATRules      = "panos_nat_rules"
 	NetDeviceReadPANOSRuleHitCounts = "panos_rule_hit_counts"
-	netDeviceFamilyCBS              = "cbs"
-	netDeviceFamilyPANOS            = "panos"
+	// NetDeviceReadPANOSLogTrafficHourly and NetDeviceReadPANOSLogThreatHourly
+	// are the ADR 0012 D5 log reads (panos.log.traffic_hourly and
+	// panos.log.threat_hourly, NS-12): hourly aggregates read with the
+	// device's separate read-only log key.
+	NetDeviceReadPANOSLogTrafficHourly = "panos_log_traffic_hourly"
+	NetDeviceReadPANOSLogThreatHourly  = "panos_log_threat_hourly"
+	netDeviceFamilyCBS                 = "cbs"
+	netDeviceFamilyPANOS               = "panos"
 )
 
 var netDeviceReads = []struct{ name, family string }{
@@ -98,6 +104,14 @@ var netDeviceReads = []struct{ name, family string }{
 	{NetDeviceReadPANOSSecurityRules, netDeviceFamilyPANOS},
 	{NetDeviceReadPANOSNATRules, netDeviceFamilyPANOS},
 	{NetDeviceReadPANOSRuleHitCounts, netDeviceFamilyPANOS},
+	{NetDeviceReadPANOSLogTrafficHourly, netDeviceFamilyPANOS},
+	{NetDeviceReadPANOSLogThreatHourly, netDeviceFamilyPANOS},
+}
+
+// IsNetDeviceLogRead reports whether name is one of the firewall log reads,
+// which use the device's log key and no other credential.
+func IsNetDeviceLogRead(name string) bool {
+	return name == NetDeviceReadPANOSLogTrafficHourly || name == NetDeviceReadPANOSLogThreatHourly
 }
 
 // NetDeviceReads returns a copy of the closed list of typed device reads.

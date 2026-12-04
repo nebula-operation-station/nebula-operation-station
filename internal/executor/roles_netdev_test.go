@@ -152,8 +152,8 @@ func TestNetDevCollectorMayCallOnlyTypedReads(t *testing.T) {
 }
 
 // TestReadNetDeviceProtoIsClosedAndTyped pins the wire contract: the
-// request is exactly {device_id, read}; the read enum is the closed set of
-// ten typed reads; no message reachable from request or reply has a bytes
+// request is exactly {device_id, read, hour_unix}; the read enum is the
+// closed set of twelve typed reads (ten config/state reads, two log reads); no message reachable from request or reply has a bytes
 // field or a free-form command, XPath, URL or raw-text field.
 func TestReadNetDeviceProtoIsClosedAndTyped(t *testing.T) {
 	svc := pb.File_nebula_executor_v1_executor_proto.Services().ByName("ExecutorService")
@@ -165,12 +165,15 @@ func TestReadNetDeviceProtoIsClosedAndTyped(t *testing.T) {
 		t.Fatal("ReadNetDevice must be unary")
 	}
 	in := m.Input()
-	if in.Fields().Len() != 2 {
-		t.Fatalf("ReadNetDeviceRequest has %d fields, want 2", in.Fields().Len())
+	// The only field beyond {device_id, read} is the hour of a log read
+	// (ADR 0012 D5, NS-12): an integer, never a filter or query.
+	if in.Fields().Len() != 3 {
+		t.Fatalf("ReadNetDeviceRequest has %d fields, want 3", in.Fields().Len())
 	}
-	id, rd := in.Fields().ByName("device_id"), in.Fields().ByName("read")
+	id, rd, hr := in.Fields().ByName("device_id"), in.Fields().ByName("read"), in.Fields().ByName("hour_unix")
 	if id == nil || id.Number() != 1 || id.Kind() != protoreflect.StringKind ||
-		rd == nil || rd.Number() != 2 || rd.Kind() != protoreflect.EnumKind || rd.Enum().Name() != "NetDeviceRead" {
+		rd == nil || rd.Number() != 2 || rd.Kind() != protoreflect.EnumKind || rd.Enum().Name() != "NetDeviceRead" ||
+		hr == nil || hr.Number() != 3 || hr.Kind() != protoreflect.Int64Kind || hr.IsList() {
 		t.Fatalf("ReadNetDeviceRequest fields %v", in.Fields())
 	}
 	wantReads := []string{
@@ -179,6 +182,7 @@ func TestReadNetDeviceProtoIsClosedAndTyped(t *testing.T) {
 		"NET_DEVICE_READ_CBS_MAC_TABLE", "NET_DEVICE_READ_CBS_LLDP",
 		"NET_DEVICE_READ_PANOS_ZONES", "NET_DEVICE_READ_PANOS_OBJECTS", "NET_DEVICE_READ_PANOS_SECURITY_RULES",
 		"NET_DEVICE_READ_PANOS_NAT_RULES", "NET_DEVICE_READ_PANOS_RULE_HIT_COUNTS",
+		"NET_DEVICE_READ_PANOS_LOG_TRAFFIC_HOURLY", "NET_DEVICE_READ_PANOS_LOG_THREAT_HOURLY",
 	}
 	vals := rd.Enum().Values()
 	if vals.Len() != len(wantReads) {

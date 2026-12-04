@@ -226,8 +226,12 @@ func printReadGrant(out io.Writer, p *pb.PendingReadGrant, doc permit.ReadGrantD
 	if len(doc.NetDeviceTargets) > 0 {
 		fmt.Fprintf(out, "  network devices (%d):\n", len(doc.NetDeviceTargets))
 		for _, nd := range doc.NetDeviceTargets {
-			fmt.Fprintf(out, "    %s  trust pin %s generation %d  credential version %d  reads (%d): %s\n",
-				s(nd.DeviceID), s(nd.TrustPin), nd.TrustGeneration, nd.CredentialVersion,
+			logVersion := ""
+			if nd.LogCredentialVersion != 0 {
+				logVersion = fmt.Sprintf("  log credential version %d", nd.LogCredentialVersion)
+			}
+			fmt.Fprintf(out, "    %s  trust pin %s generation %d  credential version %d%s  reads (%d): %s\n",
+				s(nd.DeviceID), s(nd.TrustPin), nd.TrustGeneration, nd.CredentialVersion, logVersion,
 				len(nd.Reads), joinSafe(s, nd.Reads))
 		}
 	}
