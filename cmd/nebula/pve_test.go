@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -569,6 +570,85 @@ func TestPveRemoteImagePrepareCommand(t *testing.T) {
 		}
 	}
 	if strings.Join(trail, "|") != "image_prepare=storages=local-lvm vmids=9000-9099 (was off)|image_prepare=off (was storages=local-lvm vmids=9000-9099)" {
+		t.Fatalf("trail: %q", trail)
+	}
+}
+
+// TestPveRemoteGuestProvisionCommand: guest provisioning is off for a new
+// remote; guest-provision enables and turns it off with a typed 'yes',
+// refuses mixed, incomplete or malformed arguments before asking, list
+// shows it, and the trail names the admin UID.
+func TestPveRemoteGuestProvisionCommand(t *testing.T) {
+	dir := pveTestDataDir(t)
+	endpoint, pin := pvePinningServer(t, pveSelfSignedCert(t))
+	var out bytes.Buffer
+	if err := pveCmd([]string{"remote", "add", "testlab", "--kind", "standalone", "--endpoint", endpoint},
+		strings.NewReader(pin+"\n"), pveTestAsk(t), &out); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+	if rm, ok := pvePeekRemote(t, dir); !ok || rm.GuestProvision.Enabled() {
+		t.Fatalf("new remote not off: %+v", rm.GuestProvision)
+	}
+	full := []string{"remote", "guest-provision", "testlab", "--template-pool", "nos-templates", "--vmids", "9100-9199",
+		"--storage", "local-lvm", "--bridge", "vmbr0", "--bridge", "zone1/vnet1"}
+	for _, args := range [][]string{
+		{"remote", "guest-provision", "testlab"},
+		{"remote", "guest-provision", "--off"},
+		append(slices.Clone(full), "--off"),
+		{"remote", "guest-provision", "testlab", "--template-pool", "nos-templates", "--vmids", "9100-9199", "--storage", "local-lvm"},
+		{"remote", "guest-provision", "testlab", "--template-pool", "nos-templates", "--vmids", "9100-4294967296", "--storage", "local-lvm", "--bridge", "vmbr0"},
+		{"remote", "guest-provision", "testlab", "--template-pool", "nos-templates", "--vmids", "9100", "--storage", "local-lvm", "--bridge", "vmbr0"},
+		{"remote", "guest-provision", "testlab", "--template-pool", "nos-templates", "--vmids", "9100-9199", "--storage", "local-lvm", "--bridge", "a/b/c"},
+	} {
+		// An empty stdin: a refused argument list must fail before asking.
+		if err := pveCmd(args, strings.NewReader(""), pveTestAsk(t), &out); err == nil {
+			t.Fatalf("%v accepted", args)
+		}
+	}
+	if err := pveCmd(full, strings.NewReader("no\n"), pveTestAsk(t), &out); err == nil {
+		t.Fatal("accepted a 'no' confirmation")
+	}
+	if rm, _ := pvePeekRemote(t, dir); rm.GuestProvision.Enabled() {
+		t.Fatalf("scope changed although not confirmed: %+v", rm.GuestProvision)
+	}
+	out.Reset()
+	if err := pveCmd(full, strings.NewReader("yes\n"), pveTestAsk(t), &out); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	const want = "pool=nos-templates vmids=9100-9199 storages=local-lvm bridges=vmbr0,zone1/vnet1"
+	if rm, _ := pvePeekRemote(t, dir); rm.GuestProvision.String() != want {
+		t.Fatalf("enabled scope: %+v", rm.GuestProvision)
+	}
+	if !strings.Contains(out.String(), "guest provisioning: "+want) {
+		t.Fatalf("output: %s", out.String())
+	}
+	var listOut bytes.Buffer
+	if err := pveCmd([]string{"remote", "list"}, strings.NewReader(""), pveTestAsk(t), &listOut); err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if !strings.Contains(listOut.String(), "GUEST PROVISIONING") || !strings.Contains(listOut.String(), want) {
+		t.Fatalf("list output: %s", listOut.String())
+	}
+	if err := pveCmd([]string{"remote", "guest-provision", "testlab", "--off"}, strings.NewReader("yes\n"), pveTestAsk(t), &out); err != nil {
+		t.Fatalf("off: %v", err)
+	}
+	if rm, _ := pvePeekRemote(t, dir); rm.GuestProvision.Enabled() {
+		t.Fatalf("scope still on: %+v", rm.GuestProvision)
+	}
+	changes, err := pveTestDB(t, dir).RemoteChanges("testlab")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var trail []string
+	for _, c := range changes {
+		if c.ChangeType == executordb.ChangeGuestProvision {
+			trail = append(trail, c.Detail)
+			if !strings.Contains(c.Actor, "uid") {
+				t.Fatalf("actor %q is not the admin UID", c.Actor)
+			}
+		}
+	}
+	if strings.Join(trail, "|") != "guest_provision="+want+" (was off)|guest_provision=off (was "+want+")" {
 		t.Fatalf("trail: %q", trail)
 	}
 }

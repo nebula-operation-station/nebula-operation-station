@@ -562,5 +562,10 @@ supported PVE minor version before the extension is enabled.
    `Datastore.AllocateSpace` on the target storage, further `VM.Config.*`
    (for example `VM.Config.Network`, `VM.Config.Cloudinit`) and `SDN.Use` on
    the bridge. These are **not** part of the image preparation extension and
-   were not added; the "Configuration extension" row covers part of it, the
-   clone itself has no row yet.
+   were not added there. They are now the separate opt-in guest provisioning
+   profile (maintainer decision 2026-12-03, pi16; spec 06
+   [v33-06-01](../spec/06-credentials.md#v33-06-01)): `VM.Clone` on the
+   template pool, `VM.Allocate` and `VM.Config.{Disk,CPU,Memory,Network,
+   Cloudinit}` in the enabled VMID range, `Datastore.AllocateSpace` on the
+   target storages and `SDN.Use` on the allowed bridges, set with
+   `nebula pve remote guest-provision` (previously: the clone had no row).
