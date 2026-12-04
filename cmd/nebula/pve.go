@@ -35,6 +35,7 @@ const pveUsage = `usage: nebula pve remote add <id> --kind cluster|standalone --
        nebula pve remote repin <id> [--ca-file PATH]
        nebula pve remote set-site <id> onsite|offsite
        nebula pve remote image-prepare <id> (--storage ID ... [--pool POOL] [--vmids MIN-MAX] | --off)
+       nebula pve remote guest-provision <id> (--template-pool POOL --vmids MIN-MAX --storage ID ... --bridge BRIDGE|ZONE/VNET ... | --off)
        nebula pve remote list
        nebula pve image add <local-id> --os OS --release RELEASE --arch amd64|arm64 --url https://... --sha256 HEX --disk-format qcow2|raw
        nebula pve image remove <local-id>
@@ -61,6 +62,17 @@ itself needs the VMID range: its create call names no pool.
 image-prepare changes it for an existing remote (typed 'yes'); a
 narrower scope or --off re-checks the action token, and a token with
 privileges outside the new scope is withdrawn: rotate in one that fits.
+
+The guest provisioning profile is off by default as well. Only the
+local admin enables it per existing remote with guest-provision (typed
+'yes'); each privilege is then accepted on exactly its target and
+nowhere else: VM.Clone on /pool/<template pool>, VM.Allocate and
+VM.Config.{Disk,CPU,Memory,Network,Cloudinit} on /vms/<vmid> inside
+the VMID range, Datastore.AllocateSpace on /storage/<id> of each
+--storage, SDN.Use on /sdn/zones/localnetwork/<bridge> for --bridge
+BRIDGE or /sdn/zones/<zone>/<vnet> for --bridge ZONE/VNET. A narrower
+scope or --off re-checks the action token and withdraws it when it
+no longer fits.
 
 If the executor reports the stored cluster CA as missing or unusable,
 restore it with repin --ca-file and type the unchanged current pin as
@@ -165,15 +177,9 @@ func parsePveImageScope(storages []string, pool, vmids string) (*pb.PVEImagePrep
 	if len(storages) == 0 && pool == "" && vmids == "" {
 		return nil, nil
 	}
-	var lo, hi uint64
-	if vmids != "" {
-		a, b, ok := strings.Cut(vmids, "-")
-		var errA, errB error
-		lo, errA = strconv.ParseUint(a, 10, 64)
-		hi, errB = strconv.ParseUint(b, 10, 64)
-		if !ok || errA != nil || errB != nil {
-			return nil, fmt.Errorf("VMID range %q: want MIN-MAX, for example 9000-9099", vmids)
-		}
+	lo, hi, err := parsePveVMIDRange(vmids)
+	if err != nil {
+		return nil, err
 	}
 	scope, err := executor.NewPveImagePrepareScope(storages, pool, lo, hi)
 	if err != nil {
@@ -196,6 +202,63 @@ func pveImageScopeText(s *pb.PVEImagePrepareScope) string {
 		out += fmt.Sprintf(" vmids=%d-%d", s.GetMinVmid(), s.GetMaxVmid())
 	}
 	return out
+}
+
+// parsePveVMIDRange parses a VMID range "MIN-MAX"; empty is 0, 0. The
+// bounds are checked by the scope constructors (32 bits, MIN <= MAX).
+func parsePveVMIDRange(vmids string) (uint64, uint64, error) {
+	if vmids == "" {
+		return 0, 0, nil
+	}
+	a, b, ok := strings.Cut(vmids, "-")
+	lo, errA := strconv.ParseUint(a, 10, 64)
+	hi, errB := strconv.ParseUint(b, 10, 64)
+	if !ok || errA != nil || errB != nil {
+		return 0, 0, fmt.Errorf("VMID range %q: want MIN-MAX, for example 9000-9099", vmids)
+	}
+	return lo, hi, nil
+}
+
+// pveBridgeFlag is the repeatable --bridge flag of guest-provision.
+type pveBridgeFlag []string
+
+func (f *pveBridgeFlag) String() string { return strings.Join(*f, ",") }
+func (f *pveBridgeFlag) Set(s string) error {
+	if len(*f) >= executor.MaxPveGuestScopeBridges {
+		return fmt.Errorf("at most %d bridges", executor.MaxPveGuestScopeBridges)
+	}
+	*f = append(*f, s)
+	return nil
+}
+
+// parsePveGuestScope builds the guest provisioning scope of the CLI
+// flags. The executor checks the same again; checking here refuses a
+// malformed scope before anything is asked. No flags at all is nil.
+func parsePveGuestScope(pool, vmids string, storages, bridges []string) (*pb.PVEGuestProvisionScope, error) {
+	if pool == "" && vmids == "" && len(storages) == 0 && len(bridges) == 0 {
+		return nil, nil
+	}
+	lo, hi, err := parsePveVMIDRange(vmids)
+	if err != nil {
+		return nil, err
+	}
+	scope, err := executor.NewPveGuestProvisionScope(pool, lo, hi, storages, bridges)
+	if err != nil {
+		return nil, fmt.Errorf("guest provisioning scope: %w (give --template-pool, --vmids MIN-MAX with 100 <= MIN <= MAX <= 4294967295, 1 to %d distinct --storage and 1 to %d distinct --bridge BRIDGE or ZONE/VNET)",
+			err, executor.MaxPveGuestScopeStorages, executor.MaxPveGuestScopeBridges)
+	}
+	return &pb.PVEGuestProvisionScope{TemplatePool: scope.TemplatePool, MinVmid: uint64(scope.MinVMID), MaxVmid: uint64(scope.MaxVMID),
+		Storages: scope.Storages, Bridges: scope.Bridges}, nil
+}
+
+// pveGuestScopeText is the list form of a guest provisioning scope: "off"
+// or "pool=... vmids=MIN-MAX storages=... bridges=...".
+func pveGuestScopeText(s *pb.PVEGuestProvisionScope) string {
+	if s == nil || (s.GetTemplatePool() == "" && s.GetMinVmid() == 0 && s.GetMaxVmid() == 0 && len(s.GetStorages()) == 0 && len(s.GetBridges()) == 0) {
+		return "off"
+	}
+	return fmt.Sprintf("pool=%s vmids=%d-%d storages=%s bridges=%s", s.GetTemplatePool(), s.GetMinVmid(), s.GetMaxVmid(),
+		strings.Join(s.GetStorages(), ","), strings.Join(s.GetBridges(), ","))
 }
 
 // parsePveEndpoint parses one host:port endpoint.
@@ -271,6 +334,8 @@ func pveRemoteCmd(args []string, stdin io.Reader, ask prompter, w io.Writer) err
 		return pveRemoteRepin(args[1:], stdin, ask, w)
 	case "set-site":
 		return pveRemoteSetSite(args[1:], stdin, w)
+	case "guest-provision":
+		return pveRemoteGuestProvision(args[1:], stdin, w)
 	case "image-prepare":
 		return pveRemoteImagePrepare(args[1:], stdin, w)
 	case "list":
@@ -454,6 +519,63 @@ func pveRemoteImagePrepare(args []string, stdin io.Reader, w io.Writer) error {
 	}
 	rm := response.GetRemote()
 	fmt.Fprintf(w, "remote %s image preparation: %s\n", rm.RemoteId, pveImageScopeText(rm.GetImagePrepare()))
+	return nil
+}
+
+// pveRemoteGuestProvision implements `nebula pve remote guest-provision`:
+// it enables, changes or (with --off) disables the guest provisioning
+// profile of an existing remote. Only the admin role reaches the RPC; the
+// executor audits the change and re-checks the action token when the
+// scope is narrowed, withdrawing it when it no longer fits.
+func pveRemoteGuestProvision(args []string, stdin io.Reader, w io.Writer) error {
+	fs := flag.NewFlagSet("pve remote guest-provision", flag.ContinueOnError)
+	pool := fs.String("template-pool", "", "pool of the templates that may be cloned (VM.Clone)")
+	vmids := fs.String("vmids", "", "VMID range MIN-MAX of new guests")
+	var storages pveStorageFlag
+	fs.Var(&storages, "storage", "target storage ID (repeatable)")
+	var bridges pveBridgeFlag
+	fs.Var(&bridges, "bridge", "allowed bridge BRIDGE or SDN VNet ZONE/VNET (repeatable)")
+	off := fs.Bool("off", false, "turn guest provisioning off")
+	id, flagArgs := pveSplitID(args)
+	if err := fs.Parse(flagArgs); err != nil {
+		return err
+	}
+	if id == "" || fs.NArg() != 0 {
+		return errors.New(strings.TrimSpace(pveUsage))
+	}
+	scope, err := parsePveGuestScope(*pool, *vmids, storages, bridges)
+	if err != nil {
+		return err
+	}
+	switch {
+	case *off && scope != nil:
+		return errors.New("give either --off or a scope (--template-pool, --vmids, --storage, --bridge), not both")
+	case !*off && scope == nil:
+		return errors.New("give a scope (--template-pool, --vmids, --storage, --bridge) or --off")
+	case *off:
+		scope = &pb.PVEGuestProvisionScope{}
+	}
+	conn, err := dialExecutor()
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	c := pb.NewExecutorServiceClient(conn)
+	line, err := pveAskLine(stdin, fmt.Sprintf("Type 'yes' to set guest provisioning of remote %s to %s: ", id, pveGuestScopeText(scope)), "confirmation")
+	if err != nil {
+		return err
+	}
+	if line != "yes" {
+		return errors.New("guest provisioning not changed")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	response, err := c.SetPVERemoteSite(ctx, &pb.SetPVERemoteSiteRequest{RemoteId: id, GuestProvision: scope})
+	if err != nil {
+		return err
+	}
+	rm := response.GetRemote()
+	fmt.Fprintf(w, "remote %s guest provisioning: %s\n", rm.RemoteId, pveGuestScopeText(rm.GetGuestProvision()))
 	return nil
 }
 
@@ -669,7 +791,7 @@ func pveRemoteList(args []string, w io.Writer) error {
 		return nil
 	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "ID\tKIND\tSITE\tSTATE\tPIN (GEN)\tENDPOINTS\tREAD CREDENTIAL\tIMAGE PREPARATION\tUPDATED")
+	fmt.Fprintln(tw, "ID\tKIND\tSITE\tSTATE\tPIN (GEN)\tENDPOINTS\tREAD CREDENTIAL\tIMAGE PREPARATION\tGUEST PROVISIONING\tUPDATED")
 	for _, r := range remotes {
 		eps := make([]string, 0, len(r.Endpoints))
 		for _, ep := range r.Endpoints {
@@ -680,9 +802,10 @@ func pveRemoteList(args []string, w io.Writer) error {
 		if site == "" {
 			site = "unset"
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s (gen %d)\t%s\t%s\t%s\t%s\n",
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s (gen %d)\t%s\t%s\t%s\t%s\t%s\n",
 			r.RemoteId, r.Kind, site, r.State, prefix64(r.TrustPin), r.TrustGeneration,
-			strings.Join(eps, " "), cred, pveImageScopeText(r.GetImagePrepare()), time.Unix(r.UpdatedAtUnix, 0).Format(time.RFC3339))
+			strings.Join(eps, " "), cred, pveImageScopeText(r.GetImagePrepare()), pveGuestScopeText(r.GetGuestProvision()),
+			time.Unix(r.UpdatedAtUnix, 0).Format(time.RFC3339))
 	}
 	return tw.Flush()
 }

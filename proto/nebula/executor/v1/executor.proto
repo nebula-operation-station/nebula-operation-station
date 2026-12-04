@@ -539,6 +539,8 @@ service ExecutorService {
   // node reboot refuses an offsite or unset remote (ADR 0006 P2-01).
   // With image_prepare instead of a site it sets the remote's image
   // preparation scope (spec 06 v23-06-03): admin-set remote metadata.
+  // With guest_provision instead it sets the remote's guest provisioning
+  // scope the same way (spec 06 v23-06-03, pi16).
   rpc SetPVERemoteSite(SetPVERemoteSiteRequest) returns (SetPVERemoteSiteResponse);
   // Proposes a HIGH permit bound to current trust, endpoints and credentials.
   rpc ProposePVERepin(ProposePVERepinRequest) returns (ProposePVERepinResponse);
@@ -2639,6 +2641,26 @@ message PVEAdminRemote {
   // image_prepare is the action token's image preparation scope; unset
   // or empty means off.
   PVEImagePrepareScope image_prepare = 14;
+  // guest_provision is the action token's guest provisioning scope; unset
+  // or empty means off.
+  PVEGuestProvisionScope guest_provision = 15;
+}
+
+// PVEGuestProvisionScope is the per-remote opt-in scope of the PVE action
+// token's guest provisioning profile (spec 06 v23-06-03). All fields
+// empty means off. When on, every field is required: VM.Clone only on
+// /pool/<template_pool>; VM.Allocate and VM.Config.{Disk,CPU,Memory,
+// Network,Cloudinit} only on /vms/<vmid> in [min_vmid, max_vmid];
+// Datastore.AllocateSpace only on /storage/<id> of storages (1 to 16);
+// SDN.Use only on the path of a bridges entry (1 to 16): "BRIDGE" is
+// /sdn/zones/localnetwork/BRIDGE, "ZONE/VNET" is /sdn/zones/ZONE/VNET.
+// VMIDs above 4294967295 are refused.
+message PVEGuestProvisionScope {
+  string template_pool = 1;
+  uint64 min_vmid = 2;
+  uint64 max_vmid = 3;
+  repeated string storages = 4;
+  repeated string bridges = 5;
 }
 
 // PVEImagePrepareScope is the per-remote scope of the PVE action token's
@@ -2683,13 +2705,19 @@ message ListPVEAdminRemotesRequest {}
 
 message SetPVERemoteSiteRequest {
   string remote_id = 1;
-  // site is "onsite" or "offsite". Empty when image_prepare is set.
+  // site is "onsite" or "offsite". Empty when image_prepare or
+  // guest_provision is set.
   string site = 2;
   // image_prepare, when present, replaces the remote's image preparation
   // scope instead of setting the site (an empty message turns it off).
-  // Exactly one of site and image_prepare is given. A narrowed scope
-  // re-checks the action token and withdraws it if it no longer fits.
+  // Exactly one of site, image_prepare and guest_provision is given. A
+  // narrowed scope re-checks the action token and withdraws it if it no
+  // longer fits.
   PVEImagePrepareScope image_prepare = 3;
+  // guest_provision, when present, replaces the remote's guest
+  // provisioning scope (an empty message turns it off), like
+  // image_prepare.
+  PVEGuestProvisionScope guest_provision = 4;
 }
 
 message SetPVERemoteSiteResponse {
