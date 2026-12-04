@@ -95,10 +95,11 @@ func TestReadNetDeviceRefusesMalformedRequest(t *testing.T) {
 // TestReadNetDeviceRefusesBlockedAndRemovedDevices: a blocked device is
 // FailedPrecondition, a removed (tombstoned) or unknown device NotFound, a
 // read of the other family InvalidArgument; a live CBS device with a
-// matching read under an approved device read lease answers Unimplemented
-// (CBS device I/O is nd23b), a live PAN-OS device Unavailable here because
-// the test dialer reaches no device. No reply is returned in any case and
-// no error repeats a vault reference.
+// matching read under an approved device read lease is authorized and then
+// refused for its test credential (not an SSH key) before any I/O
+// (netDevReadAuthorized; previously Unimplemented), a live PAN-OS device
+// Unavailable here because the test dialer reaches no device. No reply is
+// returned in any case and no error repeats a vault reference.
 func TestReadNetDeviceRefusesBlockedAndRemovedDevices(t *testing.T) {
 	ge := newNetDevGrantEnv(t)
 	ge.svc.transport.DialContext = func(context.Context, string, string) (net.Conn, error) {
@@ -138,7 +139,7 @@ func TestReadNetDeviceRefusesBlockedAndRemovedDevices(t *testing.T) {
 	var cases []tc
 	for _, r := range cbsReads {
 		cases = append(cases,
-			tc{"core-sw", r, codes.Unimplemented},
+			tc{"core-sw", r, codes.FailedPrecondition},
 			tc{"edge-fw", r, codes.InvalidArgument},
 			tc{"blocked-sw", r, codes.FailedPrecondition},
 			tc{"old-sw", r, codes.NotFound},
@@ -158,6 +159,9 @@ func TestReadNetDeviceRefusesBlockedAndRemovedDevices(t *testing.T) {
 		if status.Code(err) != c.want || got != nil {
 			t.Errorf("%s %v: got %v, %v; want %v and no reply", c.id, c.read, got, err, c.want)
 			continue
+		}
+		if c.id == "core-sw" && c.want == codes.FailedPrecondition && !netDevReadAuthorized(err) {
+			t.Errorf("%s %v: %v, want authorized", c.id, c.read, err)
 		}
 		for _, ref := range []string{gone.DigestKeyRef, gone.FingerprintKeyRef, "netdev-"} {
 			if ref != "" && strings.Contains(err.Error(), ref) {

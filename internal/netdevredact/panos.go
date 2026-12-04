@@ -6,8 +6,9 @@
 //
 // This file holds the PAN-OS part for the typed reads of ND-14: an
 // element-path allowlist per read, applied to the XML API reply before it
-// is parsed. CBS redaction and the keyed config digests and fingerprints
-// of ND-07 are not part of it yet.
+// is parsed. cbs.go holds the keyword rule for the free-text fields of
+// the typed CBS reads. CBS configuration redaction and the keyed config
+// digests and fingerprints of ND-07 are not part of it yet.
 package netdevredact
 
 import (

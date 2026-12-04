@@ -419,15 +419,22 @@ func (e *ndEnv) authorizedReads() int {
 	return strings.Count(e.logs.String(), `"kind":"netdev_read_authorized"`)
 }
 
+// ndCBSCredentialRefused is the fixed error a CBS read returns after the
+// spend when the stored credential is not an SSH private key, as ndSecret
+// is not: the read path refuses it before any device I/O (ND-14).
+const ndCBSCredentialRefused = "read network device: the read credential is unavailable, changed, or not a user name with an unencrypted SSH private key"
+
 // wantAuthorized asserts that a read passed every authority check: the
-// executor recorded the spend. Device I/O itself is not implemented yet
-// (ND-14), so the reply must be Unimplemented. Any other code means the
-// read path changed; requireNoNetDevReadIO stops every ndEnv before that
-// path could dial the registered address.
+// executor recorded the spend. The CBS device I/O (ND-14) then refuses
+// ndSecret, which is not an SSH private key, before it opens a connection,
+// so the reply must be exactly that refusal (previously Unimplemented,
+// before CBS device I/O existed). Any other code means the read path
+// changed; requireNoNetDevReadIO and ndFailDial stop every ndEnv before
+// that path could dial the registered address.
 func (e *ndEnv) wantAuthorized(before int, err error) {
 	e.t.Helper()
-	if c := status.Code(err); c != codes.Unimplemented {
-		e.t.Fatalf("authorized read: want Unimplemented after the authority checks (no device I/O in tests), got %v", err)
+	if c := status.Code(err); c != codes.FailedPrecondition || status.Convert(err).Message() != ndCBSCredentialRefused {
+		e.t.Fatalf("authorized read: want the credential refusal after the authority checks (no device I/O in tests), got %v", err)
 	}
 	if got := e.authorizedReads(); got != before+1 {
 		e.t.Fatalf("authorized read: %d netdev_read_authorized audit lines, want %d", got, before+1)
@@ -563,6 +570,7 @@ var ndReadPathCalls = map[string]string{
 // test instead of reaching the network.
 var ndDeviceIOEntries = map[string]string{
 	"readPANOS": "PAN-OS device read after the spend; dials through Service.SetDeviceDialer",
+	"readCBS":   "CBS device read after the spend; dials (host key probe and login) through Service.SetDeviceDialer",
 }
 
 // ndGrantCheck is the lease check every device I/O entry must follow.

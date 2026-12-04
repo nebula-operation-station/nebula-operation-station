@@ -21,8 +21,8 @@ import (
 // refuses every read while a credential set or rotation has not yet
 // revoked the device's leases (netDevCredWriteMu), then
 // requires an approved device read lease and spends it
-// (checkNetDeviceGrant, ND-13). A PAN-OS read then runs the device I/O of
-// netdev_read_panos.go (ND-14); a CBS read still answers Unimplemented.
+// (checkNetDeviceGrant, ND-13). The read then runs the device I/O of
+// netdev_read_panos.go or netdev_read_cbs.go (ND-14).
 
 // netDeviceReadFamilies maps every typed read to the one device family it
 // applies to. A value missing here is not a read and is refused.
@@ -65,16 +65,13 @@ func ValidateReadNetDeviceRequest(req *pb.ReadNetDeviceRequest) error {
 
 // ReadNetDevice runs one typed read against one registered device. It
 // refuses every request it cannot serve or that no device read lease
-// authorizes. A PAN-OS read is served by readPANOS after the spend; for a
-// CBS read it answers Unimplemented after recording the spend and never
-// dials the device or opens a credential.
+// authorizes. A PAN-OS read is served by readPANOS, a CBS read by readCBS,
+// both after the spend.
 //
-// ReadNetDeviceResponse bounds none of its repeated or string fields; the
-// PAN-OS path enforces the per-read limits of ADR 0010 D3/D4 with the
-// parser limits and netdevcontract.ValidateObservation.
-//
-// TODO(nd23b): the same limits for the CBS reads (e.g. the 8,192
-// MAC-entry cap) when CBS device I/O lands.
+// ReadNetDeviceResponse bounds none of its repeated or string fields; both
+// paths enforce the per-read limits of ADR 0010 D3/D4 (for CBS the
+// cbscli output caps, the cbsparse limits such as the 8,192 MAC-entry
+// cap) and netdevcontract.ValidateObservation.
 func (s *Service) ReadNetDevice(ctx context.Context, in *pb.ReadNetDeviceRequest) (*pb.ReadNetDeviceResponse, error) {
 	if err := ValidateReadNetDeviceRequest(in); err != nil {
 		return nil, err
@@ -103,17 +100,18 @@ func (s *Service) ReadNetDevice(ctx context.Context, in *pb.ReadNetDeviceRequest
 	if fam, _ := netDeviceReadFamily(in.Read); fam != dev.Family {
 		return nil, status.Error(codes.InvalidArgument, "read network device: read does not apply to the device family")
 	}
+	// Refusals that need no lease come before the spend: a device the read
+	// path cannot verify, and a device with a read in flight (one session
+	// or request per device at a time, ADR 0010 D3).
 	if dev.Family == netdevcontract.FamilyPANOS {
-		// Refusals that need no lease come before the spend: a device the
-		// read path cannot verify, and a device with a read in flight.
 		if err := checkPANOSReadable(dev); err != nil {
 			return nil, err
 		}
-		if !acquireNetDevRead(dev.ID) {
-			return nil, status.Error(codes.Unavailable, "read network device: another read of the device is in progress; retry later")
-		}
-		defer releaseNetDevRead(dev.ID)
 	}
+	if !acquireNetDevRead(dev.ID) {
+		return nil, status.Error(codes.Unavailable, "read network device: another read of the device is in progress; retry later")
+	}
+	defer releaseNetDevRead(dev.ID)
 	grant, err := s.checkNetDeviceGrant(ctx, in.DeviceId, in.Read, s.clock())
 	if err != nil {
 		st := netDeviceGrantStatus(err)
@@ -126,8 +124,7 @@ func (s *Service) ReadNetDevice(ctx context.Context, in *pb.ReadNetDeviceRequest
 	if dev.Family == netdevcontract.FamilyPANOS {
 		return s.readPANOS(ctx, dev, grant, in.Read)
 	}
-	// CBS device I/O comes with nd23b.
-	return nil, status.Error(codes.Unimplemented, "read network device: device reads are not implemented yet (ND-14)")
+	return s.readCBS(ctx, dev, grant, in.Read)
 }
 
 // netDevReadFailed logs an internal read failure and returns the fixed

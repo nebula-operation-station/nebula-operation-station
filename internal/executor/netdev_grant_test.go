@@ -218,15 +218,25 @@ func TestNetDeviceReadNamesMatchGrantReads(t *testing.T) {
 	}
 }
 
+// netDevReadAuthorized reports whether err is the outcome of a CBS read in
+// these tests that passed every authority check: the lease was spent and
+// readCBS then refused the test credential (a plain string, not an SSH
+// private key) before any device I/O. (Before ND-14 CBS device I/O the
+// marker was Unimplemented.)
+func netDevReadAuthorized(err error) bool {
+	return err != nil && err.Error() == errNetDevCBSCredential.Error()
+}
+
 // TestReadNetDeviceGrantHappyPathRecordsSpend: an approved grant that
-// matches the registry row lets the read reach Unimplemented (no device
-// I/O yet) and spends one unit of the shared per-device counter.
+// matches the registry row lets the read past the authority checks (to
+// the credential refusal, netDevReadAuthorized) and spends one unit of the
+// shared per-device counter.
 func TestReadNetDeviceGrantHappyPathRecordsSpend(t *testing.T) {
 	e := newNetDevGrantEnv(t)
 	id := e.defaultGrant()
 	err := e.read(netDevGrantDevice, pb.NetDeviceRead_NET_DEVICE_READ_CBS_VERSION)
-	if status.Code(err) != codes.Unimplemented {
-		t.Fatalf("read: %v, want Unimplemented", err)
+	if !netDevReadAuthorized(err) {
+		t.Fatalf("read: %v, want authorized", err)
 	}
 	if strings.Contains(err.Error(), netDevGrantSecret) {
 		t.Fatal("error repeats the credential")
@@ -357,7 +367,7 @@ func TestCheckNetDeviceGrantNoCredential(t *testing.T) {
 func TestNetDeviceGrantStaleAfterRepin(t *testing.T) {
 	e := newNetDevGrantEnv(t)
 	e.defaultGrant()
-	if err := e.read(netDevGrantDevice, pb.NetDeviceRead_NET_DEVICE_READ_CBS_VERSION); status.Code(err) != codes.Unimplemented {
+	if err := e.read(netDevGrantDevice, pb.NetDeviceRead_NET_DEVICE_READ_CBS_VERSION); !netDevReadAuthorized(err) {
 		t.Fatalf("before repin: %v", err)
 	}
 	if _, err := e.db.BumpTrustGeneration(netDevGrantDevice, testNetDevPin2); err != nil {
@@ -373,7 +383,7 @@ func TestNetDeviceGrantStaleAfterRepin(t *testing.T) {
 	}
 	// A new grant for the new generation works again.
 	e.defaultGrant()
-	if err := e.read(netDevGrantDevice, pb.NetDeviceRead_NET_DEVICE_READ_CBS_VLANS); status.Code(err) != codes.Unimplemented {
+	if err := e.read(netDevGrantDevice, pb.NetDeviceRead_NET_DEVICE_READ_CBS_VLANS); !netDevReadAuthorized(err) {
 		t.Fatalf("with new grant: %v", err)
 	}
 }
@@ -717,8 +727,8 @@ func TestReadNetDeviceRefusedBetweenCredentialCommitAndRevocation(t *testing.T) 
 			}
 			// A lease approved after the write authorizes the read.
 			e.grant(schedgrant.NetDeviceDefaultRunBudget, 900, time.Hour, tgt)
-			if err := read(e); status.Code(err) != codes.Unimplemented {
-				t.Fatalf("read under a lease approved after %s: %v, want Unimplemented (authorized)", tc.name, err)
+			if err := read(e); !netDevReadAuthorized(err) {
+				t.Fatalf("read under a lease approved after %s: %v, want authorized", tc.name, err)
 			}
 		})
 	}
@@ -842,7 +852,7 @@ func TestNetDevCredentialWriteFailsClosedWhenRevocationAndBlockFail(t *testing.T
 				}
 				// The ahead lease never authorizes: refused by the block, or
 				// stale because nothing was committed.
-				if err := e.concurrentRead(); err == nil || status.Code(err) == codes.Unimplemented {
+				if err := e.concurrentRead(); err == nil || netDevReadAuthorized(err) {
 					t.Fatalf("read with the ahead lease after the failed write: %v, want refused", err)
 				}
 				if g, err := e.check(netDevGrantDevice, pb.NetDeviceRead_NET_DEVICE_READ_CBS_VERSION); err == nil {
@@ -875,8 +885,8 @@ func TestNetDevCredentialWriteFailsClosedWhenRevocationAndBlockFail(t *testing.T
 					t.Fatalf("read after the unblock: %v, want PermissionDenied", err)
 				}
 				e.grant(schedgrant.NetDeviceDefaultRunBudget, 900, time.Hour, tgt)
-				if err := e.concurrentRead(); status.Code(err) != codes.Unimplemented {
-					t.Fatalf("read under a lease approved afterwards: %v, want Unimplemented (authorized)", err)
+				if err := e.concurrentRead(); !netDevReadAuthorized(err) {
+					t.Fatalf("read under a lease approved afterwards: %v, want authorized", err)
 				}
 			})
 		}
@@ -1204,16 +1214,21 @@ func TestNetDeviceGrantBudgetExhausted(t *testing.T) {
 }
 
 // TestNetDeviceGrantConcurrentCallsKeepBudget: many concurrent calls
-// against a budget of 3 succeed exactly three times.
+// against a budget of 3 succeed exactly three times. Concurrent RPCs for
+// one device are partly refused by the one-read-per-device slot
+// (Unavailable, before the spend; ND-14), so the RPC round authorizes at
+// most three and spends exactly what it authorized; concurrent lease
+// checks then use up the rest, and the total is exactly three.
 func TestNetDeviceGrantConcurrentCallsKeepBudget(t *testing.T) {
 	e := newNetDevGrantEnv(t)
 	all := []string{schedgrant.NetDeviceReadCBSVersion, schedgrant.NetDeviceReadCBSVLANs, schedgrant.NetDeviceReadCBSInterfaces,
 		schedgrant.NetDeviceReadCBSMACTable, schedgrant.NetDeviceReadCBSLLDP}
 	e.grant(3, 900, permit.DefaultReadGrantLifetime, e.target(netDevGrantDevice, all...))
 	var (
-		wg                     sync.WaitGroup
-		mu                     sync.Mutex
-		exhausted, unimpl, bad int
+		wg                                 sync.WaitGroup
+		mu                                 sync.Mutex
+		exhausted, authorized, busy, bad   int
+		checked, checkExhausted, checkElse int
 	)
 	for i := 0; i < 20; i++ {
 		r := cbsReads[i%len(cbsReads)]
@@ -1223,11 +1238,13 @@ func TestNetDeviceGrantConcurrentCallsKeepBudget(t *testing.T) {
 			_, err := e.svc.ReadNetDevice(context.Background(), &pb.ReadNetDeviceRequest{DeviceId: netDevGrantDevice, Read: r})
 			mu.Lock()
 			defer mu.Unlock()
-			switch status.Code(err) {
-			case codes.Unimplemented:
-				unimpl++
-			case codes.ResourceExhausted:
+			switch {
+			case netDevReadAuthorized(err):
+				authorized++
+			case status.Code(err) == codes.ResourceExhausted:
 				exhausted++
+			case status.Code(err) == codes.Unavailable:
+				busy++
 			default:
 				bad++
 				t.Errorf("unexpected: %v", err)
@@ -1235,8 +1252,37 @@ func TestNetDeviceGrantConcurrentCallsKeepBudget(t *testing.T) {
 		}()
 	}
 	wg.Wait()
-	if unimpl != 3 || bad != 0 {
-		t.Fatalf("authorized %d (want 3), exhausted %d, other %d", unimpl, exhausted, bad)
+	if authorized < 1 || authorized > 3 || bad != 0 {
+		t.Fatalf("authorized %d (want 1..3), exhausted %d, busy %d, other %d", authorized, exhausted, busy, bad)
+	}
+	// e.spent reserves a probe run, so it is only read at the end.
+	for i := 0; i < 20; i++ {
+		r := cbsReads[i%len(cbsReads)]
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, err := e.check(netDevGrantDevice, r)
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				checked++
+			case errors.Is(err, ErrBudget):
+				checkExhausted++
+			default:
+				// The 15-minute floor of a read already run in the RPC
+				// round refuses that read; it spends nothing.
+				checkElse++
+				if !errors.Is(err, ErrTooSoon) {
+					t.Errorf("check %v: %v", r, err)
+				}
+			}
+		}()
+	}
+	wg.Wait()
+	if authorized+checked != 3 {
+		t.Fatalf("authorized %d (rpc exhausted %d, busy %d) + checked %d, want 3 in total (exhausted %d, other %d)",
+			authorized, exhausted, busy, checked, checkExhausted, checkElse)
 	}
 	if n := e.spent(netDevGrantDevice); n != 3 {
 		t.Fatalf("spent %d, want 3", n)
