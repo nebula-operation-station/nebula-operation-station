@@ -92,6 +92,16 @@ var (
 	// storage or VMID lies outside the remote's enabled scope; nothing is
 	// sent to PVE.
 	ErrPveImageOutOfScope = errors.New("executor: pve image preparation target is outside the enabled scope")
+	// ErrPveGuestScopeInvalid is returned for a misconfigured guest
+	// provisioning scope (no or malformed template pool, a missing,
+	// inverted or out-of-range VMID range, no or too many storage IDs or
+	// bridges, a malformed or repeated entry). It is about the admin's
+	// input, not the token: it is never ErrPveTokenRejected.
+	ErrPveGuestScopeInvalid = errors.New("executor: pve guest provisioning scope is invalid")
+	// ErrPveGuestTokenWithdrawn is returned when a narrowed guest
+	// provisioning scope was stored but the existing action token did not
+	// pass the new check; it wraps ErrPveActionTokenWithdrawn.
+	ErrPveGuestTokenWithdrawn = fmt.Errorf("%w (guest provisioning scope narrowed)", ErrPveActionTokenWithdrawn)
 )
 
 // Credential purposes of a PVE remote.
@@ -259,13 +269,13 @@ type PveTokenValidateFunc func(ctx context.Context, endpoints []pvecontract.Endp
 // token metadata and complete effective permission tree through pinned TLS.
 // Unverifiable, expired, non-separated or excessive profiles are refused.
 func DefaultPveTokenValidate(ctx context.Context, endpoints []pvecontract.Endpoint, trust pvetransport.Trust, token []byte) error {
-	return defaultPveTokenValidate(ctx, endpoints, trust, token, PvePurposeRead, time.Now, token, PveImagePrepareScope{})
+	return defaultPveTokenValidate(ctx, endpoints, trust, token, PvePurposeRead, time.Now, token, PveImagePrepareScope{}, PveGuestProvisionScope{})
 }
 
-// defaultPveTokenValidate validates token for purpose; image is the
-// remote's enabled image preparation scope (zero: off), passed to the
-// permission check of an action token.
-func defaultPveTokenValidate(ctx context.Context, endpoints []pvecontract.Endpoint, trust pvetransport.Trust, token []byte, purpose string, now func() time.Time, metadataToken []byte, image PveImagePrepareScope) error {
+// defaultPveTokenValidate validates token for purpose; image and guest are
+// the remote's enabled image preparation and guest provisioning scopes
+// (zero: off), passed to the permission check of an action token.
+func defaultPveTokenValidate(ctx context.Context, endpoints []pvecontract.Endpoint, trust pvetransport.Trust, token []byte, purpose string, now func() time.Time, metadataToken []byte, image PveImagePrepareScope, guest PveGuestProvisionScope) error {
 	if err := validatePveTokenFormat(token); err != nil {
 		return err
 	}
@@ -303,9 +313,9 @@ func defaultPveTokenValidate(ctx context.Context, endpoints []pvecontract.Endpoi
 	if err := pveProfileGET(ctx, client, "/api2/json/access/permissions", &permissions); err != nil {
 		return err
 	}
-	// image is the remote's admin-enabled scope (pi14t); the zero scope
-	// keeps the baseline.
-	if err := validatePvePermissions(permissions, purpose, image); err != nil {
+	// image and guest are the remote's admin-enabled scopes (pi14t, pi16);
+	// zero scopes keep the baseline.
+	if err := validatePvePermissions(permissions, purpose, image, guest); err != nil {
 		return err
 	}
 	if err := validatePveTokenFormat(metadataToken); err != nil {
@@ -601,18 +611,230 @@ func (s PveImagePrepareScope) allows(path, privilege string) bool {
 	return s.admitsVMID(id)
 }
 
+// Limits of a PveGuestProvisionScope (the same as the registry's).
+const (
+	// MaxPveGuestScopeStorages bounds the target storage IDs.
+	MaxPveGuestScopeStorages = executordb.MaxPveGuestStorages
+	// MaxPveGuestScopeBridges bounds the bridge entries.
+	MaxPveGuestScopeBridges = executordb.MaxPveGuestBridges
+	// maxPveGuestScopeIDBytes bounds the pool ID, one storage ID and one
+	// bridge entry.
+	maxPveGuestScopeIDBytes = executordb.MaxPveGuestIDBytes
+)
+
+// pveGuestLocalZone is the SDN zone under which PVE checks SDN.Use for a
+// plain Linux bridge that is not an SDN VNet: /sdn/zones/localnetwork/<bridge>.
+const pveGuestLocalZone = "localnetwork"
+
+// pveGuestCloneOnPoolPrivilege is the guest provisioning profile's only
+// privilege on the template pool /pool/<pool>: cloning a template.
+const pveGuestCloneOnPoolPrivilege = "VM.Clone"
+
+// pveGuestVMPrivileges are the guest provisioning profile's privileges on
+// /vms/<vmid> inside the enabled VMID range (maintainer decision
+// 2026-12-03): creating the clone (VM.Allocate) and configuring its disk,
+// CPU, memory, network and cloud-init. Sorted.
+var pveGuestVMPrivileges = []string{"VM.Allocate", "VM.Config.CPU", "VM.Config.Cloudinit", "VM.Config.Disk", "VM.Config.Memory", "VM.Config.Network"}
+
+// pveGuestStoragePrivilege is the guest provisioning profile's only
+// privilege on an enabled /storage/<id>: the clone's disks.
+const pveGuestStoragePrivilege = "Datastore.AllocateSpace"
+
+// pveGuestBridgePrivilege is the guest provisioning profile's only
+// privilege on an enabled bridge or VNet path /sdn/zones/<zone>/<bridge>.
+const pveGuestBridgePrivilege = "SDN.Use"
+
+// PveGuestProvisionScope is the enabled scope of the PVE action token's
+// guest provisioning profile ("Gast-Provisionierung", spec 06 v23-06-03,
+// maintainer decision 2026-12-03). The zero value means disabled: the
+// action token check then never admits a privilege of the profile. When
+// enabled, every field is required; any other shape is
+// ErrPveGuestScopeInvalid. Each privilege is admitted only on its own
+// target: VM.Clone on /pool/<TemplatePool>, the VM privileges on
+// /vms/<vmid> inside [MinVMID, MaxVMID], Datastore.AllocateSpace on
+// /storage/<id> of Storages, SDN.Use on the path of a Bridges entry.
+type PveGuestProvisionScope struct {
+	// TemplatePool is the pool of the templates that may be cloned.
+	TemplatePool string
+	// MinVMID and MaxVMID bound the VMIDs of new guests (inclusive).
+	MinVMID, MaxVMID uint32
+	// Storages are the target storage IDs.
+	Storages []string
+	// Bridges are the allowed bridge entries: "<bridge>" for a Linux bridge
+	// (/sdn/zones/localnetwork/<bridge>) or "<zone>/<vnet>" for an SDN VNet
+	// (/sdn/zones/<zone>/<vnet>).
+	Bridges []string
+}
+
+// NewPveGuestProvisionScope builds a scope from admin input (CLI, RPC).
+// The VMID bounds arrive as 64-bit values and are refused with
+// ErrPveGuestScopeInvalid above the 32-bit range of the /vms/<vmid> path
+// check; an enabled scope must also pass the shape check. All-empty input
+// is the "off" scope.
+func NewPveGuestProvisionScope(pool string, minVMID, maxVMID uint64, storages, bridges []string) (PveGuestProvisionScope, error) {
+	if minVMID > math.MaxUint32 || maxVMID > math.MaxUint32 {
+		return PveGuestProvisionScope{}, fmt.Errorf("%w: VMID range %d-%d exceeds %d", ErrPveGuestScopeInvalid, minVMID, maxVMID, uint64(math.MaxUint32))
+	}
+	s := PveGuestProvisionScope{TemplatePool: pool, MinVMID: uint32(minVMID), MaxVMID: uint32(maxVMID), Storages: slices.Clone(storages), Bridges: slices.Clone(bridges)}
+	if !s.enabled() {
+		return PveGuestProvisionScope{}, nil
+	}
+	if err := s.validate(); err != nil {
+		return PveGuestProvisionScope{}, err
+	}
+	slices.Sort(s.Storages)
+	slices.Sort(s.Bridges)
+	return s, nil
+}
+
+// pveGuestScopeOf is the executor form of a stored scope.
+func pveGuestScopeOf(s executordb.PveGuestProvision) PveGuestProvisionScope {
+	return PveGuestProvisionScope{TemplatePool: s.TemplatePool, MinVMID: s.MinVMID, MaxVMID: s.MaxVMID, Storages: slices.Clone(s.Storages), Bridges: slices.Clone(s.Bridges)}
+}
+
+// registryGuest is the registry form of s, lists sorted; its String is the
+// nonsecret audit form (no String method here, see registryScope).
+func (s PveGuestProvisionScope) registryGuest() executordb.PveGuestProvision {
+	if !s.enabled() {
+		return executordb.PveGuestProvision{}
+	}
+	storages, bridges := slices.Clone(s.Storages), slices.Clone(s.Bridges)
+	slices.Sort(storages)
+	slices.Sort(bridges)
+	return executordb.PveGuestProvision{TemplatePool: s.TemplatePool, MinVMID: s.MinVMID, MaxVMID: s.MaxVMID, Storages: storages, Bridges: bridges}
+}
+
+// enabled reports whether any field of s is set.
+func (s PveGuestProvisionScope) enabled() bool {
+	return s.TemplatePool != "" || s.MinVMID != 0 || s.MaxVMID != 0 || len(s.Storages) != 0 || len(s.Bridges) != 0
+}
+
+// pveGuestBridgePath is the ACL path of a well-formed bridge entry.
+func pveGuestBridgePath(entry string) string {
+	zone, bridge, ok := strings.Cut(entry, "/")
+	if !ok {
+		zone, bridge = pveGuestLocalZone, entry
+	}
+	return "/sdn/zones/" + zone + "/" + bridge
+}
+
+// validate checks an enabled scope's shape. A misconfigured scope is
+// ErrPveGuestScopeInvalid, never ErrPveTokenRejected.
+func (s PveGuestProvisionScope) validate() error {
+	validID := func(id string) bool {
+		return len(id) <= maxPveGuestScopeIDBytes && pveImageScopeIDPattern.MatchString(id)
+	}
+	if !validID(s.TemplatePool) {
+		return fmt.Errorf("%w: template pool %q is malformed or missing", ErrPveGuestScopeInvalid, s.TemplatePool)
+	}
+	if s.MinVMID < pvecontract.MinVMID || s.MinVMID > s.MaxVMID {
+		return fmt.Errorf("%w: VMID range %d-%d (need %d <= min <= max)", ErrPveGuestScopeInvalid, s.MinVMID, s.MaxVMID, pvecontract.MinVMID)
+	}
+	if len(s.Storages) == 0 || len(s.Storages) > MaxPveGuestScopeStorages {
+		return fmt.Errorf("%w: 1 to %d storage IDs required, got %d", ErrPveGuestScopeInvalid, MaxPveGuestScopeStorages, len(s.Storages))
+	}
+	seen := make(map[string]bool, len(s.Storages)+len(s.Bridges))
+	for _, id := range s.Storages {
+		if !validID(id) || seen[id] {
+			return fmt.Errorf("%w: storage ID %q is malformed or repeated", ErrPveGuestScopeInvalid, id)
+		}
+		seen[id] = true
+	}
+	if len(s.Bridges) == 0 || len(s.Bridges) > MaxPveGuestScopeBridges {
+		return fmt.Errorf("%w: 1 to %d bridges required, got %d", ErrPveGuestScopeInvalid, MaxPveGuestScopeBridges, len(s.Bridges))
+	}
+	clear(seen)
+	for _, entry := range s.Bridges {
+		zone, bridge, hasZone := strings.Cut(entry, "/")
+		ok := len(entry) <= maxPveGuestScopeIDBytes && validID(zone) && (!hasZone || validID(bridge))
+		if !ok || seen[pveGuestBridgePath(entry)] {
+			return fmt.Errorf("%w: bridge %q is malformed or repeated (want BRIDGE or ZONE/VNET)", ErrPveGuestScopeInvalid, entry)
+		}
+		seen[pveGuestBridgePath(entry)] = true
+	}
+	return nil
+}
+
+// covers reports whether s admits everything old admits: the same
+// template pool, the whole VMID range, every storage and every bridge of
+// old. A scope that does not cover the previous one narrows it, and the
+// existing action token is checked again (PveAdmin.SetGuestProvision).
+func (s PveGuestProvisionScope) covers(old PveGuestProvisionScope) bool {
+	if !old.enabled() {
+		return true
+	}
+	if !s.enabled() || s.TemplatePool != old.TemplatePool || s.MinVMID > old.MinVMID || s.MaxVMID < old.MaxVMID {
+		return false
+	}
+	for _, id := range old.Storages {
+		if !slices.Contains(s.Storages, id) {
+			return false
+		}
+	}
+	for _, b := range old.Bridges {
+		if !slices.Contains(s.Bridges, b) {
+			return false
+		}
+	}
+	return true
+}
+
+// allows reports whether the enabled scope s admits privilege on path:
+// each privilege only on its own target, compared exactly.
+func (s PveGuestProvisionScope) allows(path, privilege string) bool {
+	switch {
+	case privilege == pveGuestCloneOnPoolPrivilege:
+		return path == "/pool/"+s.TemplatePool
+	case slices.Contains(pveGuestVMPrivileges, privilege):
+		// Same 32-bit parse as isPveVMIDPath; pool members are not
+		// admitted by membership.
+		if !isPveVMIDPath(path) {
+			return false
+		}
+		id, _ := strconv.ParseUint(strings.TrimPrefix(path, "/vms/"), 10, 32)
+		return id >= uint64(s.MinVMID) && id <= uint64(s.MaxVMID)
+	case privilege == pveGuestStoragePrivilege:
+		id, ok := strings.CutPrefix(path, "/storage/")
+		return ok && slices.Contains(s.Storages, id)
+	case privilege == pveGuestBridgePrivilege:
+		for _, entry := range s.Bridges {
+			if path == pveGuestBridgePath(entry) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // validatePvePermissions checks a token's effective permission tree
 // against its purpose's profile (spec 06 v23-06-03). image is the enabled
-// image preparation scope of an action token; the zero value keeps the
-// action check to the baseline. image is ignored for a read token.
-func validatePvePermissions(perms map[string]map[string]int, purpose string, image PveImagePrepareScope) error {
+// image preparation scope of an action token, guest (at most one) its
+// enabled guest provisioning scope; zero values (or no guest) keep the
+// action check to the baseline, so every privilege of a profile that is
+// not enabled refuses the token, and so does every privilege of an
+// enabled profile outside its own target. Both are ignored for a read
+// token.
+func validatePvePermissions(perms map[string]map[string]int, purpose string, image PveImagePrepareScope, guest ...PveGuestProvisionScope) error {
 	read := map[string]string{"Sys.Audit": "/", "VM.Audit": "/vms", "Datastore.Audit": "/storage", "Pool.Audit": "/pool"}
 	if len(perms) == 0 {
 		return ErrPveTokenRejected
 	}
+	if len(guest) > 1 {
+		return fmt.Errorf("%w: more than one scope given", ErrPveGuestScopeInvalid)
+	}
 	imageOn := purpose == PvePurposeAction && image.enabled()
 	if imageOn {
 		if err := image.validate(); err != nil {
+			return err
+		}
+	}
+	guestScope := PveGuestProvisionScope{}
+	if len(guest) == 1 {
+		guestScope = guest[0]
+	}
+	guestOn := purpose == PvePurposeAction && guestScope.enabled()
+	if guestOn {
+		if err := guestScope.validate(); err != nil {
 			return err
 		}
 	}
@@ -647,11 +869,16 @@ func validatePvePermissions(perms map[string]map[string]int, purpose string, ima
 					action = true
 					continue
 				}
-				// Image preparation extension: only when enabled and
-				// only its privileges on exactly its paths.
-				if !imageOn || !image.allows(path, privilege) {
-					return ErrPveTokenRejected
+				// Image preparation extension and guest provisioning
+				// profile: each only when enabled and only its
+				// privileges on exactly its paths.
+				if imageOn && image.allows(path, privilege) {
+					continue
 				}
+				if guestOn && guestScope.allows(path, privilege) {
+					continue
+				}
+				return ErrPveTokenRejected
 			}
 		}
 	}
@@ -773,9 +1000,10 @@ func (a *PveAdmin) probeFn() PveProbeFunc {
 	return a.Probe
 }
 
-// validateTokenFn validates a token for purpose; image is the remote's
-// image preparation scope, which only an action token's check uses.
-func (a *PveAdmin) validateTokenFn(purpose string, metadataToken []byte, image PveImagePrepareScope) PveTokenValidateFunc {
+// validateTokenFn validates a token for purpose; image and guest are the
+// remote's image preparation and guest provisioning scopes, which only an
+// action token's check uses.
+func (a *PveAdmin) validateTokenFn(purpose string, metadataToken []byte, image PveImagePrepareScope, guest PveGuestProvisionScope) PveTokenValidateFunc {
 	return func(ctx context.Context, eps []pvecontract.Endpoint, trust pvetransport.Trust, token []byte) error {
 		if err := a.checkDeps(); err != nil {
 			return err
@@ -791,13 +1019,13 @@ func (a *PveAdmin) validateTokenFn(purpose string, metadataToken []byte, image P
 			if err != nil {
 				return err
 			}
-			return validatePvePermissions(perms, purpose, image)
+			return validatePvePermissions(perms, purpose, image, guest)
 		}
 		now := a.Now
 		if now == nil {
 			now = time.Now
 		}
-		return defaultPveTokenValidate(ctx, eps, trust, token, purpose, now, metadataToken, image)
+		return defaultPveTokenValidate(ctx, eps, trust, token, purpose, now, metadataToken, image, guest)
 	}
 }
 
@@ -921,7 +1149,7 @@ func (a *PveAdmin) AddRemote(ctx context.Context, in PveAddRemote) (executordb.P
 	if pin != remote.TrustPin {
 		return executordb.PveRemote{}, fmt.Errorf("%w: presented %s, confirmed %s", ErrPvePinMismatch, pin, remote.TrustPin)
 	}
-	if err := a.validateTokenFn(PvePurposeRead, in.ReadToken, PveImagePrepareScope{})(ctx, remote.Endpoints, trust, in.ReadToken); err != nil {
+	if err := a.validateTokenFn(PvePurposeRead, in.ReadToken, PveImagePrepareScope{}, PveGuestProvisionScope{})(ctx, remote.Endpoints, trust, in.ReadToken); err != nil {
 		return executordb.PveRemote{}, err
 	}
 	// The supplied CA is the pinned trust of every later connection: keep
@@ -947,7 +1175,9 @@ func (a *PveAdmin) AddRemote(ctx context.Context, in PveAddRemote) (executordb.P
 			compensateCA()
 			return executordb.PveRemote{}, err
 		}
-		if err := a.validateTokenFn(PvePurposeAction, in.ReadToken, in.ImagePrepare)(ctx, remote.Endpoints, trust, in.ActionToken); err != nil {
+		// A new remote has guest provisioning off (it is only enabled on
+		// an existing remote, SetGuestProvision): baseline plus image.
+		if err := a.validateTokenFn(PvePurposeAction, in.ReadToken, in.ImagePrepare, PveGuestProvisionScope{})(ctx, remote.Endpoints, trust, in.ActionToken); err != nil {
 			a.compensateVault(readID, readVersion)
 			compensateCA()
 			return executordb.PveRemote{}, err
@@ -1047,12 +1277,13 @@ func (a *PveAdmin) RotateToken(ctx context.Context, in PveRotateToken) (executor
 		return executordb.PveRemote{}, err
 	}
 	// The action token is checked against the remote's enabled image
-	// preparation scope (zero: off); a read token ignores it.
-	image := PveImagePrepareScope{}
+	// preparation and guest provisioning scopes (zero: off); a read token
+	// ignores them.
+	image, guest := PveImagePrepareScope{}, PveGuestProvisionScope{}
 	if in.Purpose == PvePurposeAction {
-		image = pveImageScopeOf(rm.ImagePrepare)
+		image, guest = pveImageScopeOf(rm.ImagePrepare), pveGuestScopeOf(rm.GuestProvision)
 	}
-	if err := a.validateTokenFn(in.Purpose, metadataToken, image)(ctx, rm.Endpoints, trust, in.Token); err != nil {
+	if err := a.validateTokenFn(in.Purpose, metadataToken, image, guest)(ctx, rm.Endpoints, trust, in.Token); err != nil {
 		if errors.Is(err, pvetransport.ErrTrustMismatch) {
 			return executordb.PveRemote{}, a.rotateTrustFailure(rm, in.By, pvetransport.ErrTrustMismatch)
 		}
@@ -1231,7 +1462,7 @@ func (a *PveAdmin) SetImagePrepare(ctx context.Context, in PveSetImagePrepare) (
 	if err := a.checkDeps(); err != nil {
 		return executordb.PveRemote{}, fmt.Errorf("executor: pve image prepare: %w", err)
 	}
-	cause := a.recheckActionToken(ctx, rm, in.Scope, in.By)
+	cause := a.recheckActionToken(ctx, rm, in.Scope, pveGuestScopeOf(rm.GuestProvision), in.By)
 	if cause == nil {
 		out, err := a.DB.SetRemoteImagePrepare(rm, next, false, in.By)
 		if err != nil {
@@ -1263,10 +1494,11 @@ func (a *PveAdmin) SetImagePrepare(ctx context.Context, in PveSetImagePrepare) (
 	return out, fmt.Errorf("executor: pve image prepare: scope stored: %w: %w", ErrPveActionTokenWithdrawn, cause)
 }
 
-// recheckActionToken validates rm's stored action token against scope
-// through the pinned trust, as a rotation validates a new one. Any
-// failure, including a remote that is not active, is returned.
-func (a *PveAdmin) recheckActionToken(ctx context.Context, rm executordb.PveRemote, scope PveImagePrepareScope, by string) error {
+// recheckActionToken validates rm's stored action token against the image
+// preparation scope image and the guest provisioning scope guest through
+// the pinned trust, as a rotation validates a new one. Any failure,
+// including a remote that is not active, is returned.
+func (a *PveAdmin) recheckActionToken(ctx context.Context, rm executordb.PveRemote, image PveImagePrepareScope, guest PveGuestProvisionScope, by string) error {
 	if rm.State != executordb.StateActive {
 		return fmt.Errorf("%w: %s is %s", executordb.ErrRemoteState, rm.RemoteID, rm.State)
 	}
@@ -1289,11 +1521,11 @@ func (a *PveAdmin) recheckActionToken(ctx context.Context, rm executordb.PveRemo
 		defer clear(read)
 		metadataToken = read
 	}
-	trust, err := a.pinnedTrust(ctx, rm, by, "pve image prepare")
+	trust, err := a.pinnedTrust(ctx, rm, by, "pve action scope re-check")
 	if err != nil {
 		return err
 	}
-	if err := a.validateTokenFn(PvePurposeAction, metadataToken, scope)(ctx, rm.Endpoints, trust, action); err != nil {
+	if err := a.validateTokenFn(PvePurposeAction, metadataToken, image, guest)(ctx, rm.Endpoints, trust, action); err != nil {
 		if errors.Is(err, pvetransport.ErrTrustMismatch) {
 			return a.rotateTrustFailure(rm, by, pvetransport.ErrTrustMismatch)
 		}
@@ -1317,6 +1549,101 @@ func actionTokenState(rm executordb.PveRemote, state string) string {
 // value.
 func (a *PveAdmin) auditImagePrepare(remoteID, by string, old, next executordb.PveImagePrepare, actionToken string) {
 	a.log().Info("audit", "kind", "pve_image_prepare_scope", "remote", remoteID, "by", by,
+		"old", old.String(), "new", next.String(), "action_token", actionToken)
+}
+
+// PveSetGuestProvision carries one `pve remote guest-provision` request.
+type PveSetGuestProvision struct {
+	// RemoteID is the remote to change.
+	RemoteID string
+	// Scope is the new guest provisioning scope; the zero value turns the
+	// profile off.
+	Scope PveGuestProvisionScope
+	// By is the authenticated admin identity. The RPC layer sets it from
+	// peercred and ignores any client-supplied value.
+	By string
+}
+
+// SetGuestProvision changes the guest provisioning scope of a remote that
+// is not removed (spec 06 v23-06-03; only the local admin reaches it).
+// Every change is audited with the admin, the remote and the old and new
+// scope, never a token value.
+//
+// As for SetImagePrepare, a scope that does not cover the previous one
+// (narrowed or off) checks the existing action token again, against the
+// new guest scope together with the remote's current image preparation
+// scope. A token that fails, or cannot be checked, is withdrawn like a
+// failed rotation and the error wraps ErrPveGuestTokenWithdrawn (and so
+// ErrPveActionTokenWithdrawn). A locked vault refuses the narrowing before
+// anything changes.
+func (a *PveAdmin) SetGuestProvision(ctx context.Context, in PveSetGuestProvision) (executordb.PveRemote, error) {
+	if err := a.checkDB(); err != nil {
+		return executordb.PveRemote{}, err
+	}
+	if in.Scope.enabled() {
+		if err := in.Scope.validate(); err != nil {
+			return executordb.PveRemote{}, err
+		}
+	}
+	rm, ok, err := a.DB.GetRemote(in.RemoteID)
+	if err != nil {
+		return executordb.PveRemote{}, fmt.Errorf("executor: pve guest provision: %w", err)
+	}
+	if !ok {
+		return executordb.PveRemote{}, fmt.Errorf("executor: pve guest provision: %w: %s", executordb.ErrRemoteNotFound, in.RemoteID)
+	}
+	if rm.State == executordb.StateRemoved {
+		return executordb.PveRemote{}, fmt.Errorf("executor: pve guest provision: %w: %s is removed", executordb.ErrRemoteState, in.RemoteID)
+	}
+	old := rm.GuestProvision
+	next := in.Scope.registryGuest()
+	if in.Scope.covers(pveGuestScopeOf(old)) || rm.Credentials.ActionRef == "" {
+		// Widened, unchanged or without an action token: nothing to check.
+		out, err := a.DB.SetRemoteGuestProvision(rm, next, false, in.By)
+		if err != nil {
+			return executordb.PveRemote{}, fmt.Errorf("executor: pve guest provision: %w", err)
+		}
+		if !old.Equal(out.GuestProvision) {
+			a.auditGuestProvision(rm.RemoteID, in.By, old, out.GuestProvision, actionTokenState(out, "kept"))
+		}
+		return out, nil
+	}
+	if err := a.checkDeps(); err != nil {
+		return executordb.PveRemote{}, fmt.Errorf("executor: pve guest provision: %w", err)
+	}
+	cause := a.recheckActionToken(ctx, rm, pveImageScopeOf(rm.ImagePrepare), in.Scope, in.By)
+	if cause == nil {
+		out, err := a.DB.SetRemoteGuestProvision(rm, next, false, in.By)
+		if err != nil {
+			return executordb.PveRemote{}, fmt.Errorf("executor: pve guest provision: %w", err)
+		}
+		a.auditGuestProvision(rm.RemoteID, in.By, old, out.GuestProvision, "rechecked")
+		return out, nil
+	}
+	if errors.Is(cause, vault.ErrLocked) {
+		return executordb.PveRemote{}, fmt.Errorf("executor: pve guest provision: %w", cause)
+	}
+	// The token does not fit the narrowed scope, or that cannot be shown:
+	// withdraw it, secret first (see SetImagePrepare).
+	if err := a.Vault.Delete(rm.Credentials.ActionRef); err != nil && !errors.Is(err, vault.ErrNotFound) {
+		return executordb.PveRemote{}, fmt.Errorf("executor: pve guest provision: withdraw action token: %w", err)
+	}
+	out, err := a.DB.SetRemoteGuestProvision(rm, next, true, in.By)
+	if err != nil {
+		return executordb.PveRemote{}, fmt.Errorf("executor: pve guest provision: withdraw action token: %w", err)
+	}
+	a.auditGuestProvision(rm.RemoteID, in.By, old, out.GuestProvision, "withdrawn")
+	if err := a.revoke(rm.RemoteID, "pve guest provision scope narrowed: action token withdrawn"); err != nil {
+		return executordb.PveRemote{}, fmt.Errorf("executor: pve guest provision: revoke grants: %w", errors.Join(ErrPveGuestTokenWithdrawn, err))
+	}
+	return out, fmt.Errorf("executor: pve guest provision: scope stored: %w: %w", ErrPveGuestTokenWithdrawn, cause)
+}
+
+// auditGuestProvision writes the audit line of a guest provisioning scope
+// change: admin, remote, old and new scope and what happened to the
+// action token (none, kept, rechecked, withdrawn). Never a token value.
+func (a *PveAdmin) auditGuestProvision(remoteID, by string, old, next executordb.PveGuestProvision, actionToken string) {
+	a.log().Info("audit", "kind", "pve_guest_provision_scope", "remote", remoteID, "by", by,
 		"old", old.String(), "new", next.String(), "action_token", actionToken)
 }
 

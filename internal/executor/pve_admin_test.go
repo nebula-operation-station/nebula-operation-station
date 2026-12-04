@@ -309,7 +309,7 @@ func TestPveTokenValidationRequiresVerifiedProfile(t *testing.T) {
 			defer srv.Close()
 			host, portText, _ := net.SplitHostPort(srv.Listener.Addr().String())
 			port, _ := strconv.ParseUint(portText, 10, 16)
-			err := defaultPveTokenValidate(context.Background(), []pvecontract.Endpoint{{Host: host, Port: uint16(port)}}, pvetransport.Trust{CA: chain.ca}, []byte("nosread@pve!read=value"), tc.purpose, time.Now, []byte(metadataToken), PveImagePrepareScope{})
+			err := defaultPveTokenValidate(context.Background(), []pvecontract.Endpoint{{Host: host, Port: uint16(port)}}, pvetransport.Trust{CA: chain.ca}, []byte("nosread@pve!read=value"), tc.purpose, time.Now, []byte(metadataToken), PveImagePrepareScope{}, PveGuestProvisionScope{})
 			if (err == nil) != tc.accept {
 				t.Fatalf("accepted=%v, want %v (err=%v)", err == nil, tc.accept, err)
 			}
