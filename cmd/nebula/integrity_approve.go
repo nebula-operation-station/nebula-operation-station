@@ -24,10 +24,13 @@ import (
 // IG-06). Everything shown is the proposal as the executor stored it:
 // ListPendingBaselines renders it from the executor's proposal store, and
 // ApproveBaselineCLI approves exactly the stored proposal the shown digest
-// selects. The executor checks the previous digest when it stores the
-// approval (compare-and-swap); a proposal built on a baseline that changed
-// meanwhile is refused there. This file sends no record value, list or
-// digest the executor would store.
+// selects. `approve` shows the host ID, the new digest and the previous
+// (approved) digest, read over the admin connection with the admin-only
+// GetApprovedBaselineDigest (ADR 0015 D7, Entscheidung 04.12.2026 #11); if
+// that read fails, nothing is approved. The executor checks the previous
+// digest when it stores the approval (compare-and-swap); a proposal built
+// on a baseline that changed meanwhile is refused there. This file sends
+// no record value, list or digest the executor would store.
 
 // Display bounds for host data. Paths and link targets come from a managed
 // host and are shown only in their escaped display form (ADR 0015 D6
@@ -198,13 +201,17 @@ func integrityApprove(ctx context.Context, c pb.ExecutorServiceClient, args []st
 	if err := checkApprovalRenderingComplete(p); err != nil {
 		return err
 	}
+	previous, err := approvedDigestOf(ctx, c, host)
+	if err != nil {
+		return err
+	}
 	lines := newConfirmReader(in)
 	fmt.Fprintln(out, "Approve this baseline proposal? (as seen by the executor)")
 	if initial {
 		fmt.Fprintln(out, "WARNING: trust on first scan. NOS cannot know whether this host was already compromised")
 		fmt.Fprintln(out, "when this run was taken; every later check of the host is compared against this baseline.")
 	}
-	printBaselineHeader(out, p)
+	printBaselineHeader(out, p, &previous)
 	if err := pageBaselineEntries(out, lines, p); err != nil {
 		return err
 	}
@@ -234,6 +241,25 @@ func integrityApprove(ctx context.Context, c pb.ExecutorServiceClient, args []st
 	}
 	fmt.Fprintf(out, "approved: %s baseline digest %s\n", safeText(host), safeText(digest))
 	return nil
+}
+
+// approvedDigestOf reads the approved digest the executor holds for host
+// over the admin connection (GetApprovedBaselineDigest, admin-only; ADR
+// 0015 D7, Entscheidung 04.12.2026 #11); empty means no approved baseline
+// yet. A failed read or a malformed answer, or one for another host,
+// refuses the approval: the admin never confirms without seeing both
+// digests. Whether the shown previous digest is still the one the proposal
+// was built on the executor checks itself when it stores the approval.
+func approvedDigestOf(ctx context.Context, c pb.ExecutorServiceClient, host string) (string, error) {
+	resp, err := c.GetApprovedBaselineDigest(ctx, &pb.GetApprovedBaselineDigestRequest{HostId: host})
+	if err != nil {
+		return "", fmt.Errorf("integrity approve: not approved: the previous approved digest could not be read: %w", err)
+	}
+	prev := resp.GetApprovedDigest()
+	if resp.GetHostId() != host || (prev != "" && !validBaselineDigestArg(prev)) {
+		return "", errors.New("integrity approve: not approved: the executor answered the previous digest malformed or for another host")
+	}
+	return prev, nil
 }
 
 // errApproveNoTerminal is returned when stdin is not a terminal: the
@@ -374,7 +400,7 @@ func baselineChangeText(c pb.BaselineChange) string {
 // most maxRenderedEntries of them. It is the review rendering of `pending`
 // and approves nothing; `approve` pages every entry instead.
 func printBaselineProposal(out io.Writer, p *pb.BaselineProposal, full bool) {
-	printBaselineHeader(out, p)
+	printBaselineHeader(out, p, nil)
 	if !full {
 		fmt.Fprintf(out, "  render: nebula integrity pending %s %s\n", safeText(p.GetHostId()), safeText(p.GetProposalDigest()))
 		return
@@ -391,16 +417,21 @@ func printBaselineProposal(out io.Writer, p *pb.BaselineProposal, full bool) {
 }
 
 // printBaselineHeader prints the host, digests, run and counts of p.
-func printBaselineHeader(out io.Writer, p *pb.BaselineProposal) {
+// previous is the approved digest the executor holds for the host, read by
+// `approve` over the admin-only GetApprovedBaselineDigest ("" = none);
+// `pending` passes nil and does not read it.
+func printBaselineHeader(out io.Writer, p *pb.BaselineProposal, previous *string) {
 	fmt.Fprintf(out, "proposal for host %s\n", safeText(p.GetHostId()))
 	fmt.Fprintf(out, "  new digest      %s\n", safeText(p.GetProposalDigest()))
-	if p.GetInitial() {
+	switch {
+	case previous != nil && *previous == "":
+		fmt.Fprintln(out, "  previous digest keiner (Initial-Baseline)")
+	case previous != nil:
+		fmt.Fprintf(out, "  previous digest %s\n", safeText(*previous))
+	case p.GetInitial():
 		fmt.Fprintln(out, "  previous digest none (initial baseline); approve only with `nebula integrity approve --initial`")
-	} else {
-		// BaselineProposal carries no previous digest (open maintainer
-		// question); the executor binds it and checks it on approval.
-		fmt.Fprintln(out, "  previous digest NOT SHOWN: the executor's rendering does not carry it (needs a proto change);")
-		fmt.Fprintln(out, "                  the executor refuses the approval if its approved baseline is no longer the one this proposal was built on")
+	default:
+		fmt.Fprintln(out, "  previous digest shown by `nebula integrity approve`")
 	}
 	fmt.Fprintf(out, "  run %s, created %s, expires %s\n", safeText(p.GetRunId()), unixText(p.GetCreatedUnix()), unixText(p.GetExpiryUnix()))
 	approval := "browser or CLI approval"

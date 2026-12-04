@@ -284,6 +284,11 @@ func MethodRoles() map[string][]peercred.Role {
 		pb.ExecutorService_ListPendingBaselines_FullMethodName:   {server, admin},
 		pb.ExecutorService_CommitBaselineProposal_FullMethodName: {server, admin},
 		pb.ExecutorService_ApproveBaselineCLI_FullMethodName:     {admin},
+		// The approved digest for the CLI approval screen (ADR 0015 D7,
+		// Entscheidung 04.12.2026 #11): exactly admin. After PR #579 no
+		// answer the server role can reach carries the approved digest, so
+		// no server or collector role may ever be added here.
+		pb.ExecutorService_GetApprovedBaselineDigest_FullMethodName: {admin},
 	}
 }
 

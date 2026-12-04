@@ -463,6 +463,8 @@ var integrityLockedMethods = map[string]bool{
 	pb.ExecutorService_ListPendingBaselines_FullMethodName:   false,
 	pb.ExecutorService_CommitBaselineProposal_FullMethodName: false,
 	pb.ExecutorService_ApproveBaselineCLI_FullMethodName:     false,
+	// Admin-only read of the approved digest; dispatches nothing.
+	pb.ExecutorService_GetApprovedBaselineDigest_FullMethodName: false,
 }
 
 // IntegrityLockRefuses reports whether method is refused right now

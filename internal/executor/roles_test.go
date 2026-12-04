@@ -533,6 +533,9 @@ var i2BaselineApprovalMethods = map[string]bool{
 	pb.ExecutorService_ListPendingBaselines_FullMethodName:   true,
 	pb.ExecutorService_CommitBaselineProposal_FullMethodName: true,
 	pb.ExecutorService_ApproveBaselineCLI_FullMethodName:     true,
+	// Admin-only read of the approved digest for the approval screen
+	// (ADR 0015 D7, Entscheidung 04.12.2026 #11).
+	pb.ExecutorService_GetApprovedBaselineDigest_FullMethodName: true,
 }
 
 // TestMethodRolesBaselineApproval pins the I2 baseline proposal and
@@ -560,6 +563,8 @@ func TestMethodRolesBaselineApproval(t *testing.T) {
 		pb.ExecutorService_ListPendingBaselines_FullMethodName:   {serverUID: true, adminUID: true},
 		pb.ExecutorService_CommitBaselineProposal_FullMethodName: {serverUID: true, adminUID: true},
 		pb.ExecutorService_ApproveBaselineCLI_FullMethodName:     {adminUID: true},
+		// The approved digest never reaches the server (PR #579).
+		pb.ExecutorService_GetApprovedBaselineDigest_FullMethodName: {adminUID: true},
 	}
 	for method, ok := range allowed {
 		for _, uid := range []uint32{serverUID, adminUID, pveUID, netdevUID, otherUID} {
@@ -584,6 +589,9 @@ func TestMethodRolesBaselineApproval(t *testing.T) {
 	}
 	if got := MethodRoles()[pb.ExecutorService_ApproveBaselineCLI_FullMethodName]; !slices.Equal(got, []peercred.Role{peercred.RoleAdmin}) {
 		t.Errorf("ApproveBaselineCLI roles = %v, want admin only", got)
+	}
+	if got := MethodRoles()[pb.ExecutorService_GetApprovedBaselineDigest_FullMethodName]; !slices.Equal(got, []peercred.Role{peercred.RoleAdmin}) {
+		t.Errorf("GetApprovedBaselineDigest roles = %v, want exactly [admin]", got)
 	}
 }
 
