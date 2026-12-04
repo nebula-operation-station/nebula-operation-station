@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"slices"
@@ -543,6 +544,73 @@ func TestBaselineProposalsAreRateLimited(t *testing.T) {
 	*now = now.Add(time.Hour + time.Second)
 	if _, err := e.propose(t, serverRole, req); err != nil {
 		t.Fatalf("after the window: %v", err)
+	}
+}
+
+// buildSlots returns the hosts with an entry in the hourly build limiter.
+func buildSlots(s *Service) int {
+	st := s.baselineApprovalState()
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	return len(st.built)
+}
+
+func TestUnknownHostProposalsUseNoBuildSlot(t *testing.T) {
+	e, _ := newApproveEnv(t)
+	// Hosts without a retained run, initial and non-initial: refused before
+	// the limiter, so they neither grow it nor use a slot.
+	for i := 0; i < 10000; i++ {
+		req := &pb.ProposeBaselineRequest{HostId: fmt.Sprintf("ghost-%05d", i), Initial: i%2 == 0}
+		if !req.Initial {
+			req.Paths = [][]byte{[]byte("/etc/passwd")}
+		}
+		_, err := e.svc.proposeBaseline(req, "server")
+		requireCode(t, "unknown host", err, codes.FailedPrecondition)
+	}
+	// The real host before its list is verified, and an initial request for
+	// it although it has an approved digest: refused before the limiter too.
+	req := &pb.ProposeBaselineRequest{HostId: "web-1", Paths: [][]byte{[]byte("/etc/passwd")}}
+	for i := 0; i < 2*maxProposalsPerHostHour; i++ {
+		_, err := e.svc.proposeBaseline(req, "server")
+		requireCode(t, "unverified list", err, codes.FailedPrecondition)
+		_, err = e.svc.proposeBaseline(&pb.ProposeBaselineRequest{HostId: "web-1", Initial: true}, "server")
+		requireCode(t, "initial with approved digest", err, codes.FailedPrecondition)
+	}
+	if n := buildSlots(e.svc); n != 0 {
+		t.Fatalf("limiter holds %d hosts after refused pre-checks; want 0", n)
+	}
+	e.verifyApproved(t)
+	for i := 0; i < maxProposalsPerHostHour; i++ {
+		if _, err := e.svc.proposeBaseline(req, "server"); err != nil {
+			t.Fatalf("real host proposal %d: %v", i, err)
+		}
+	}
+	if n := buildSlots(e.svc); n != 1 {
+		t.Fatalf("limiter holds %d hosts; want 1", n)
+	}
+}
+
+func TestExpiredBuildSlotsArePruned(t *testing.T) {
+	st := &baselineApprovalState{built: make(map[string][]time.Time)}
+	t0 := time.Unix(1800000000, 0)
+	for _, h := range []string{"a", "b", "c"} {
+		if !st.admitBuild(h, t0) {
+			t.Fatalf("first build of %s refused", h)
+		}
+	}
+	if !st.admitBuild("a", t0.Add(30*time.Minute)) {
+		t.Fatal("second build of a refused")
+	}
+	// One hour after t0 only a's second build is inside the window; b and c
+	// are removed although they are not the host being admitted.
+	if !st.admitBuild("d", t0.Add(time.Hour)) {
+		t.Fatal("build of d refused")
+	}
+	if len(st.built) != 2 || len(st.built["a"]) != 1 || len(st.built["d"]) != 1 {
+		t.Fatalf("built = %v; want a and d with one build each", st.built)
+	}
+	if !st.admitBuild("d", t0.Add(3*time.Hour)) || len(st.built) != 1 {
+		t.Fatalf("built = %v; want only d", st.built)
 	}
 }
 

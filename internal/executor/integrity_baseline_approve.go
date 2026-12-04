@@ -421,19 +421,29 @@ func (st *baselineApprovalState) pendingProposal(host string, now time.Time) *ba
 	return p
 }
 
-// admitBuild applies the hourly build limit; st.mu is held.
+// admitBuild applies the hourly build limit; st.mu is held. It first
+// removes every build outside the hour of every host and every host left
+// without builds, so the map holds only hosts that passed the proposal
+// pre-checks (a retained run, a matching digest state) within the last
+// hour.
 func (st *baselineApprovalState) admitBuild(host string, now time.Time) bool {
-	kept := st.built[host][:0]
-	for _, t := range st.built[host] {
-		if now.Sub(t) < time.Hour {
-			kept = append(kept, t)
+	for h, ts := range st.built {
+		kept := ts[:0]
+		for _, t := range ts {
+			if now.Sub(t) < time.Hour {
+				kept = append(kept, t)
+			}
+		}
+		if len(kept) == 0 {
+			delete(st.built, h)
+		} else {
+			st.built[h] = kept
 		}
 	}
-	st.built[host] = kept
-	if len(kept) >= maxProposalsPerHostHour {
+	if len(st.built[host]) >= maxProposalsPerHostHour {
 		return false
 	}
-	st.built[host] = append(kept, now)
+	st.built[host] = append(st.built[host], now)
 	return true
 }
 
@@ -472,41 +482,48 @@ func (s *Service) proposeBaseline(req *pb.ProposeBaselineRequest, by string) (*p
 	if s.db == nil {
 		return nil, status.Error(codes.Internal, "propose baseline: executor database not configured")
 	}
-	st := s.baselineApprovalState()
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	now := s.clock()
-	if !st.admitBuild(host, now) {
-		return nil, status.Error(codes.ResourceExhausted, "propose baseline: too many proposals for the host in the last hour")
-	}
+	// Pre-checks that read no run: a request that fails them uses no build
+	// slot and adds no limiter entry, so unknown hosts cannot grow executor
+	// memory or use up the slots of a real host.
 	approved, haveDigest, err := s.approvedBaselineDigest(host, by)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "propose baseline: the approved digest could not be read")
 	}
-	set, recs, err := s.db.FIMRetainedRecords(host)
-	if errors.Is(err, executordb.ErrNoFIMRetainedSet) {
-		return nil, status.Error(codes.FailedPrecondition, "propose baseline: the executor holds no complete run for the host")
+	if _, err := s.db.FIMRetainedSetOf(host); err != nil {
+		return nil, s.retainedRunError(host, by, err)
 	}
+	initial := req.GetInitial()
+	switch {
+	case initial && haveDigest:
+		return nil, status.Error(codes.FailedPrecondition, "propose baseline: the host already has an approved baseline")
+	case !initial && !haveDigest:
+		return nil, status.Error(codes.FailedPrecondition, "propose baseline: the host has no approved baseline; propose the initial one")
+	}
+	st := s.baselineApprovalState()
+	st.mu.Lock()
+	held, ok := st.held[host]
+	if !initial && (!ok || held.digest != approved.Digest) {
+		st.mu.Unlock()
+		return nil, status.Error(codes.FailedPrecondition,
+			"propose baseline: no approved list verified against the executor digest; compare the approved list first")
+	}
+	now := s.clock()
+	admitted := st.admitBuild(host, now)
+	st.mu.Unlock()
+	if !admitted {
+		return nil, status.Error(codes.ResourceExhausted, "propose baseline: too many proposals for the host in the last hour")
+	}
+
+	// Reading the run and building the proposal happen without st.mu, so
+	// one build does not block compares, listings and approvals.
+	set, recs, err := s.db.FIMRetainedRecords(host)
 	if err != nil {
-		s.auditLog(slog.LevelError, "integrity_baseline_retained_unreadable", slog.String("by", by),
-			slog.String("host", host), slog.String("detail", err.Error()))
-		return nil, status.Error(codes.Internal, "propose baseline: the retained run could not be read")
+		return nil, s.retainedRunError(host, by, err)
 	}
 	var p *baselineProposal
-	if req.GetInitial() {
-		if haveDigest {
-			return nil, status.Error(codes.FailedPrecondition, "propose baseline: the host already has an approved baseline")
-		}
+	if initial {
 		p, err = buildInitialProposal(set, recs)
 	} else {
-		if !haveDigest {
-			return nil, status.Error(codes.FailedPrecondition, "propose baseline: the host has no approved baseline; propose the initial one")
-		}
-		held, ok := st.held[host]
-		if !ok || held.digest != approved.Digest {
-			return nil, status.Error(codes.FailedPrecondition,
-				"propose baseline: no approved list verified against the executor digest; compare the approved list first")
-		}
 		p, err = buildProposal(held, set, recs, req.GetPaths())
 	}
 	if err != nil {
@@ -528,6 +545,14 @@ func (s *Service) proposeBaseline(req *pb.ProposeBaselineRequest, by string) (*p
 	if proto.Size(resp) > MaxResponseSize {
 		return nil, status.Error(codes.ResourceExhausted, "propose baseline: the proposal is above the response limit")
 	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	// The list the proposal was built on must still be the held one: a
+	// tamper or an approval during the build dropped or replaced it.
+	if cur, ok := st.held[host]; !initial && (!ok || cur.digest != held.digest || cur.list != held.list) {
+		return nil, status.Error(codes.FailedPrecondition,
+			"propose baseline: the approved list changed while the proposal was built; compare the approved list again")
+	}
 	if err := st.store(p); err != nil {
 		return nil, err
 	}
@@ -536,6 +561,16 @@ func (s *Service) proposeBaseline(req *pb.ProposeBaselineRequest, by string) (*p
 		slog.Bool("initial", p.initial), slog.String("run", p.runID),
 		slog.Int("difference_entries", len(p.entries)), slog.Int("critical_class_entries", p.critical))
 	return resp, nil
+}
+
+// retainedRunError maps an error reading the host's retained run.
+func (s *Service) retainedRunError(host, by string, err error) error {
+	if errors.Is(err, executordb.ErrNoFIMRetainedSet) {
+		return status.Error(codes.FailedPrecondition, "propose baseline: the executor holds no complete run for the host")
+	}
+	s.auditLog(slog.LevelError, "integrity_baseline_retained_unreadable", slog.String("by", by),
+		slog.String("host", host), slog.String("detail", err.Error()))
+	return status.Error(codes.Internal, "propose baseline: the retained run could not be read")
 }
 
 // ProposeBaseline builds and stores the host's proposal from the
