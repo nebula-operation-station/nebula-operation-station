@@ -11,5 +11,7 @@
 // the server treats as idempotent. The bearer token is read from a file
 // that only its owner can access and is never logged or quoted in errors.
 // TLS verifies the server against a pinned CA or the system pool; there is
-// no way to turn verification off.
+// no way to turn verification off. TLS 1.3 is required so that the key
+// exchange is hybrid post-quantum; a server without it fails with
+// ErrTLSVersion.
 package nosclient

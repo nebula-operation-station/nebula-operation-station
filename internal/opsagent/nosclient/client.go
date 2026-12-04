@@ -115,7 +115,9 @@ func New(cfg Config) (*Client, error) {
 			DialContext:         (&net.Dialer{Timeout: requestTimeout}).DialContext,
 			TLSHandshakeTimeout: requestTimeout,
 			DisableKeepAlives:   true,
-			TLSClientConfig:     &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: roots},
+			// TLS 1.3 only: it is the version with the hybrid post-quantum
+			// key exchange, which Go's default curve preferences offer first.
+			TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS13, RootCAs: roots},
 		}
 	}
 	return &Client{
@@ -409,6 +411,9 @@ func (c *Client) newRequest(ctx context.Context, method, path string, body []byt
 func (c *Client) do(req *http.Request, path string, limit int64, out any) error {
 	resp, err := c.http.Do(req)
 	if err != nil {
+		if isTLSVersionError(err) {
+			return fmt.Errorf("%s: %w: %w", path, ErrTLSVersion, ErrUnavailable)
+		}
 		return fmt.Errorf("%s: %w", path, ErrUnavailable)
 	}
 	defer resp.Body.Close()
