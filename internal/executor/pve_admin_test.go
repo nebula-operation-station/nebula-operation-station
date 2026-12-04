@@ -309,7 +309,7 @@ func TestPveTokenValidationRequiresVerifiedProfile(t *testing.T) {
 			defer srv.Close()
 			host, portText, _ := net.SplitHostPort(srv.Listener.Addr().String())
 			port, _ := strconv.ParseUint(portText, 10, 16)
-			err := defaultPveTokenValidate(context.Background(), []pvecontract.Endpoint{{Host: host, Port: uint16(port)}}, pvetransport.Trust{CA: chain.ca}, []byte("nosread@pve!read=value"), tc.purpose, time.Now, []byte(metadataToken), PveImagePrepareScope{})
+			err := defaultPveTokenValidate(context.Background(), []pvecontract.Endpoint{{Host: host, Port: uint16(port)}}, pvetransport.Trust{CA: chain.ca}, []byte("nosread@pve!read=value"), tc.purpose, time.Now, []byte(metadataToken), PveImagePrepareScope{}, PveGuestProvisionScope{})
 			if (err == nil) != tc.accept {
 				t.Fatalf("accepted=%v, want %v (err=%v)", err == nil, tc.accept, err)
 			}
@@ -388,7 +388,7 @@ func TestPveReadTokenGuestAgentAuditExtension(t *testing.T) {
 		{"VM.PowerMgmt on vmid", with(map[string]map[string]int{"/vms/100": {"VM.PowerMgmt": 1}}), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validatePvePermissions(tc.perms, PvePurposeRead, PveImagePrepareScope{})
+			err := validatePvePermissions(tc.perms, PvePurposeRead, PveImagePrepareScope{}, PveGuestProvisionScope{}, nil)
 			if (err == nil) != tc.accept {
 				t.Fatalf("accepted=%v, want %v (err=%v)", err == nil, tc.accept, err)
 			}
@@ -406,7 +406,7 @@ func TestPveActionTokenRejectsGuestAgentAudit(t *testing.T) {
 		{"/vms/100": {"VM.PowerMgmt": 0, "VM.GuestAgent.Audit": 0}},
 		{"/vms/100": {"VM.GuestAgent.Audit": 0}},
 	} {
-		if err := validatePvePermissions(perms, PvePurposeAction, PveImagePrepareScope{}); !errors.Is(err, ErrPveTokenRejected) {
+		if err := validatePvePermissions(perms, PvePurposeAction, PveImagePrepareScope{}, PveGuestProvisionScope{}, nil); !errors.Is(err, ErrPveTokenRejected) {
 			t.Fatalf("action token with %v: err=%v, want ErrPveTokenRejected", perms, err)
 		}
 	}
@@ -441,7 +441,7 @@ func pveActionWith(extra map[string]map[string]int) map[string]map[string]int {
 // refused on every path it would be allowed on, so the action token check
 // stays exactly the baseline.
 func TestPveImagePrepareExtensionOffRejectsEveryPrivilege(t *testing.T) {
-	if err := validatePvePermissions(pveActionWith(nil), PvePurposeAction, PveImagePrepareScope{}); err != nil {
+	if err := validatePvePermissions(pveActionWith(nil), PvePurposeAction, PveImagePrepareScope{}, PveGuestProvisionScope{}, nil); err != nil {
 		t.Fatalf("baseline refused with scope off: %v", err)
 	}
 	var cases []struct{ name, path, priv string }
@@ -461,7 +461,7 @@ func TestPveImagePrepareExtensionOffRejectsEveryPrivilege(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			perms := pveActionWith(map[string]map[string]int{tc.path: {tc.priv: 1}})
-			if err := validatePvePermissions(perms, PvePurposeAction, PveImagePrepareScope{}); !errors.Is(err, ErrPveTokenRejected) {
+			if err := validatePvePermissions(perms, PvePurposeAction, PveImagePrepareScope{}, PveGuestProvisionScope{}, nil); !errors.Is(err, ErrPveTokenRejected) {
 				t.Fatalf("err=%v, want ErrPveTokenRejected", err)
 			}
 		})
@@ -556,7 +556,7 @@ func TestPveImagePrepareExtensionOnAcceptsExactScope(t *testing.T) {
 		{"bad propagate flag", pveActionWith(map[string]map[string]int{"/vms/9000": {"VM.Allocate": 2}}), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validatePvePermissions(tc.perms, PvePurposeAction, testPveImageScope)
+			err := validatePvePermissions(tc.perms, PvePurposeAction, testPveImageScope, PveGuestProvisionScope{}, nil)
 			if (err == nil) != tc.accept {
 				t.Fatalf("accepted=%v, want %v (err=%v)", err == nil, tc.accept, err)
 			}
@@ -586,7 +586,7 @@ func TestPveImagePrepareExtensionPartialScope(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			perms := pveActionWith(map[string]map[string]int{tc.path: {"VM.Allocate": 1}})
-			err := validatePvePermissions(perms, PvePurposeAction, tc.scope)
+			err := validatePvePermissions(perms, PvePurposeAction, tc.scope, PveGuestProvisionScope{}, nil)
 			if (err == nil) != tc.accept {
 				t.Fatalf("accepted=%v, want %v (err=%v)", err == nil, tc.accept, err)
 			}
@@ -625,7 +625,7 @@ func TestPveImagePrepareInvalidScopeFailsClosed(t *testing.T) {
 		{"range below min vmid", PveImagePrepareScope{Storages: []string{"s"}, MinVMID: 99, MaxVMID: 200}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validatePvePermissions(pveActionWith(nil), PvePurposeAction, tc.scope)
+			err := validatePvePermissions(pveActionWith(nil), PvePurposeAction, tc.scope, PveGuestProvisionScope{}, nil)
 			if !errors.Is(err, ErrPveImageScopeInvalid) || errors.Is(err, ErrPveTokenRejected) {
 				t.Fatalf("err=%v, want ErrPveImageScopeInvalid and not ErrPveTokenRejected", err)
 			}
@@ -654,11 +654,11 @@ func TestPveImagePrepareStorageCountLimit(t *testing.T) {
 	for _, id := range at {
 		perms["/storage/"+id] = map[string]int{"Datastore.AllocateSpace": 1}
 	}
-	if err := validatePvePermissions(pveActionWith(perms), PvePurposeAction, PveImagePrepareScope{Storages: at, Pool: "p"}); err != nil {
+	if err := validatePvePermissions(pveActionWith(perms), PvePurposeAction, PveImagePrepareScope{Storages: at, Pool: "p"}, PveGuestProvisionScope{}, nil); err != nil {
 		t.Fatalf("%d storages refused: %v", len(at), err)
 	}
 	over := pveTestStorageIDs(maxPveImageScopeStorages + 1)
-	err := validatePvePermissions(pveActionWith(nil), PvePurposeAction, PveImagePrepareScope{Storages: over, Pool: "p"})
+	err := validatePvePermissions(pveActionWith(nil), PvePurposeAction, PveImagePrepareScope{Storages: over, Pool: "p"}, PveGuestProvisionScope{}, nil)
 	if !errors.Is(err, ErrPveImageScopeInvalid) {
 		t.Fatalf("%d storages: err=%v, want ErrPveImageScopeInvalid", len(over), err)
 	}
@@ -705,7 +705,7 @@ func TestPveImagePrepareVMIDRangeIs32Bit(t *testing.T) {
 			t.Fatalf("isPveVMIDPath(%s) = %v", tc.path, !tc.accept)
 		}
 		perms := pveActionWith(map[string]map[string]int{tc.path: {"VM.Allocate": 1}})
-		if err := validatePvePermissions(perms, PvePurposeAction, s); (err == nil) != tc.accept {
+		if err := validatePvePermissions(perms, PvePurposeAction, s, PveGuestProvisionScope{}, nil); (err == nil) != tc.accept {
 			t.Fatalf("%s: accepted=%v, want %v (err=%v)", tc.path, err == nil, tc.accept, err)
 		}
 	}
@@ -739,7 +739,7 @@ func TestPveImagePreparePoolMembersNotAdmittedByMembership(t *testing.T) {
 		{"pool and range, member outside range", poolAndRange, "8000", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validatePvePermissions(member(tc.vmid), PvePurposeAction, tc.scope)
+			err := validatePvePermissions(member(tc.vmid), PvePurposeAction, tc.scope, PveGuestProvisionScope{}, nil)
 			if (err == nil) != tc.accept {
 				t.Fatalf("accepted=%v, want %v (err=%v)", err == nil, tc.accept, err)
 			}
@@ -794,7 +794,7 @@ func TestPveReadTokenIgnoresImagePrepareScope(t *testing.T) {
 		}
 		return out
 	}
-	if err := validatePvePermissions(read(nil), PvePurposeRead, testPveImageScope); err != nil {
+	if err := validatePvePermissions(read(nil), PvePurposeRead, testPveImageScope, PveGuestProvisionScope{}, nil); err != nil {
 		t.Fatalf("read token refused with scope set: %v", err)
 	}
 	for _, extra := range []map[string]map[string]int{
@@ -804,7 +804,7 @@ func TestPveReadTokenIgnoresImagePrepareScope(t *testing.T) {
 		{"/vms/9000": {"VM.Config.Disk": 1}},
 		{"/vms/9000": {"VM.PowerMgmt": 1}},
 	} {
-		if err := validatePvePermissions(read(extra), PvePurposeRead, testPveImageScope); !errors.Is(err, ErrPveTokenRejected) {
+		if err := validatePvePermissions(read(extra), PvePurposeRead, testPveImageScope, PveGuestProvisionScope{}, nil); !errors.Is(err, ErrPveTokenRejected) {
 			t.Fatalf("read token with %v: err=%v, want ErrPveTokenRejected", extra, err)
 		}
 	}
