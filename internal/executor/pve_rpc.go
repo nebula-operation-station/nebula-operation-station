@@ -504,6 +504,9 @@ func pveAdminProto(r executordb.PveRemote) *pb.PVEAdminRemote {
 	if s := r.ImagePrepare; s.Enabled() {
 		out.ImagePrepare = &pb.PVEImagePrepareScope{Storages: slices.Clone(s.Storages), Pool: s.Pool, MinVmid: uint64(s.MinVMID), MaxVmid: uint64(s.MaxVMID)}
 	}
+	if s := r.GuestProvision; s.Enabled() {
+		out.GuestProvision = &pb.PVEGuestProvisionScope{TemplatePool: s.TemplatePool, MinVmid: uint64(s.MinVMID), MaxVmid: uint64(s.MaxVMID), Storages: slices.Clone(s.Storages), Bridges: slices.Clone(s.Bridges)}
+	}
 	for _, ep := range r.Endpoints {
 		out.Endpoints = append(out.Endpoints, &pb.PVEEndpoint{Host: ep.Host, Port: uint32(ep.Port)})
 	}
@@ -538,8 +541,27 @@ func pveImageScopeFromProto(in *pb.PVEImagePrepareScope) (PveImagePrepareScope, 
 	return NewPveImagePrepareScope(in.GetStorages(), in.GetPool(), in.GetMinVmid(), in.GetMaxVmid())
 }
 
+// pveGuestScopeFromProto checks an admin-supplied guest provisioning
+// scope (nil or empty: off). The counts are checked before anything is
+// copied; NewPveGuestProvisionScope refuses VMIDs above the 32-bit range
+// and every malformed shape with ErrPveGuestScopeInvalid.
+func pveGuestScopeFromProto(in *pb.PVEGuestProvisionScope) (PveGuestProvisionScope, error) {
+	if in == nil {
+		return PveGuestProvisionScope{}, nil
+	}
+	if len(in.GetStorages()) > MaxPveGuestScopeStorages || len(in.GetBridges()) > MaxPveGuestScopeBridges {
+		return PveGuestProvisionScope{}, fmt.Errorf("%w: more than %d storage IDs or %d bridges", ErrPveGuestScopeInvalid, MaxPveGuestScopeStorages, MaxPveGuestScopeBridges)
+	}
+	return NewPveGuestProvisionScope(in.GetTemplatePool(), in.GetMinVmid(), in.GetMaxVmid(), in.GetStorages(), in.GetBridges())
+}
+
 func pveRPCError(err error) error {
 	switch {
+	case errors.Is(err, ErrPveGuestTokenWithdrawn):
+		// Before ErrPveActionTokenWithdrawn, which it wraps.
+		return status.Error(codes.FailedPrecondition, "guest provisioning scope stored; the existing action token has privileges outside the new scope or could not be checked again, and was withdrawn; rotate in an action token that fits (nebula pve remote rotate-token --purpose action)")
+	case errors.Is(err, ErrPveGuestScopeInvalid):
+		return status.Error(codes.InvalidArgument, "invalid guest provisioning scope: give a template pool, a VMID range min-max with 100 <= min <= max <= 4294967295, 1 to 16 distinct storage IDs and 1 to 16 distinct bridges (BRIDGE or ZONE/VNET); nothing changed")
 	case errors.Is(err, ErrPveActionTokenWithdrawn):
 		// Before the token and state cases: the cause it wraps is one of
 		// them, but the scope change itself was stored.
@@ -697,10 +719,29 @@ func (s *Service) RemovePVERemote(ctx context.Context, in *pb.RemovePVERemoteReq
 
 // SetPVERemoteSite records the admin-set site marker of a remote, or,
 // with image_prepare instead of a site, its image preparation scope
-// (both are admin-set remote metadata; role admin only).
+// (both are admin-set remote metadata; role admin only), or, with
+// guest_provision, its guest provisioning scope (pi16).
 func (s *Service) SetPVERemoteSite(ctx context.Context, in *pb.SetPVERemoteSiteRequest) (*pb.SetPVERemoteSiteResponse, error) {
 	s.pveMu.Lock()
 	defer s.pveMu.Unlock()
+	if in.GuestProvision != nil {
+		if in.GetSite() != "" || in.ImagePrepare != nil {
+			return nil, status.Error(codes.InvalidArgument, "give exactly one of a site, an image preparation scope and a guest provisioning scope")
+		}
+		guest, err := pveGuestScopeFromProto(in.GetGuestProvision())
+		if err != nil {
+			return nil, pveRPCError(err)
+		}
+		a := s.pveAdmin()
+		// As for image preparation: a narrowing re-checks the action token
+		// through the trust fence (s.pveMu is held).
+		a.TrustGate, a.TrustFailed = s.pveTrustFenceGateLocked, s.pveTrustFailedLocked
+		r, err := a.SetGuestProvision(ctx, PveSetGuestProvision{RemoteID: in.GetRemoteId(), Scope: guest, By: callerName(ctx)})
+		if err != nil {
+			return nil, pveRPCError(err)
+		}
+		return &pb.SetPVERemoteSiteResponse{Remote: pveAdminProto(r)}, nil
+	}
 	if in.ImagePrepare != nil {
 		if in.GetSite() != "" {
 			return nil, status.Error(codes.InvalidArgument, "give either a site or an image preparation scope, not both")

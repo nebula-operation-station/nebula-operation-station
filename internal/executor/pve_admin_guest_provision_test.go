@@ -8,7 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executordb"
+	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/vault"
 )
 
@@ -416,5 +420,115 @@ func TestPveGuestProvisionSetInvalidOrMissing(t *testing.T) {
 	}
 	if _, err := setGuest(e, guestScope); !errors.Is(err, executordb.ErrRemoteState) {
 		t.Fatalf("removed remote: err = %v", err)
+	}
+}
+
+func setGuestRPC(e *imgRPCEnv, scope *pb.PVEGuestProvisionScope) (*pb.SetPVERemoteSiteResponse, error) {
+	return e.svc.SetPVERemoteSite(context.Background(), &pb.SetPVERemoteSiteRequest{RemoteId: pveReadRemote, GuestProvision: scope})
+}
+
+// TestPveGuestProvisionRPCEnableNarrowAndWithdraw drives the scope through
+// the admin RPC against the loopback PVE and the default token check:
+// enabling needs no check, a narrowing the token still fits keeps it, and
+// turning the profile off withdraws a token that holds its privileges.
+func TestPveGuestProvisionRPCEnableNarrowAndWithdraw(t *testing.T) {
+	perms := map[string]map[string]int{
+		"/vms/100":                      {"VM.PowerMgmt": 1},
+		"/pool/nos-templates":           {"VM.Clone": 1},
+		"/vms/9100":                     {"VM.Allocate": 1, "VM.Config.Network": 1, "VM.Config.Cloudinit": 1},
+		"/storage/local-lvm":            {"Datastore.AllocateSpace": 1},
+		"/sdn/zones/localnetwork/vmbr0": {"SDN.Use": 1},
+	}
+	e := newImgRPCEnv(t, perms)
+	before := e.pve.requests.Load()
+	res, err := setGuestRPC(e, &pb.PVEGuestProvisionScope{TemplatePool: "nos-templates", MinVmid: 9100, MaxVmid: 9199,
+		Storages: []string{"tank", "local-lvm"}, Bridges: []string{"zone1/vnet1", "vmbr0"}})
+	if err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	got := res.GetRemote().GetGuestProvision()
+	if got.GetTemplatePool() != "nos-templates" || got.GetMinVmid() != 9100 || got.GetMaxVmid() != 9199 ||
+		strings.Join(got.GetStorages(), ",") != "local-lvm,tank" || strings.Join(got.GetBridges(), ",") != "vmbr0,zone1/vnet1" {
+		t.Fatalf("response scope = %v", got)
+	}
+	if e.pve.requests.Load() != before {
+		t.Fatal("enabling contacted PVE")
+	}
+
+	// Narrowed, the token still fits: re-checked and kept.
+	res, err = setGuestRPC(e, &pb.PVEGuestProvisionScope{TemplatePool: "nos-templates", MinVmid: 9100, MaxVmid: 9100,
+		Storages: []string{"local-lvm"}, Bridges: []string{"vmbr0"}})
+	if err != nil {
+		t.Fatalf("narrow (fits): %v", err)
+	}
+	if e.pve.requests.Load() == before {
+		t.Fatal("narrowing did not re-check the action token")
+	}
+	if res.GetRemote().GetActionRef() == "" {
+		t.Fatal("fitting action token withdrawn")
+	}
+
+	// Off: the token's guest privileges no longer fit.
+	_, err = setGuestRPC(e, &pb.PVEGuestProvisionScope{})
+	if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "guest provisioning scope stored") {
+		t.Fatalf("disable: %v, want FailedPrecondition (withdrawn)", err)
+	}
+	rm := e.remote()
+	if rm.GuestProvision.Enabled() || rm.Credentials.ActionRef != "" || rm.Credentials.ReadRef == "" || rm.State != executordb.StateActive {
+		t.Fatalf("after disable: scope %+v creds %+v state %s", rm.GuestProvision, rm.Credentials, rm.State)
+	}
+	if _, err := e.svc.vault.Open(PveVaultID(pveReadRemote, PvePurposeAction)); !errors.Is(err, vault.ErrNotFound) {
+		t.Fatalf("action secret still in the vault: %v", err)
+	}
+	list, err := e.svc.ListPVEAdminRemotes(context.Background(), &pb.ListPVEAdminRemotesRequest{})
+	if err != nil || len(list.GetRemotes()) != 1 || list.GetRemotes()[0].GetGuestProvision() != nil {
+		t.Fatalf("list after disable: %v %v", list, err)
+	}
+	e.noSecretInLogs(t)
+}
+
+// TestPveGuestProvisionRPCRejectsInvalidScope: malformed scopes and mixed
+// requests are InvalidArgument and change nothing.
+func TestPveGuestProvisionRPCRejectsInvalidScope(t *testing.T) {
+	e := newImgRPCEnv(t, map[string]map[string]int{"/vms/100": {"VM.PowerMgmt": 1}})
+	valid := func() *pb.PVEGuestProvisionScope {
+		return &pb.PVEGuestProvisionScope{TemplatePool: "p", MinVmid: 9100, MaxVmid: 9199, Storages: []string{"local-lvm"}, Bridges: []string{"vmbr0"}}
+	}
+	mod := func(f func(*pb.PVEGuestProvisionScope)) *pb.PVEGuestProvisionScope {
+		s := valid()
+		f(s)
+		return s
+	}
+	for name, scope := range map[string]*pb.PVEGuestProvisionScope{
+		"vmid above 32 bit": mod(func(s *pb.PVEGuestProvisionScope) { s.MaxVmid = 1 << 32 }),
+		"inverted range":    mod(func(s *pb.PVEGuestProvisionScope) { s.MinVmid = 9300 }),
+		"no pool":           mod(func(s *pb.PVEGuestProvisionScope) { s.TemplatePool = "" }),
+		"no bridge":         mod(func(s *pb.PVEGuestProvisionScope) { s.Bridges = nil }),
+		"no storage":        mod(func(s *pb.PVEGuestProvisionScope) { s.Storages = nil }),
+		"too many storages": mod(func(s *pb.PVEGuestProvisionScope) { s.Storages = pveTestStorageIDs(MaxPveGuestScopeStorages + 1) }),
+		"too many bridges":  mod(func(s *pb.PVEGuestProvisionScope) { s.Bridges = pveTestStorageIDs(MaxPveGuestScopeBridges + 1) }),
+		"bridge traversal":  mod(func(s *pb.PVEGuestProvisionScope) { s.Bridges = []string{"../vmbr0"} }),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := setGuestRPC(e, scope)
+			if status.Code(err) != codes.InvalidArgument || !strings.Contains(status.Convert(err).Message(), "invalid guest provisioning scope") {
+				t.Fatalf("err = %v, want InvalidArgument (invalid guest provisioning scope)", err)
+			}
+		})
+	}
+	for name, req := range map[string]*pb.SetPVERemoteSiteRequest{
+		"with site":  {RemoteId: pveReadRemote, Site: "onsite", GuestProvision: valid()},
+		"with image": {RemoteId: pveReadRemote, ImagePrepare: &pb.PVEImagePrepareScope{}, GuestProvision: valid()},
+	} {
+		if _, err := e.svc.SetPVERemoteSite(context.Background(), req); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("%s: %v, want InvalidArgument", name, err)
+		}
+	}
+	if _, err := e.svc.SetPVERemoteSite(context.Background(), &pb.SetPVERemoteSiteRequest{RemoteId: "nope", GuestProvision: &pb.PVEGuestProvisionScope{}}); status.Code(err) != codes.NotFound {
+		t.Fatalf("unknown remote: %v", err)
+	}
+	rm := e.remote()
+	if rm.GuestProvision.Enabled() || rm.ImagePrepare.Enabled() || rm.Credentials.ActionRef == "" || rm.Site != executordb.SiteUnset {
+		t.Fatalf("refused requests changed the remote: %+v", rm)
 	}
 }
