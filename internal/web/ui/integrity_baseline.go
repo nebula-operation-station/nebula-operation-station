@@ -196,19 +196,19 @@ func (ib *IntegrityBaseline) Register(mux *http.ServeMux) {
 // integrityHostRow is one row of the overview.
 type integrityHostRow struct {
 	ID, Comparison, ApprovedDigest, Pending string
-	ComparedAt                               time.Time
-	Unavailable                              bool
+	ComparedAt                              time.Time
+	Unavailable                             bool
 }
 
 // integrityProposalView is a proposal as the page renders it; every field
 // comes from the executor's answer.
 type integrityProposalView struct {
-	Digest, RunID string
-	Initial, CLIOnly        bool
-	Created, Expiry         time.Time
-	EntryCount, Critical    uint32
-	Entries                 []integrityEntryView
-	Omitted                 int
+	Digest, RunID        string
+	Initial, CLIOnly     bool
+	Created, Expiry      time.Time
+	EntryCount, Critical uint32
+	Entries              []integrityEntryView
+	Omitted              int
 	// Full is true when the answer carried the entries (ProposeBaseline);
 	// a listing carries none.
 	Full bool
