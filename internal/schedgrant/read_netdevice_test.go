@@ -12,6 +12,7 @@ func TestNetDeviceReadsAreTheClosedND12Set(t *testing.T) {
 	want := []string{
 		"cbs_version", "cbs_vlans", "cbs_interfaces", "cbs_mac_table", "cbs_lldp",
 		"panos_zones", "panos_objects", "panos_security_rules", "panos_nat_rules", "panos_rule_hit_counts",
+		"panos_log_traffic_hourly", "panos_log_threat_hourly",
 	}
 	if got := NetDeviceReads(); !slices.Equal(got, want) {
 		t.Fatalf("NetDeviceReads() = %v, want %v", got, want)
@@ -47,8 +48,23 @@ func TestNetDeviceProfileLimitsMatchOrdinary(t *testing.T) {
 	}
 }
 
+func TestNetDeviceLogReadsAreOnlyTheTwoHourlyReads(t *testing.T) {
+	for _, r := range NetDeviceReads() {
+		want := r == "panos_log_traffic_hourly" || r == "panos_log_threat_hourly"
+		if IsNetDeviceLogRead(r) != want {
+			t.Errorf("IsNetDeviceLogRead(%q) = %v", r, !want)
+		}
+	}
+	for _, r := range []string{"panos_log", "panos_log_url_hourly", "panos_log_query", ""} {
+		if IsNetDeviceLogRead(r) || IsNetDeviceRead(r) {
+			t.Errorf("%q accepted", r)
+		}
+	}
+}
+
 func TestNetDeviceReadFamily(t *testing.T) {
-	for r, fam := range map[string]string{"cbs_lldp": "cbs", "panos_zones": "panos", "nope": "", "cbs_set_vlan": ""} {
+	for r, fam := range map[string]string{"cbs_lldp": "cbs", "panos_zones": "panos", "nope": "", "cbs_set_vlan": "",
+		"panos_log_traffic_hourly": "panos", "panos_log_threat_hourly": "panos"} {
 		if got := NetDeviceReadFamily(r); got != fam {
 			t.Errorf("NetDeviceReadFamily(%q) = %q, want %q", r, got, fam)
 		}
