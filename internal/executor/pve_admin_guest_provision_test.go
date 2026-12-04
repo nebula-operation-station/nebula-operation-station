@@ -5,6 +5,7 @@ package executor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -56,25 +57,25 @@ func TestValidatePvePermissionsGuestProvisionNeedsOptIn(t *testing.T) {
 	} {
 		t.Run(tc.privilege+" on "+tc.path, func(t *testing.T) {
 			perms := guestPermsWith(tc.path, tc.privilege)
-			if err := validatePvePermissions(perms, PvePurposeAction, PveImagePrepareScope{}, guestScope); err != nil {
+			if err := validatePvePermissions(perms, PvePurposeAction, PveImagePrepareScope{}, guestScope, nil); err != nil {
 				t.Fatalf("with opt-in: %v", err)
 			}
-			if err := validatePvePermissions(perms, PvePurposeAction, PveImagePrepareScope{}); !errors.Is(err, ErrPveTokenRejected) {
+			if err := validatePvePermissions(perms, PvePurposeAction, PveImagePrepareScope{}, PveGuestProvisionScope{}, nil); !errors.Is(err, ErrPveTokenRejected) {
 				t.Fatalf("without opt-in (no scope): err = %v, want ErrPveTokenRejected", err)
 			}
-			if err := validatePvePermissions(perms, PvePurposeAction, PveImagePrepareScope{}, PveGuestProvisionScope{}); !errors.Is(err, ErrPveTokenRejected) {
+			if err := validatePvePermissions(perms, PvePurposeAction, PveImagePrepareScope{}, PveGuestProvisionScope{}, nil); !errors.Is(err, ErrPveTokenRejected) {
 				t.Fatalf("without opt-in (zero scope): err = %v, want ErrPveTokenRejected", err)
 			}
 			// The profile never widens a read token.
-			if err := validatePvePermissions(perms, PvePurposeRead, PveImagePrepareScope{}, guestScope); !errors.Is(err, ErrPveTokenRejected) {
+			if err := validatePvePermissions(perms, PvePurposeRead, PveImagePrepareScope{}, guestScope, nil); !errors.Is(err, ErrPveTokenRejected) {
 				t.Fatalf("read token: err = %v, want ErrPveTokenRejected", err)
 			}
 		})
 	}
-	if err := validatePvePermissions(guestPermsProfile, PvePurposeAction, PveImagePrepareScope{}, guestScope); err != nil {
+	if err := validatePvePermissions(guestPermsProfile, PvePurposeAction, PveImagePrepareScope{}, guestScope, nil); err != nil {
 		t.Fatalf("whole profile with opt-in: %v", err)
 	}
-	if err := validatePvePermissions(guestPermsProfile, PvePurposeAction, PveImagePrepareScope{}); !errors.Is(err, ErrPveTokenRejected) {
+	if err := validatePvePermissions(guestPermsProfile, PvePurposeAction, PveImagePrepareScope{}, PveGuestProvisionScope{}, nil); !errors.Is(err, ErrPveTokenRejected) {
 		t.Fatalf("whole profile without opt-in: err = %v", err)
 	}
 }
@@ -121,7 +122,7 @@ func TestValidatePvePermissionsGuestProvisionOnlyOnItsTarget(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			perms := guestPermsWith(tc.path, tc.privilege)
-			if err := validatePvePermissions(perms, PvePurposeAction, PveImagePrepareScope{}, guestScope); !errors.Is(err, ErrPveTokenRejected) {
+			if err := validatePvePermissions(perms, PvePurposeAction, PveImagePrepareScope{}, guestScope, nil); !errors.Is(err, ErrPveTokenRejected) {
 				t.Fatalf("err = %v, want ErrPveTokenRejected", err)
 			}
 		})
@@ -134,20 +135,20 @@ func TestValidatePvePermissionsGuestAndImageIndependent(t *testing.T) {
 	image := PveImagePrepareScope{Storages: []string{"import1"}, MinVMID: 9000, MaxVMID: 9099}
 	guestOnly := guestPermsWith("/sdn/zones/localnetwork/vmbr0", "SDN.Use")
 	imageOnly := guestPermsWith("/storage/import1", "Datastore.AllocateTemplate")
-	if err := validatePvePermissions(guestOnly, PvePurposeAction, image); !errors.Is(err, ErrPveTokenRejected) {
+	if err := validatePvePermissions(guestOnly, PvePurposeAction, image, PveGuestProvisionScope{}, nil); !errors.Is(err, ErrPveTokenRejected) {
 		t.Fatalf("image opt-in admitted a guest privilege: %v", err)
 	}
-	if err := validatePvePermissions(imageOnly, PvePurposeAction, PveImagePrepareScope{}, guestScope); !errors.Is(err, ErrPveTokenRejected) {
+	if err := validatePvePermissions(imageOnly, PvePurposeAction, PveImagePrepareScope{}, guestScope, nil); !errors.Is(err, ErrPveTokenRejected) {
 		t.Fatalf("guest opt-in admitted an image privilege: %v", err)
 	}
 	both := guestPermsWith("/sdn/zones/localnetwork/vmbr0", "SDN.Use")
 	both["/storage/import1"] = map[string]int{"Datastore.AllocateTemplate": 1}
 	both["/vms/9000"] = map[string]int{"VM.Config.HWType": 1}
-	if err := validatePvePermissions(both, PvePurposeAction, image, guestScope); err != nil {
+	if err := validatePvePermissions(both, PvePurposeAction, image, guestScope, nil); err != nil {
 		t.Fatalf("union: %v", err)
 	}
 	// The guest range does not admit the image profile's VM privileges.
-	if err := validatePvePermissions(guestPermsWith("/vms/9100", "VM.Config.HWType"), PvePurposeAction, image, guestScope); !errors.Is(err, ErrPveTokenRejected) {
+	if err := validatePvePermissions(guestPermsWith("/vms/9100", "VM.Config.HWType"), PvePurposeAction, image, guestScope, nil); !errors.Is(err, ErrPveTokenRejected) {
 		t.Fatalf("image privilege in guest range: err = %v", err)
 	}
 }
@@ -157,13 +158,12 @@ func TestValidatePvePermissionsGuestAndImageIndependent(t *testing.T) {
 func TestValidatePvePermissionsGuestScopeInvalid(t *testing.T) {
 	bad := guestScope
 	bad.Bridges = nil
-	err := validatePvePermissions(guestPermsProfile, PvePurposeAction, PveImagePrepareScope{}, bad)
+	err := validatePvePermissions(guestPermsProfile, PvePurposeAction, PveImagePrepareScope{}, bad, nil)
 	if !errors.Is(err, ErrPveGuestScopeInvalid) || errors.Is(err, ErrPveTokenRejected) {
 		t.Fatalf("err = %v, want ErrPveGuestScopeInvalid only", err)
 	}
-	if err := validatePvePermissions(guestPermsProfile, PvePurposeAction, PveImagePrepareScope{}, guestScope, guestScope); !errors.Is(err, ErrPveGuestScopeInvalid) {
-		t.Fatalf("two scopes: err = %v", err)
-	}
+	// More than one guest scope can no longer be passed: the parameter is
+	// required and single (the compiler enforces it).
 }
 
 // TestNewPveGuestProvisionScope covers the admin input check.
@@ -530,5 +530,272 @@ func TestPveGuestProvisionRPCRejectsInvalidScope(t *testing.T) {
 	rm := e.remote()
 	if rm.GuestProvision.Enabled() || rm.ImagePrepare.Enabled() || rm.Credentials.ActionRef == "" || rm.Site != executordb.SiteUnset {
 		t.Fatalf("refused requests changed the remote: %+v", rm)
+	}
+}
+
+// guestEffectiveWithMembers is a realistic /access/permissions answer for
+// an action token with VM.Clone (propagated) on the template pool
+// nos-templates that holds the templates 9000 (qemu) and 9001 (lxc): PVE
+// lists the pool path and, propagated, /vms/<vmid> of each member.
+func guestEffectiveWithMembers() map[string]map[string]int {
+	return map[string]map[string]int{
+		"/vms/100":                      {"VM.PowerMgmt": 1},
+		"/pool/nos-templates":           {"VM.Clone": 1},
+		"/vms/9000":                     {"VM.Clone": 1},
+		"/vms/9001":                     {"VM.Clone": 1},
+		"/vms/9100":                     {"VM.Allocate": 1, "VM.Config.Disk": 1, "VM.Config.Network": 1, "VM.Config.Cloudinit": 1},
+		"/storage/local-lvm":            {"Datastore.AllocateSpace": 1},
+		"/sdn/zones/localnetwork/vmbr0": {"SDN.Use": 1},
+	}
+}
+
+// guestTemplateMembers are the guest VMIDs of nos-templates in
+// guestEffectiveWithMembers.
+var guestTemplateMembers = map[uint32]bool{9000: true, 9001: true}
+
+// TestValidatePvePermissionsGuestCloneOnTemplateMembers: VM.Clone on
+// /vms/<vmid> is admitted only for members of the registered template
+// pool; outside the pool, on / or /vms, without the opt-in or with an
+// unknown membership it refuses the token.
+func TestValidatePvePermissionsGuestCloneOnTemplateMembers(t *testing.T) {
+	with := func(path, privilege string) map[string]map[string]int {
+		p := guestEffectiveWithMembers()
+		p[path] = map[string]int{privilege: 1}
+		return p
+	}
+	for name, tc := range map[string]struct {
+		perms   map[string]map[string]int
+		guest   PveGuestProvisionScope
+		purpose string
+		members map[uint32]bool
+		accept  bool
+	}{
+		"pool and propagated members":       {guestEffectiveWithMembers(), guestScope, PvePurposeAction, guestTemplateMembers, true},
+		"members also in the guest range":   {with("/vms/9150", "VM.Clone"), guestScope, PvePurposeAction, map[uint32]bool{9000: true, 9001: true, 9150: true}, true},
+		"clone on a vm outside the pool":    {with("/vms/9002", "VM.Clone"), guestScope, PvePurposeAction, guestTemplateMembers, false},
+		"clone on a guest in the range":     {with("/vms/9100", "VM.Clone"), guestScope, PvePurposeAction, guestTemplateMembers, false},
+		"clone on /vms":                     {with("/vms", "VM.Clone"), guestScope, PvePurposeAction, guestTemplateMembers, false},
+		"clone on /":                        {with("/", "VM.Clone"), guestScope, PvePurposeAction, guestTemplateMembers, false},
+		"clone on /pool":                    {with("/pool", "VM.Clone"), guestScope, PvePurposeAction, guestTemplateMembers, false},
+		"clone on non-canonical member":     {with("/vms/09000", "VM.Clone"), guestScope, PvePurposeAction, guestTemplateMembers, false},
+		"membership unknown":                {guestEffectiveWithMembers(), guestScope, PvePurposeAction, nil, false},
+		"pool has no guests":                {guestEffectiveWithMembers(), guestScope, PvePurposeAction, map[uint32]bool{}, false},
+		"membership does not widen config":  {with("/vms/9000", "VM.Config.Disk"), guestScope, PvePurposeAction, guestTemplateMembers, false},
+		"membership does not widen alloc":   {with("/vms/9001", "VM.Allocate"), guestScope, PvePurposeAction, guestTemplateMembers, false},
+		"membership does not widen console": {with("/vms/9000", "VM.Console"), guestScope, PvePurposeAction, guestTemplateMembers, false},
+		"profile off":                       {guestEffectiveWithMembers(), PveGuestProvisionScope{}, PvePurposeAction, guestTemplateMembers, false},
+		"read token":                        {guestEffectiveWithMembers(), guestScope, PvePurposeRead, guestTemplateMembers, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			err := validatePvePermissions(tc.perms, tc.purpose, PveImagePrepareScope{}, tc.guest, tc.members)
+			if tc.accept && err != nil {
+				t.Fatalf("err = %v, want accepted", err)
+			}
+			if !tc.accept && !errors.Is(err, ErrPveTokenRejected) {
+				t.Fatalf("err = %v, want ErrPveTokenRejected", err)
+			}
+		})
+	}
+	// Another pool's members are not admitted: the membership belongs to
+	// the registered template pool only.
+	other := guestScope
+	other.TemplatePool = "other"
+	if err := validatePvePermissions(guestEffectiveWithMembers(), PvePurposeAction, PveImagePrepareScope{}, other, guestTemplateMembers); !errors.Is(err, ErrPveTokenRejected) {
+		t.Fatalf("pool path of another pool: err = %v", err)
+	}
+}
+
+// TestPveNeedsTemplateMembers: the member list is read only for an action
+// token with a valid enabled guest scope and VM.Clone on a /vms/<vmid>.
+func TestPveNeedsTemplateMembers(t *testing.T) {
+	bad := guestScope
+	bad.Bridges = nil
+	for name, tc := range map[string]struct {
+		perms   map[string]map[string]int
+		purpose string
+		guest   PveGuestProvisionScope
+		want    bool
+	}{
+		"members listed":      {guestEffectiveWithMembers(), PvePurposeAction, guestScope, true},
+		"only the pool path":  {guestPermsProfile, PvePurposeAction, guestScope, false},
+		"clone on /vms only":  {guestPermsWith("/vms", "VM.Clone"), PvePurposeAction, guestScope, false},
+		"profile off":         {guestEffectiveWithMembers(), PvePurposeAction, PveGuestProvisionScope{}, false},
+		"invalid scope":       {guestEffectiveWithMembers(), PvePurposeAction, bad, false},
+		"read token":          {guestEffectiveWithMembers(), PvePurposeRead, guestScope, false},
+		"zero clone on a vm":  {map[string]map[string]int{"/vms/9000": {"VM.Clone": 0}}, PvePurposeAction, guestScope, true},
+		"no clone on any vm":  {guestPermsWith("/vms/9100", "VM.Allocate"), PvePurposeAction, guestScope, false},
+		"clone on a vm range": {guestPermsWith("/vms/9100", "VM.Clone"), PvePurposeAction, guestScope, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if got := pveNeedsTemplateMembers(tc.perms, tc.purpose, tc.guest); got != tc.want {
+				t.Fatalf("got %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestPveTemplateMembersOf checks PVE's /pools/<pool> member list
+// (untrusted): guests need a valid VMID, storage members are ignored, the
+// list is bounded.
+func TestPveTemplateMembersOf(t *testing.T) {
+	id := func(v uint64) *uint64 { return &v }
+	got, err := pveTemplateMembersOf([]pveTemplatePoolMember{{Type: "qemu", VMID: id(9000)}, {Type: "lxc", VMID: id(9001)}, {Type: "storage"}})
+	if err != nil || len(got) != 2 || !got[9000] || !got[9001] {
+		t.Fatalf("got %v %v", got, err)
+	}
+	if got, err := pveTemplateMembersOf(nil); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("empty pool: %v %v", got, err)
+	}
+	tooMany := make([]pveTemplatePoolMember, maxPveTemplatePoolMembers+1)
+	for name, list := range map[string][]pveTemplatePoolMember{
+		"guest without vmid": {{Type: "qemu"}},
+		"vmid below 100":     {{Type: "qemu", VMID: id(99)}},
+		"vmid over 32 bit":   {{Type: "lxc", VMID: id(1 << 32)}},
+		"too many members":   tooMany,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := pveTemplateMembersOf(list); !errors.Is(err, ErrPveTemplatePoolUnreadable) {
+				t.Fatalf("err = %v, want ErrPveTemplatePoolUnreadable", err)
+			}
+		})
+	}
+}
+
+// TestPveGuestCloneMembersFromHook: in the TokenPermissions path the
+// membership comes from TemplatePoolMembers; without it, or when it
+// fails, a token with VM.Clone on a VM is refused (fail closed), and a
+// VM outside the pool stays refused.
+func TestPveGuestCloneMembersFromHook(t *testing.T) {
+	rotate := func(e *imgEnv) error {
+		_, err := e.admin.RotateToken(context.Background(), PveRotateToken{RemoteID: "lab-pve", Purpose: PvePurposeAction, Token: []byte(imgActionToken), By: "admin:uid1000"})
+		return err
+	}
+	for name, tc := range map[string]struct {
+		hook func(pool string) ([]uint32, error)
+		want error
+	}{
+		"no hook":         {nil, ErrPveTemplatePoolUnreadable},
+		"hook fails":      {func(string) ([]uint32, error) { return nil, ErrPveResponse }, ErrPveTemplatePoolUnreadable},
+		"other members":   {func(string) ([]uint32, error) { return []uint32{9001}, nil }, ErrPveTokenRejected},
+		"members of pool": {func(string) ([]uint32, error) { return []uint32{9000, 9001}, nil }, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newGuestEnv(t)
+			if _, err := e.addWith(t, "", PveImagePrepareScope{}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := setGuest(e, guestScope); err != nil {
+				t.Fatal(err)
+			}
+			perms := guestEffectiveWithMembers()
+			delete(perms, "/vms/9001")
+			e.perms[imgActionToken] = perms
+			var pools []string
+			if tc.hook != nil {
+				e.admin.TemplatePoolMembers = func(pool string) ([]uint32, error) {
+					pools = append(pools, pool)
+					return tc.hook(pool)
+				}
+			}
+			err := rotate(e)
+			if tc.want == nil && err != nil {
+				t.Fatalf("err = %v, want accepted", err)
+			}
+			if tc.want != nil && !errors.Is(err, tc.want) {
+				t.Fatalf("err = %v, want %v", err, tc.want)
+			}
+			if tc.hook != nil && (len(pools) != 1 || pools[0] != "nos-templates") {
+				t.Fatalf("membership asked for %v, want [nos-templates]", pools)
+			}
+			rm, _, err := e.db.GetRemote("lab-pve")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if (rm.Credentials.ActionRef != "") != (tc.want == nil) {
+				t.Fatalf("action ref %q after %s", rm.Credentials.ActionRef, name)
+			}
+		})
+	}
+}
+
+// TestPveGuestTokenWithdrawnText: the guest withdrawal names the guest
+// scope, not the image preparation scope, and still matches
+// ErrPveActionTokenWithdrawn.
+func TestPveGuestTokenWithdrawnText(t *testing.T) {
+	msg := ErrPveGuestTokenWithdrawn.Error()
+	if strings.Contains(msg, "image preparation") || !strings.Contains(msg, "guest provisioning scope") {
+		t.Fatalf("text %q", msg)
+	}
+	if !errors.Is(ErrPveGuestTokenWithdrawn, ErrPveActionTokenWithdrawn) || errors.Is(ErrPveActionTokenWithdrawn, ErrPveGuestTokenWithdrawn) {
+		t.Fatal("ErrPveGuestTokenWithdrawn must match ErrPveActionTokenWithdrawn, not the reverse")
+	}
+}
+
+// TestPveTemplatePoolUnreadableRPCError: an unreadable member list is
+// FailedPrecondition with its own message, also when it wraps a token
+// error of the read token's request.
+func TestPveTemplatePoolUnreadableRPCError(t *testing.T) {
+	for _, err := range []error{ErrPveTemplatePoolUnreadable, fmt.Errorf("%w: %w", ErrPveTemplatePoolUnreadable, ErrPveTokenInvalid)} {
+		got := pveRPCError(err)
+		if status.Code(got) != codes.FailedPrecondition || !strings.Contains(status.Convert(got).Message(), "template pool's members could not be read") {
+			t.Fatalf("pveRPCError(%v) = %v", err, got)
+		}
+	}
+}
+
+// guestPoolBody is a realistic PVE answer of GET /pools/nos-templates:
+// the template 9000 and a storage member.
+const guestPoolBody = `{"data":{"comment":"templates","members":[` +
+	`{"id":"qemu/9000","node":"pve1","type":"qemu","vmid":9000,"name":"debian-12-tpl","template":1,"status":"stopped"},` +
+	`{"id":"storage/pve1/local","node":"pve1","type":"storage","storage":"local"}]}}`
+
+// TestPveGuestCloneMembersFromPVE drives the default token check against
+// the loopback PVE: a narrowing re-checks the action token whose VM.Clone
+// PVE lists on the template /vms/9000. With the pool's member list
+// readable by the read token the token is kept; without it, with a
+// malformed list, or when 9000 is not a member, it is withdrawn.
+func TestPveGuestCloneMembersFromPVE(t *testing.T) {
+	perms := map[string]map[string]int{
+		"/vms/100":                      {"VM.PowerMgmt": 1},
+		"/pool/nos-templates":           {"VM.Clone": 1},
+		"/vms/9000":                     {"VM.Clone": 1},
+		"/vms/9100":                     {"VM.Allocate": 1, "VM.Config.Network": 1},
+		"/storage/local-lvm":            {"Datastore.AllocateSpace": 1},
+		"/sdn/zones/localnetwork/vmbr0": {"SDN.Use": 1},
+	}
+	for name, tc := range map[string]struct {
+		body string // "" serves no member list (404)
+		keep bool
+	}{
+		"member list with the template": {guestPoolBody, true},
+		"no member list":                {"", false},
+		"template not a member":         {`{"data":{"members":[{"id":"qemu/9001","type":"qemu","vmid":9001}]}}`, false},
+		"guest member without vmid":     {`{"data":{"members":[{"id":"qemu/9000","type":"qemu"}]}}`, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newImgRPCEnv(t, perms)
+			if tc.body != "" {
+				// Default auth of the fake PVE: the read token only.
+				e.pve.set("/api2/json/pools/nos-templates", tc.body)
+			}
+			if _, err := setGuestRPC(e, &pb.PVEGuestProvisionScope{TemplatePool: "nos-templates", MinVmid: 9100, MaxVmid: 9199,
+				Storages: []string{"local-lvm"}, Bridges: []string{"vmbr0", "zone1/vnet1"}}); err != nil {
+				t.Fatalf("enable: %v", err)
+			}
+			res, err := setGuestRPC(e, &pb.PVEGuestProvisionScope{TemplatePool: "nos-templates", MinVmid: 9100, MaxVmid: 9199,
+				Storages: []string{"local-lvm"}, Bridges: []string{"vmbr0"}})
+			if tc.keep {
+				if err != nil || res.GetRemote().GetActionRef() == "" {
+					t.Fatalf("narrow: %v %v, want token kept", res, err)
+				}
+			} else if status.Code(err) != codes.FailedPrecondition || !strings.Contains(status.Convert(err).Message(), "guest provisioning scope stored") {
+				t.Fatalf("narrow: %v, want FailedPrecondition (withdrawn)", err)
+			}
+			rm := e.remote()
+			if (rm.Credentials.ActionRef != "") != tc.keep || !rm.GuestProvision.Enabled() {
+				t.Fatalf("after narrowing: creds %+v scope %+v", rm.Credentials, rm.GuestProvision)
+			}
+			e.noSecretInLogs(t)
+		})
 	}
 }

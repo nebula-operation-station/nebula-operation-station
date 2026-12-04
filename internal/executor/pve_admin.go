@@ -100,9 +100,25 @@ var (
 	ErrPveGuestScopeInvalid = errors.New("executor: pve guest provisioning scope is invalid")
 	// ErrPveGuestTokenWithdrawn is returned when a narrowed guest
 	// provisioning scope was stored but the existing action token did not
-	// pass the new check; it wraps ErrPveActionTokenWithdrawn.
-	ErrPveGuestTokenWithdrawn = fmt.Errorf("%w (guest provisioning scope narrowed)", ErrPveActionTokenWithdrawn)
+	// pass the new check. It names the guest scope in its own text and
+	// matches ErrPveActionTokenWithdrawn with errors.Is.
+	ErrPveGuestTokenWithdrawn error = &pveWithdrawnError{msg: "executor: pve action token withdrawn: it does not fit the narrowed guest provisioning scope", parent: ErrPveActionTokenWithdrawn}
+	// ErrPveTemplatePoolUnreadable is returned when an action token holds
+	// VM.Clone on a /vms/<vmid> path but the members of the enabled
+	// template pool could not be read (PVE's /pools/<pool> with the read
+	// token). Without the membership VM.Clone on a VM is never admitted.
+	ErrPveTemplatePoolUnreadable = errors.New("executor: pve template pool members could not be read; VM.Clone on a VM is not admitted")
 )
+
+// pveWithdrawnError is a withdrawal error with its own text that still
+// matches its parent with errors.Is.
+type pveWithdrawnError struct {
+	msg    string
+	parent error
+}
+
+func (e *pveWithdrawnError) Error() string { return e.msg }
+func (e *pveWithdrawnError) Unwrap() error { return e.parent }
 
 // Credential purposes of a PVE remote.
 const (
@@ -313,19 +329,30 @@ func defaultPveTokenValidate(ctx context.Context, endpoints []pvecontract.Endpoi
 	if err := pveProfileGET(ctx, client, "/api2/json/access/permissions", &permissions); err != nil {
 		return err
 	}
-	// image and guest are the remote's admin-enabled scopes (pi14t, pi16);
-	// zero scopes keep the baseline.
-	if err := validatePvePermissions(permissions, purpose, image, guest); err != nil {
-		return err
-	}
 	if err := validatePveTokenFormat(metadataToken); err != nil {
 		return ErrPveTokenRejected
 	}
 	// The token-info endpoint's self rule does not apply to API token IDs.
-	// NOSRead's Sys.Audit on / permits the full user/token metadata listing.
+	// NOSRead's Sys.Audit on / permits the full user/token metadata listing,
+	// and its Pool.Audit on /pool the template pool's member list.
 	metadataClient, err := pvetransport.NewClient(pvetransport.Options{Trust: trust, Endpoints: urls, Auth: func(context.Context) (string, error) { return "PVEAPIToken=" + string(metadataToken), nil }, MaxResponseBytes: maxPveProfileBytes, Now: now})
 	if err != nil {
 		return ErrPveResponse
+	}
+	// PVE lists VM.Clone propagated from the template pool on /vms/<vmid>
+	// of every pool member; those paths are admitted only for members the
+	// read token reports, so the list is read only when such a path occurs.
+	var members map[uint32]bool
+	if pveNeedsTemplateMembers(permissions, purpose, guest) {
+		members, err = fetchPveTemplateMembers(ctx, metadataClient, guest.TemplatePool)
+		if err != nil {
+			return err
+		}
+	}
+	// image and guest are the remote's admin-enabled scopes (pi14t, pi16);
+	// zero scopes keep the baseline.
+	if err := validatePvePermissions(permissions, purpose, image, guest, members); err != nil {
+		return err
 	}
 	var users []pveProfileUser
 	if err := pveProfileGET(ctx, metadataClient, "/api2/json/access/users?full=1", &users); err != nil {
@@ -627,8 +654,73 @@ const (
 const pveGuestLocalZone = "localnetwork"
 
 // pveGuestCloneOnPoolPrivilege is the guest provisioning profile's only
-// privilege on the template pool /pool/<pool>: cloning a template.
+// privilege on the template pool /pool/<pool>: cloning a template. PVE's
+// effective permission listing also shows it, propagated, on /vms/<vmid>
+// of each pool member; only those members are admitted besides the pool.
 const pveGuestCloneOnPoolPrivilege = "VM.Clone"
+
+// maxPveTemplatePoolMembers bounds the member list of the template pool
+// read for the VM.Clone check; a longer list is refused.
+const maxPveTemplatePoolMembers = 4096
+
+// pveTemplatePoolMember is one entry of PVE's /pools/<pool> member list.
+// Only guests (qemu, lxc) count; storage members are ignored.
+type pveTemplatePoolMember struct {
+	Type string  `json:"type"`
+	VMID *uint64 `json:"vmid"`
+}
+
+// pveTemplateMembersOf checks a member list from PVE (untrusted) and
+// returns the guest VMIDs. Every guest needs a VMID in
+// [pvecontract.MinVMID, MaxUint32]; anything else refuses the list.
+func pveTemplateMembersOf(list []pveTemplatePoolMember) (map[uint32]bool, error) {
+	if len(list) > maxPveTemplatePoolMembers {
+		return nil, fmt.Errorf("%w: more than %d members", ErrPveTemplatePoolUnreadable, maxPveTemplatePoolMembers)
+	}
+	members := make(map[uint32]bool, len(list))
+	for _, m := range list {
+		if m.Type != "qemu" && m.Type != "lxc" {
+			continue
+		}
+		if m.VMID == nil || *m.VMID < pvecontract.MinVMID || *m.VMID > math.MaxUint32 {
+			return nil, fmt.Errorf("%w: guest member without a valid VMID", ErrPveTemplatePoolUnreadable)
+		}
+		members[uint32(*m.VMID)] = true
+	}
+	return members, nil
+}
+
+// fetchPveTemplateMembers reads the guest members of pool through client
+// (the read token). Any failure is ErrPveTemplatePoolUnreadable joined
+// with the cause (a trust mismatch stays itself); the caller then refuses
+// the token.
+func fetchPveTemplateMembers(ctx context.Context, client *http.Client, pool string) (map[uint32]bool, error) {
+	var out struct {
+		Members []pveTemplatePoolMember `json:"members"`
+	}
+	if err := pveProfileGET(ctx, client, "/api2/json/pools/"+url.PathEscape(pool), &out); err != nil {
+		if errors.Is(err, pvetransport.ErrTrustMismatch) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("%w: %w", ErrPveTemplatePoolUnreadable, err)
+	}
+	return pveTemplateMembersOf(out.Members)
+}
+
+// pveNeedsTemplateMembers reports whether checking perms needs the member
+// list of the guest scope's template pool: an action token, a valid
+// enabled guest scope and VM.Clone on some /vms/<vmid>.
+func pveNeedsTemplateMembers(perms map[string]map[string]int, purpose string, guest PveGuestProvisionScope) bool {
+	if purpose != PvePurposeAction || !guest.enabled() || guest.validate() != nil {
+		return false
+	}
+	for path, rights := range perms {
+		if _, ok := rights[pveGuestCloneOnPoolPrivilege]; ok && isPveVMIDPath(path) {
+			return true
+		}
+	}
+	return false
+}
 
 // pveGuestVMPrivileges are the guest provisioning profile's privileges on
 // /vms/<vmid> inside the enabled VMID range (maintainer decision
@@ -650,7 +742,8 @@ const pveGuestBridgePrivilege = "SDN.Use"
 // action token check then never admits a privilege of the profile. When
 // enabled, every field is required; any other shape is
 // ErrPveGuestScopeInvalid. Each privilege is admitted only on its own
-// target: VM.Clone on /pool/<TemplatePool>, the VM privileges on
+// target: VM.Clone on /pool/<TemplatePool> (and, as PVE propagates it,
+// on /vms/<vmid> of the pool's guest members), the VM privileges on
 // /vms/<vmid> inside [MinVMID, MaxVMID], Datastore.AllocateSpace on
 // /storage/<id> of Storages, SDN.Use on the path of a Bridges entry.
 type PveGuestProvisionScope struct {
@@ -780,11 +873,20 @@ func (s PveGuestProvisionScope) covers(old PveGuestProvisionScope) bool {
 }
 
 // allows reports whether the enabled scope s admits privilege on path:
-// each privilege only on its own target, compared exactly.
-func (s PveGuestProvisionScope) allows(path, privilege string) bool {
+// each privilege only on its own target, compared exactly. members are
+// the guest VMIDs of s.TemplatePool as PVE reports them (nil: unknown);
+// VM.Clone on /vms/<vmid> is admitted only for one of them.
+func (s PveGuestProvisionScope) allows(path, privilege string, members map[uint32]bool) bool {
 	switch {
 	case privilege == pveGuestCloneOnPoolPrivilege:
-		return path == "/pool/"+s.TemplatePool
+		if path == "/pool/"+s.TemplatePool {
+			return true
+		}
+		if !isPveVMIDPath(path) {
+			return false
+		}
+		id, _ := strconv.ParseUint(strings.TrimPrefix(path, "/vms/"), 10, 32)
+		return members[uint32(id)]
 	case slices.Contains(pveGuestVMPrivileges, privilege):
 		// Same 32-bit parse as isPveVMIDPath; pool members are not
 		// admitted by membership.
@@ -808,19 +910,17 @@ func (s PveGuestProvisionScope) allows(path, privilege string) bool {
 
 // validatePvePermissions checks a token's effective permission tree
 // against its purpose's profile (spec 06 v23-06-03). image is the enabled
-// image preparation scope of an action token, guest (at most one) its
-// enabled guest provisioning scope; zero values (or no guest) keep the
-// action check to the baseline, so every privilege of a profile that is
-// not enabled refuses the token, and so does every privilege of an
-// enabled profile outside its own target. Both are ignored for a read
-// token.
-func validatePvePermissions(perms map[string]map[string]int, purpose string, image PveImagePrepareScope, guest ...PveGuestProvisionScope) error {
+// image preparation scope of an action token, guest its enabled guest
+// provisioning scope; zero values keep the action check to the baseline,
+// so every privilege of a profile that is not enabled refuses the token,
+// and so does every privilege of an enabled profile outside its own
+// target. members are the guest VMIDs of guest's template pool from PVE
+// (nil: unknown, then VM.Clone on any /vms/<vmid> refuses the token). All
+// three are ignored for a read token.
+func validatePvePermissions(perms map[string]map[string]int, purpose string, image PveImagePrepareScope, guest PveGuestProvisionScope, members map[uint32]bool) error {
 	read := map[string]string{"Sys.Audit": "/", "VM.Audit": "/vms", "Datastore.Audit": "/storage", "Pool.Audit": "/pool"}
 	if len(perms) == 0 {
 		return ErrPveTokenRejected
-	}
-	if len(guest) > 1 {
-		return fmt.Errorf("%w: more than one scope given", ErrPveGuestScopeInvalid)
 	}
 	imageOn := purpose == PvePurposeAction && image.enabled()
 	if imageOn {
@@ -828,13 +928,9 @@ func validatePvePermissions(perms map[string]map[string]int, purpose string, ima
 			return err
 		}
 	}
-	guestScope := PveGuestProvisionScope{}
-	if len(guest) == 1 {
-		guestScope = guest[0]
-	}
-	guestOn := purpose == PvePurposeAction && guestScope.enabled()
+	guestOn := purpose == PvePurposeAction && guest.enabled()
 	if guestOn {
-		if err := guestScope.validate(); err != nil {
+		if err := guest.validate(); err != nil {
 			return err
 		}
 	}
@@ -875,7 +971,7 @@ func validatePvePermissions(perms map[string]map[string]int, purpose string, ima
 				if imageOn && image.allows(path, privilege) {
 					continue
 				}
-				if guestOn && guestScope.allows(path, privilege) {
+				if guestOn && guest.allows(path, privilege, members) {
 					continue
 				}
 				return ErrPveTokenRejected
@@ -936,6 +1032,12 @@ type PveAdmin struct {
 	// exactly as the default validation does. Nil: ValidateToken alone
 	// decides.
 	TokenPermissions func(token []byte) (map[string]map[string]int, error)
+	// TemplatePoolMembers, used only together with TokenPermissions
+	// (tests), supplies the guest VMIDs of a template pool in place of
+	// PVE's /pools/<pool>. Nil: the membership is unknown and VM.Clone on
+	// a /vms/<vmid> path refuses the token with
+	// ErrPveTemplatePoolUnreadable.
+	TemplatePoolMembers func(pool string) ([]uint32, error)
 	// AuthorizeRepin consumes an approval bound to the current remote,
 	// old/new fingerprints, endpoints and generations. Nil refuses re-pin.
 	AuthorizeRepin func(context.Context, executordb.PveRemote, PveRepin) error
@@ -1019,7 +1121,21 @@ func (a *PveAdmin) validateTokenFn(purpose string, metadataToken []byte, image P
 			if err != nil {
 				return err
 			}
-			return validatePvePermissions(perms, purpose, image, guest)
+			var members map[uint32]bool
+			if pveNeedsTemplateMembers(perms, purpose, guest) {
+				if a.TemplatePoolMembers == nil {
+					return ErrPveTemplatePoolUnreadable
+				}
+				list, err := a.TemplatePoolMembers(guest.TemplatePool)
+				if err != nil {
+					return fmt.Errorf("%w: %w", ErrPveTemplatePoolUnreadable, err)
+				}
+				members = make(map[uint32]bool, len(list))
+				for _, id := range list {
+					members[id] = true
+				}
+			}
+			return validatePvePermissions(perms, purpose, image, guest, members)
 		}
 		now := a.Now
 		if now == nil {

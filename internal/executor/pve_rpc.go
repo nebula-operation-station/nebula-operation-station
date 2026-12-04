@@ -568,6 +568,9 @@ func pveRPCError(err error) error {
 		return status.Error(codes.FailedPrecondition, "image preparation scope stored; the existing action token has privileges outside the new scope or could not be checked again, and was withdrawn; rotate in an action token that fits (nebula pve remote rotate-token --purpose action)")
 	case errors.Is(err, ErrPveImageScopeInvalid):
 		return status.Error(codes.InvalidArgument, "invalid image preparation scope: give 1 to 16 distinct storage IDs and a template pool and/or a VMID range min-max with 100 <= min <= max <= 4294967295; nothing changed")
+	case errors.Is(err, ErrPveTemplatePoolUnreadable):
+		// Before the token cases: a failed membership read may wrap one.
+		return status.Error(codes.FailedPrecondition, "the action token holds VM.Clone on a VM, but the template pool's members could not be read with the remote's read token (needs Pool.Audit on the pool); VM.Clone on a VM is only admitted for members of the template pool")
 	case errors.Is(err, errPveTrustFenced):
 		return status.Error(codes.FailedPrecondition, "pve remote failed trust verification and stays refused until its block is recorded or an admin re-pins it")
 	case errors.Is(err, errPveTrustBlockNotRecorded):
