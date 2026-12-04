@@ -1297,6 +1297,48 @@ func TestBlockUnblockNetDevice(t *testing.T) {
 	}
 }
 
+// TestRemoveNetDeviceDeletesLogKey: removing a device deletes its
+// read-only log key ("netdev-<scope>-lc") with the other vault entries,
+// leaves another device's log key alone, and a device without a log key
+// is removed without error.
+func TestRemoveNetDeviceDeletesLogKey(t *testing.T) {
+	e := newNetDevTestEnv(t)
+	withLog := registerTestNetDev(t, e, "core-sw", "10.20.0.2", testNetDevPin)
+	noLog := registerTestNetDev(t, e, "acc-sw", "10.20.0.3", testNetDevPin2)
+	keep := registerTestNetDev(t, e, "edge-fw", "10.20.0.4", strings.Repeat("cd", 32))
+	a := &NetDevAdmin{Store: e.store, Vault: e.vault, Revoke: (&netDevRevokes{}).revoke}
+	ctx := context.Background()
+	for _, d := range []executordb.NetDevice{withLog, keep} {
+		if _, err := e.vault.Put(netDevLogCredRef(d), []byte("log-api-key"), "admin"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logRef, keepRef := netDevLogCredRef(withLog), netDevLogCredRef(keep)
+	if logRef != "netdev-core-sw-lc" {
+		t.Fatalf("log ref %q", logRef)
+	}
+	if _, err := a.Remove(ctx, withLog.ID, "yes"); err != nil {
+		t.Fatalf("remove with log key: %v", err)
+	}
+	ids := e.secretIDs(t)
+	if slices.Contains(ids, logRef) {
+		t.Errorf("log key %s survived removal", logRef)
+	}
+	if !slices.Contains(ids, keepRef) {
+		t.Errorf("removal deleted another device's log key %s", keepRef)
+	}
+	if slices.Contains(ids, netDevLogCredRef(noLog)) {
+		t.Fatal("device without a log key has one")
+	}
+	got, err := a.Remove(ctx, noLog.ID, "yes")
+	if err != nil {
+		t.Fatalf("remove without log key: %v", err)
+	}
+	if got.TombstonedAt == nil {
+		t.Fatal("device without log key not tombstoned")
+	}
+}
+
 // TestRemoveNetDevice: remove needs "yes"; it blocks, revokes, deletes the
 // device's vault entries and tombstones the id. A failed vault deletion
 // stops with the device blocked and live, and a retry completes.

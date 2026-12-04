@@ -3982,6 +3982,10 @@ message NetDeviceInfo {
   // credential whose vault entry does not exist (credential_version is
   // then 0). The device is listed so the admin can see and remove it.
   bool credential_missing = 14;
+  // log_credential_version is the vault version of the separate PAN-OS
+  // log key, 0 while none is stored. A lease naming a log read binds it
+  // (spec 07 v31-07-01).
+  int64 log_credential_version = 15;
 }
 
 // NetDeviceProbeFacts are what the endpoint presented to a credential-free
@@ -4156,6 +4160,11 @@ enum NetDeviceRead {
   NET_DEVICE_READ_PANOS_SECURITY_RULES = 8;
   NET_DEVICE_READ_PANOS_NAT_RULES = 9;
   NET_DEVICE_READ_PANOS_RULE_HIT_COUNTS = 10;
+  // PAN-OS firewall log reads (ADR 0012 D5, NS-12): hourly aggregates of
+  // one completed UTC hour, read with the separate log key only. The
+  // executor builds the fixed query; the caller names only the hour.
+  NET_DEVICE_READ_PANOS_LOG_TRAFFIC_HOURLY = 11;
+  NET_DEVICE_READ_PANOS_LOG_THREAT_HOURLY = 12;
 }
 
 // ReadNetDeviceRequest is one typed read of one device. It deliberately
@@ -4163,6 +4172,9 @@ enum NetDeviceRead {
 message ReadNetDeviceRequest {
   string device_id = 1;
   NetDeviceRead read = 2;
+  // hour_unix is the start (Unix seconds) of the completed UTC hour of a
+  // log read and must be 0 for every other read.
+  int64 hour_unix = 3;
 }
 
 // ReadNetDeviceResponse is one sanitized, typed observation of one
@@ -4189,6 +4201,8 @@ message ReadNetDeviceResponse {
     NetDevSecurityRules panos_security_rules = 12;
     NetDevNATRules panos_nat_rules = 13;
     NetDevRuleHitCounts panos_rule_hit_counts = 14;
+    NetDevFWLogHour panos_log_traffic_hourly = 15;
+    NetDevFWLogHour panos_log_threat_hourly = 16;
   }
 }
 
@@ -4428,6 +4442,79 @@ message NetDevRuleHitCount {
 
 message NetDevRuleHitCounts {
   repeated NetDevRuleHitCount entries = 1;
+}
+
+// NetDevFWLogReason mirrors netdevcontract.FWLogReason: why an hour is
+// incomplete.
+enum NetDevFWLogReason {
+  NET_DEV_FW_LOG_REASON_UNSPECIFIED = 0;
+  NET_DEV_FW_LOG_REASON_KEY_CAP = 1;
+  NET_DEV_FW_LOG_REASON_NLOGS_CAP = 2;
+  NET_DEV_FW_LOG_REASON_INVALID_RECORDS = 3;
+  NET_DEV_FW_LOG_REASON_JOB_FAILED = 4;
+  NET_DEV_FW_LOG_REASON_MEMORY_CAP = 5;
+}
+
+// NetDevFWLogAttrSet mirrors netdevcontract.FWLogAttrSet: at most 8
+// distinct values; other counts records whose value was not kept.
+message NetDevFWLogAttrSet {
+  repeated string values = 1;
+  uint64 other = 2;
+}
+
+// NetDevFWTrafficAggregate is one traffic key (src, dst, protocol,
+// dst_port, action, rule_uuid) of one hour. Addresses are canonical text.
+message NetDevFWTrafficAggregate {
+  string src = 1;
+  string dst = 2;
+  string protocol = 3;
+  uint32 dst_port = 4;
+  string action = 5;
+  string rule_uuid = 6;
+  uint64 sessions = 7;
+  uint64 bytes = 8;
+  int64 first_seen_unix = 9;
+  int64 last_seen_unix = 10;
+  NetDevFWLogAttrSet rule_names = 11;
+  NetDevFWLogAttrSet applications = 12;
+  NetDevFWLogAttrSet src_zones = 13;
+  NetDevFWLogAttrSet dst_zones = 14;
+}
+
+// NetDevFWThreatAggregate is one threat key (src, dst, threat_id, action)
+// of one hour.
+message NetDevFWThreatAggregate {
+  string src = 1;
+  string dst = 2;
+  uint64 threat_id = 3;
+  string action = 4;
+  uint64 sessions = 5;
+  uint64 bytes = 6;
+  int64 first_seen_unix = 7;
+  int64 last_seen_unix = 8;
+  NetDevFWLogAttrSet rule_names = 9;
+  NetDevFWLogAttrSet applications = 10;
+  NetDevFWLogAttrSet src_zones = 11;
+  NetDevFWLogAttrSet dst_zones = 12;
+  NetDevFWLogAttrSet threat_names = 13;
+  repeated string severities = 14;
+  repeated string directions = 15;
+}
+
+// NetDevFWLogHour mirrors netdevcontract.FWLogHour: the minimised
+// aggregates of one device, log type and UTC hour with its collection
+// state. reasons is empty exactly when the hour is complete. No raw record
+// and no dropped field is representable.
+message NetDevFWLogHour {
+  int64 hour_unix = 1;
+  repeated NetDevFWLogReason reasons = 2;
+  uint64 dropped_keys = 3;
+  uint64 invalid_records = 4;
+  uint32 pages_read = 5;
+  uint64 records_read = 6;
+  uint32 stop_page_records = 7;
+  repeated NetDevFWTrafficAggregate traffic = 8;
+  repeated NetDevFWThreatAggregate threats = 9;
 }
 
 // I1 integrity status and ack (ADR 0015 D4, Q4).

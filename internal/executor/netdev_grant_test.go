@@ -101,7 +101,8 @@ func (e *netDevGrantEnv) device(id string) executordb.NetDevice {
 	return d
 }
 
-// target freezes the current registry row of id with the given reads.
+// target freezes the current registry row of id with the given reads; a
+// target naming a log read also freezes the current log key version.
 func (e *netDevGrantEnv) target(id string, reads ...string) permit.NetDeviceTarget {
 	e.t.Helper()
 	d := e.device(id)
@@ -109,7 +110,13 @@ func (e *netDevGrantEnv) target(id string, reads ...string) permit.NetDeviceTarg
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	return permit.NetDeviceTarget{DeviceID: d.ID, TrustPin: d.PinValue, TrustGeneration: d.TrustGeneration, CredentialVersion: v, Reads: reads}
+	t := permit.NetDeviceTarget{DeviceID: d.ID, TrustPin: d.PinValue, TrustGeneration: d.TrustGeneration, CredentialVersion: v, Reads: reads}
+	if t.NamesLogRead() {
+		if t.LogCredentialVersion, err = e.svc.netDevAdmin().credentialVersion(netDevLogCredRef(d)); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	return t
 }
 
 // grant proposes and approves a device read lease and returns its id.
@@ -204,14 +211,16 @@ func (e *netDevGrantEnv) anyActiveGrant() string {
 // TestNetDeviceReadNamesMatchGrantReads: every typed read of the RPC maps
 // to the schedgrant read of the same name and family.
 func TestNetDeviceReadNamesMatchGrantReads(t *testing.T) {
-	for _, r := range append(append([]pb.NetDeviceRead{}, cbsReads...), panosReads...) {
+	logReads := []pb.NetDeviceRead{pb.NetDeviceRead_NET_DEVICE_READ_PANOS_LOG_TRAFFIC_HOURLY, pb.NetDeviceRead_NET_DEVICE_READ_PANOS_LOG_THREAT_HOURLY}
+	for _, r := range append(append(append([]pb.NetDeviceRead{}, cbsReads...), panosReads...), logReads...) {
 		name, ok := netDeviceGrantRead(r)
 		fam, _ := netDeviceReadFamily(r)
 		if !ok || !schedgrant.IsNetDeviceRead(name) || schedgrant.NetDeviceReadFamily(name) != string(fam) {
 			t.Errorf("%v: grant read %q ok=%v", r, name, ok)
 		}
 	}
-	for _, r := range []pb.NetDeviceRead{pb.NetDeviceRead_NET_DEVICE_READ_UNSPECIFIED, pb.NetDeviceRead(11), pb.NetDeviceRead(-1)} {
+	// 11 and 12 are the NS-12 log reads; 13 is the first value outside the set.
+	for _, r := range []pb.NetDeviceRead{pb.NetDeviceRead_NET_DEVICE_READ_UNSPECIFIED, pb.NetDeviceRead(13), pb.NetDeviceRead(-1)} {
 		if name, ok := netDeviceGrantRead(r); ok {
 			t.Errorf("%v maps to %q", r, name)
 		}

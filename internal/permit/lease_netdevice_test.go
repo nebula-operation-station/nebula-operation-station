@@ -75,6 +75,43 @@ func TestNetDeviceGrantParses(t *testing.T) {
 	}
 }
 
+// TestNetDeviceGrantBindsLogCredentialVersion: a lease naming a log read
+// binds the log key version into the canonical document and digest
+// (spec 07 v31-07-01); a lease without log reads keeps its old form.
+func TestNetDeviceGrantBindsLogCredentialVersion(t *testing.T) {
+	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
+	plain := netDeviceDocAt(now, DefaultReadGrantLifetime)
+	_, canon, _, err := ParseReadGrant(readGrantRaw(t, plain), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(canon, []byte("log_credential_version")) {
+		t.Fatalf("lease without log reads carries a log version: %s", canon)
+	}
+	d := cloneNetDeviceDoc(plain)
+	d.NetDeviceTargets[1].Reads = []string{"panos_zones", "panos_log_traffic_hourly", "panos_log_threat_hourly"}
+	d.NetDeviceTargets[1].LogCredentialVersion = 4
+	doc, canon, digest, err := ParseReadGrant(readGrantRaw(t, d), now)
+	if err != nil {
+		t.Fatalf("log lease rejected: %v", err)
+	}
+	if !bytes.Contains(canon, []byte(`"log_credential_version":4`)) {
+		t.Fatalf("canonical form lacks the log version: %s", canon)
+	}
+	if tg, ok := doc.NetDeviceTarget("fw-1"); !ok || tg.LogCredentialVersion != 4 {
+		t.Fatalf("parsed target %+v", tg)
+	}
+	d.NetDeviceTargets[1].LogCredentialVersion = 5
+	_, _, digest5, err := ParseReadGrant(readGrantRaw(t, d), now)
+	if err != nil || digest5 == digest {
+		t.Fatalf("log version not in the digest: %v", err)
+	}
+	d.NetDeviceTargets[1].LogCredentialVersion = 1<<53 - 1
+	if _, _, _, err := ParseReadGrant(readGrantRaw(t, d), now); err != nil {
+		t.Fatalf("boundary log version rejected: %v", err)
+	}
+}
+
 func TestNetDeviceGrantRejectsInvalidFields(t *testing.T) {
 	now := time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 	ordinary := readGrantDocAt(t, now, DefaultReadGrantLifetime)
@@ -125,6 +162,19 @@ func TestNetDeviceGrantRejectsInvalidFields(t *testing.T) {
 			}
 		},
 		"legacy v1 format": func(d *ReadGrantDoc) { d.Grant = "read-grant-v1" },
+		// The log key version is bound exactly when a log read is named.
+		"log read without log version": func(d *ReadGrantDoc) {
+			d.NetDeviceTargets[1].Reads = []string{"panos_log_traffic_hourly"}
+		},
+		"log version <0": func(d *ReadGrantDoc) {
+			d.NetDeviceTargets[1].Reads = []string{"panos_log_threat_hourly"}
+			d.NetDeviceTargets[1].LogCredentialVersion = -1
+		},
+		"log version big": func(d *ReadGrantDoc) {
+			d.NetDeviceTargets[1].Reads = []string{"panos_log_threat_hourly"}
+			d.NetDeviceTargets[1].LogCredentialVersion = 1 << 53
+		},
+		"log version without log read": func(d *ReadGrantDoc) { d.NetDeviceTargets[1].LogCredentialVersion = 1 },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {

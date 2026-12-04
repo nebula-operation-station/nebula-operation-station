@@ -53,7 +53,8 @@ var (
 	// ErrGrantExpired: the only leases naming the device have expired.
 	ErrGrantExpired = errors.New("executor: the device read lease has expired")
 	// ErrGrantStale: a lease names the device, but its trust pin, trust
-	// generation or read credential version is no longer the registry's.
+	// generation or read credential version, or for a lease naming a log
+	// read its log key version, is no longer the registry's.
 	ErrGrantStale = errors.New("executor: the network device's trust or read credential changed; the device read lease needs replacement")
 	// ErrReadNotGranted: a current lease names the device but not the read.
 	ErrReadNotGranted = errors.New("executor: the device read lease does not grant this read")
@@ -71,6 +72,9 @@ var (
 	ErrNetDevReadGone = errors.New("executor: the network device is not registered")
 	// ErrNetDevReadNoCredential: the device has no read credential.
 	ErrNetDevReadNoCredential = errors.New("executor: the network device has no read credential")
+	// ErrNetDevReadNoLogCredential: a lease names a log read but the device
+	// has no log key whose version it could bind.
+	ErrNetDevReadNoLogCredential = errors.New("executor: the network device has no log credential")
 )
 
 // netDeviceReadEnumPrefix is the enum name prefix stripped to get the
@@ -147,51 +151,75 @@ func (s *Service) netDevTooSoon(deviceID, read string, now time.Time, interval t
 	return ok && last.Unix() > effective.Unix()-int64(interval/time.Second), nil
 }
 
-// netDevCurrentCredentialVersion returns the vault version of the
-// device's read credential, 0 if none is stored. It reads metadata only.
-func (s *Service) netDevCurrentCredentialVersion(d executordb.NetDevice) (int64, error) {
+// netDevCredVersions are the current vault versions of a device's
+// credentials: the read credential and the separate log key (0 if none is
+// stored).
+type netDevCredVersions struct {
+	read int64
+	log  int64
+}
+
+// netDevCurrentCredentialVersions returns the vault versions of the
+// device's read credential and log key, 0 for one not stored. It reads
+// metadata only.
+func (s *Service) netDevCurrentCredentialVersions(d executordb.NetDevice) (netDevCredVersions, error) {
 	rows, err := s.db.ListSecrets()
 	if err != nil {
-		return 0, fmt.Errorf("list vault secrets: %w", err)
+		return netDevCredVersions{}, fmt.Errorf("list vault secrets: %w", err)
 	}
-	ref := netDevReadCredRef(d)
+	readRef, logRef := netDevReadCredRef(d), netDevLogCredRef(d)
+	var v netDevCredVersions
 	for _, r := range rows {
-		if r.ID == ref {
-			return r.Version, nil
+		switch r.ID {
+		case readRef:
+			v.read = r.Version
+		case logRef:
+			v.log = r.Version
 		}
 	}
-	return 0, nil
+	return v, nil
 }
 
 // netDevLiveIdentity loads the device and returns its current frozen
-// identity, refusing an unknown, removed or blocked device and one
-// without read credential.
-func (s *Service) netDevLiveIdentity(deviceID string) (executordb.NetDevice, int64, error) {
+// identity with its credential versions, refusing an unknown, removed or
+// blocked device and one without read credential.
+func (s *Service) netDevLiveIdentity(deviceID string) (executordb.NetDevice, netDevCredVersions, error) {
 	dev, ok, err := s.db.GetNetDevice(deviceID)
 	if err != nil {
-		return executordb.NetDevice{}, 0, fmt.Errorf("load network device %s: %w", deviceID, err)
+		return executordb.NetDevice{}, netDevCredVersions{}, fmt.Errorf("load network device %s: %w", deviceID, err)
 	}
 	switch {
 	case !ok || dev.TombstonedAt != nil:
-		return executordb.NetDevice{}, 0, ErrNetDevReadGone
+		return executordb.NetDevice{}, netDevCredVersions{}, ErrNetDevReadGone
 	case dev.Blocked:
-		return executordb.NetDevice{}, 0, ErrNetDevReadBlocked
+		return executordb.NetDevice{}, netDevCredVersions{}, ErrNetDevReadBlocked
 	}
-	version, err := s.netDevCurrentCredentialVersion(dev)
+	versions, err := s.netDevCurrentCredentialVersions(dev)
 	if err != nil {
-		return executordb.NetDevice{}, 0, fmt.Errorf("network device %s: %w", deviceID, err)
+		return executordb.NetDevice{}, netDevCredVersions{}, fmt.Errorf("network device %s: %w", deviceID, err)
 	}
-	if version < 1 {
-		return executordb.NetDevice{}, 0, ErrNetDevReadNoCredential
+	if versions.read < 1 {
+		return executordb.NetDevice{}, netDevCredVersions{}, ErrNetDevReadNoCredential
 	}
-	return dev, version, nil
+	return dev, versions, nil
 }
 
 // netDevTargetMatches reports whether a frozen target names exactly the
-// device's current trust and credential.
-func netDevTargetMatches(t permit.NetDeviceTarget, dev executordb.NetDevice, credVersion int64) bool {
-	return t.DeviceID == dev.ID && t.TrustPin == dev.PinValue && t.TrustGeneration == dev.TrustGeneration &&
-		t.CredentialVersion == credVersion
+// device's current trust and credentials: the read credential version
+// always, and the log key version when the target names a log read
+// (spec 07 v31-07-01). A target naming a log read with no log version, or
+// a device without a stored log key, never matches.
+func netDevTargetMatches(t permit.NetDeviceTarget, dev executordb.NetDevice, versions netDevCredVersions) bool {
+	if t.DeviceID != dev.ID || t.TrustPin != dev.PinValue || t.TrustGeneration != dev.TrustGeneration ||
+		t.CredentialVersion != versions.read {
+		return false
+	}
+	// Same as t.NamesLogRead, spelled with package functions so the ND-14
+	// read-path guard (test/security) can see it does no I/O.
+	if slices.ContainsFunc(t.Reads, schedgrant.IsNetDeviceLogRead) {
+		return t.LogCredentialVersion >= 1 && t.LogCredentialVersion == versions.log
+	}
+	return t.LogCredentialVersion == 0
 }
 
 // netDevGrantCandidate is one active lease covering the read.

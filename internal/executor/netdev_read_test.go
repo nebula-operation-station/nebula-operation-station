@@ -79,7 +79,10 @@ func TestReadNetDeviceRefusesMalformedRequest(t *testing.T) {
 		{"malformed id", &pb.ReadNetDeviceRequest{DeviceId: "../sw1", Read: pb.NetDeviceRead_NET_DEVICE_READ_CBS_VERSION}},
 		{"long id", &pb.ReadNetDeviceRequest{DeviceId: strings.Repeat("a", netdevcontract.MaxDeviceIDBytes+1), Read: pb.NetDeviceRead_NET_DEVICE_READ_CBS_VERSION}},
 		{"unspecified read", &pb.ReadNetDeviceRequest{DeviceId: "sw1"}},
-		{"unknown read 11", &pb.ReadNetDeviceRequest{DeviceId: "sw1", Read: pb.NetDeviceRead(11)}},
+		{"unknown read 13", &pb.ReadNetDeviceRequest{DeviceId: "sw1", Read: pb.NetDeviceRead(13), HourUnix: 3600}},
+		{"log read without hour", &pb.ReadNetDeviceRequest{DeviceId: "sw1", Read: pb.NetDeviceRead_NET_DEVICE_READ_PANOS_LOG_TRAFFIC_HOURLY}},
+		{"log read hour not aligned", &pb.ReadNetDeviceRequest{DeviceId: "sw1", Read: pb.NetDeviceRead_NET_DEVICE_READ_PANOS_LOG_THREAT_HOURLY, HourUnix: 3601}},
+		{"config read with hour", &pb.ReadNetDeviceRequest{DeviceId: "sw1", Read: pb.NetDeviceRead_NET_DEVICE_READ_PANOS_ZONES, HourUnix: 3600}},
 		{"unknown read 999", &pb.ReadNetDeviceRequest{DeviceId: "sw1", Read: pb.NetDeviceRead(999)}},
 		{"negative read", &pb.ReadNetDeviceRequest{DeviceId: "sw1", Read: pb.NetDeviceRead(-1)}},
 	} {

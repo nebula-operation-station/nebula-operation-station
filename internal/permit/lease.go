@@ -199,12 +199,25 @@ const (
 // credential version leaves the lease without effect for that device; a
 // new lease is required. Reads is a subset of schedgrant.NetDeviceReads,
 // all of one device family; no change is representable.
+//
+// LogCredentialVersion binds the version of the device's separate log key
+// (spec 07 v31-07-01) exactly like CredentialVersion binds the read
+// credential: it is set (1 or more) if and only if Reads names a firewall
+// log read (schedgrant.IsNetDeviceLogRead), and any change of the log key
+// leaves the lease without effect for that device. It is omitted from the
+// document of a lease without log reads.
 type NetDeviceTarget struct {
-	DeviceID          string   `json:"device_id"`
-	TrustPin          string   `json:"trust_pin"`
-	TrustGeneration   uint64   `json:"trust_generation"`
-	CredentialVersion int64    `json:"credential_version"`
-	Reads             []string `json:"reads"`
+	DeviceID             string   `json:"device_id"`
+	TrustPin             string   `json:"trust_pin"`
+	TrustGeneration      uint64   `json:"trust_generation"`
+	CredentialVersion    int64    `json:"credential_version"`
+	LogCredentialVersion int64    `json:"log_credential_version,omitempty"`
+	Reads                []string `json:"reads"`
+}
+
+// NamesLogRead reports whether the target binds a firewall log read.
+func (t NetDeviceTarget) NamesLogRead() bool {
+	return slices.ContainsFunc(t.Reads, schedgrant.IsNetDeviceLogRead)
 }
 
 // NetDeviceTarget returns the frozen device target for deviceID.
@@ -246,6 +259,10 @@ func validateNetDeviceGrant(d ReadGrantDoc) error {
 			return fmt.Errorf("device %s: trust_generation out of range", t.DeviceID)
 		case t.CredentialVersion < 1 || t.CredentialVersion > maxNetDeviceCredentialVersion:
 			return fmt.Errorf("device %s: credential_version out of range", t.DeviceID)
+		case t.NamesLogRead() && (t.LogCredentialVersion < 1 || t.LogCredentialVersion > maxNetDeviceCredentialVersion):
+			return fmt.Errorf("device %s: log_credential_version out of range", t.DeviceID)
+		case !t.NamesLogRead() && t.LogCredentialVersion != 0:
+			return fmt.Errorf("device %s: log_credential_version without a log read", t.DeviceID)
 		case len(t.Reads) == 0 || len(t.Reads) > maxReads:
 			return fmt.Errorf("device %s: 1 to %d reads", t.DeviceID, maxReads)
 		}

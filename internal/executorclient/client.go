@@ -13,6 +13,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"path/filepath"
 	"time"
@@ -24,6 +25,7 @@ import (
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executor"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/peercred"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/permit"
 	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
 )
 
@@ -947,6 +949,125 @@ func (c *Client) AckIntegrityFinding(ctx context.Context, in *pb.AckIntegrityFin
 func (c *Client) CompareBaselineList(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[pb.CompareBaselineListRequest, pb.CompareBaselineListResponse], error) {
 	st, err := c.rpc.CompareBaselineList(ctx, opts...)
 	return st, mapCallError(ctx, err)
+}
+
+// Limits of SendBaselineList.
+const (
+	// BaselineListCallTimeout bounds one whole SendBaselineList call from
+	// the client side. The executor ends a comparison it has not finished
+	// after two minutes itself; this bound is a little above that, so the
+	// executor's DeadlineExceeded is the one the caller normally sees.
+	BaselineListCallTimeout = 150 * time.Second
+	// baselineChunkEntries and baselineChunkBytes bound one message of the
+	// stream: it is sent when either is reached, so a message stays well
+	// below the gRPC message limit (a path and a link are at most 4 KiB
+	// each).
+	baselineChunkEntries = 256
+	baselineChunkBytes   = 1 << 20
+)
+
+// errBaselineStreamEnded tells a BaselineListEntries source that the
+// executor has stopped reading (it answered early, for example because it
+// holds no approved digest). The source returns it, or an error wrapping
+// it, and SendBaselineList reads the answer.
+var errBaselineStreamEnded = errors.New("executorclient: baseline list stream ended by the executor")
+
+// BaselineListEntries produces the entries of one baseline list in raw
+// path byte order. It calls send once per entry and returns the first
+// error send returns, unchanged or wrapped. Any other error aborts the
+// call: the stream is cancelled, so the executor never compares a list the
+// source could not produce completely.
+type BaselineListEntries func(send func(*pb.BaselineListEntry) error) error
+
+// SendBaselineList streams one host's I2 baseline list to the executor
+// (CompareBaselineList: the header, then the entries, then the mounts)
+// and returns the executor's comparison result. It sends the list, never
+// a digest: the executor recomputes the digest and compares it with the
+// digest it holds. MISMATCH is an executor-held `integrity.baseline_tamper`
+// finding; NONE means the executor holds no approved digest for the host.
+// The header's counts must be those of what entries and mounts produce;
+// the executor refuses any other list as malformed (ErrInvalidRequest).
+// The whole call is bounded by BaselineListCallTimeout.
+func (c *Client) SendBaselineList(ctx context.Context, h *pb.CompareBaselineListHeader, mounts []*pb.BaselineListMount, entries BaselineListEntries) (pb.BaselineDigestComparison, error) {
+	if h == nil || entries == nil {
+		return pb.BaselineDigestComparison_BASELINE_DIGEST_COMPARISON_UNSPECIFIED,
+			fmt.Errorf("send baseline list: %w", &Error{Code: string(permit.CodeInvalidRequest), Detail: "header and entries are required"})
+	}
+	ctx, cancel := context.WithTimeout(ctx, BaselineListCallTimeout)
+	defer cancel()
+	st, err := c.rpc.CompareBaselineList(ctx)
+	if err != nil {
+		return pb.BaselineDigestComparison_BASELINE_DIGEST_COMPARISON_UNSPECIFIED, mapCallError(ctx, err)
+	}
+	b := &baselineSender{st: st}
+	err = b.send(&pb.CompareBaselineListRequest{Header: h})
+	if err == nil {
+		err = entries(b.entry)
+	}
+	if err == nil {
+		err = b.flush()
+	}
+	for i := 0; err == nil && i < len(mounts); i += baselineChunkEntries {
+		err = b.send(&pb.CompareBaselineListRequest{Mounts: mounts[i:min(i+baselineChunkEntries, len(mounts))]})
+	}
+	if err != nil && !errors.Is(err, errBaselineStreamEnded) {
+		// Abort without CloseSend: the executor sees a cancelled stream,
+		// not a short list.
+		cancel()
+		if b.sendErr != nil {
+			return pb.BaselineDigestComparison_BASELINE_DIGEST_COMPARISON_UNSPECIFIED, mapCallError(ctx, b.sendErr)
+		}
+		return pb.BaselineDigestComparison_BASELINE_DIGEST_COMPARISON_UNSPECIFIED, fmt.Errorf("send baseline list for %s: %w", h.GetHostId(), err)
+	}
+	resp, err := st.CloseAndRecv()
+	if err != nil {
+		return pb.BaselineDigestComparison_BASELINE_DIGEST_COMPARISON_UNSPECIFIED, mapCallError(ctx, err)
+	}
+	return resp.GetResult(), nil
+}
+
+// baselineSender batches entries into stream messages.
+type baselineSender struct {
+	st      grpc.ClientStreamingClient[pb.CompareBaselineListRequest, pb.CompareBaselineListResponse]
+	buf     []*pb.BaselineListEntry
+	bytes   int
+	sendErr error
+}
+
+// send writes one message. io.EOF from Send means the executor has ended
+// the stream; the answer (or its error) comes from CloseAndRecv.
+func (b *baselineSender) send(m *pb.CompareBaselineListRequest) error {
+	err := b.st.Send(m)
+	switch {
+	case err == nil:
+		return nil
+	case errors.Is(err, io.EOF):
+		return errBaselineStreamEnded
+	default:
+		b.sendErr = err
+		return fmt.Errorf("send: %w", err)
+	}
+}
+
+func (b *baselineSender) entry(e *pb.BaselineListEntry) error {
+	if e == nil {
+		return errors.New("nil baseline list entry")
+	}
+	b.buf = append(b.buf, e)
+	b.bytes += len(e.GetPath()) + len(e.GetLink()) + len(e.GetHashSum())
+	if len(b.buf) >= baselineChunkEntries || b.bytes >= baselineChunkBytes {
+		return b.flush()
+	}
+	return nil
+}
+
+func (b *baselineSender) flush() error {
+	if len(b.buf) == 0 {
+		return nil
+	}
+	err := b.send(&pb.CompareBaselineListRequest{Entries: b.buf})
+	b.buf, b.bytes = nil, 0
+	return err
 }
 
 // ProposeBaseline asks the executor to build an I2 baseline proposal for
