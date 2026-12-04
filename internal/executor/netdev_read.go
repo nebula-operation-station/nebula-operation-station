@@ -5,6 +5,7 @@ package executor
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -37,6 +38,9 @@ var netDeviceReadFamilies = map[pb.NetDeviceRead]netdevcontract.Family{
 	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_SECURITY_RULES:  netdevcontract.FamilyPANOS,
 	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_NAT_RULES:       netdevcontract.FamilyPANOS,
 	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_RULE_HIT_COUNTS: netdevcontract.FamilyPANOS,
+	// Firewall log reads (netdev_log.go, NS-12).
+	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_LOG_TRAFFIC_HOURLY: netdevcontract.FamilyPANOS,
+	pb.NetDeviceRead_NET_DEVICE_READ_PANOS_LOG_THREAT_HOURLY:  netdevcontract.FamilyPANOS,
 }
 
 // netDeviceReadFamily returns the device family of a typed read and false
@@ -48,8 +52,10 @@ func netDeviceReadFamily(r pb.NetDeviceRead) (netdevcontract.Family, bool) {
 
 // ValidateReadNetDeviceRequest validates a ReadNetDevice request and
 // returns a codes.InvalidArgument status error for a nil request, a
-// malformed device_id (netdevcontract.ValidDeviceID) or a read outside the
-// closed NetDeviceRead set. It reads no state.
+// malformed device_id (netdevcontract.ValidDeviceID), a read outside the
+// closed NetDeviceRead set, a log read whose hour_unix is not the start of
+// a UTC hour, or any other read with an hour_unix. It reads no state; the
+// hour's age against the executor clock is checked by ReadNetDevice.
 func ValidateReadNetDeviceRequest(req *pb.ReadNetDeviceRequest) error {
 	if req == nil {
 		return status.Error(codes.InvalidArgument, "read network device: request is nil")
@@ -59,6 +65,13 @@ func ValidateReadNetDeviceRequest(req *pb.ReadNetDeviceRequest) error {
 	}
 	if _, ok := netDeviceReadFamily(req.Read); !ok {
 		return status.Error(codes.InvalidArgument, "read network device: unknown read")
+	}
+	if _, isLog := fwlogReadType(req.Read); !isLog {
+		if req.HourUnix != 0 {
+			return status.Error(codes.InvalidArgument, "read network device: hour is only valid for a log read")
+		}
+	} else if req.HourUnix <= 0 || !netdevcontract.ValidFWLogHourStart(time.Unix(req.HourUnix, 0).UTC()) {
+		return status.Error(codes.InvalidArgument, "read network device: hour is not the start of a UTC hour")
 	}
 	return nil
 }
@@ -100,6 +113,13 @@ func (s *Service) ReadNetDevice(ctx context.Context, in *pb.ReadNetDeviceRequest
 	if fam, _ := netDeviceReadFamily(in.Read); fam != dev.Family {
 		return nil, status.Error(codes.InvalidArgument, "read network device: read does not apply to the device family")
 	}
+	// A log read names a completed UTC hour within the 30-day retention by
+	// the executor clock; anything else is refused before the lease is spent.
+	_, isLog := fwlogReadType(in.Read)
+	hour := time.Unix(in.HourUnix, 0).UTC()
+	if isLog && !netdevcontract.CheckFWLogHourRequest(hour, s.clock()) {
+		return nil, status.Error(codes.InvalidArgument, "read network device: hour is not a completed UTC hour of the last 30 days")
+	}
 	// Refusals that need no lease come before the spend: a device the read
 	// path cannot verify, and a device with a read in flight (one session
 	// or request per device at a time, ADR 0010 D3).
@@ -121,6 +141,9 @@ func (s *Service) ReadNetDevice(ctx context.Context, in *pb.ReadNetDeviceRequest
 		return nil, st
 	}
 	// The read is authorized and its spend is recorded.
+	if isLog {
+		return s.readPANOSLog(ctx, dev, grant, in.Read, hour)
+	}
 	if dev.Family == netdevcontract.FamilyPANOS {
 		return s.readPANOS(ctx, dev, grant, in.Read)
 	}

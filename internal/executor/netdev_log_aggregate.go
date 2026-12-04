@@ -79,10 +79,12 @@ type fwlogAggregator struct {
 	threats map[fwlogThreatKey]*fwlogAcc
 	// charged is the accounted working set in bytes.
 	charged int64
+	// budget is MaxFWLogWorkingBytes; only tests lower it.
+	budget int64
 }
 
 func newFWLogAggregator(t netdevcontract.FWLogType) *fwlogAggregator {
-	a := &fwlogAggregator{typ: t, actions: netdevcontract.FWLogActions(t)}
+	a := &fwlogAggregator{typ: t, actions: netdevcontract.FWLogActions(t), budget: netdevcontract.MaxFWLogWorkingBytes}
 	if t == netdevcontract.FWLogTraffic {
 		a.traffic = map[fwlogTrafficKey]*fwlogAcc{}
 	} else {
@@ -151,7 +153,7 @@ func (a *fwlogAggregator) add(r panapi.LogRecord) bool {
 			}
 		}
 	}
-	if a.charged+charge > netdevcontract.MaxFWLogWorkingBytes {
+	if a.charged+charge > min(a.budget, netdevcontract.MaxFWLogWorkingBytes) {
 		return false
 	}
 	a.charged += charge
