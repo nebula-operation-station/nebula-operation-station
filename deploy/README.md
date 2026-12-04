@@ -39,7 +39,7 @@ The web UI server runs as its own unit, `deploy/systemd/nebula-server.service` (
 
 - runs as `nebula-server` (group `nebula-rpc`, so it can reach `/run/nebula/executor.sock`), starts after `nebula-executor.service` (`Wants=` it)
 - `ExecStart=/usr/bin/nebula-server -config /etc/nebula/server.json`
-- listens on `127.0.0.1:8080` by default and belongs behind a TLS reverse proxy serving `https://<rp-id>`
+- listens on `127.0.0.1:8080` by default and belongs behind a TLS reverse proxy serving `https://<rp-id>`; the proxy must offer TLS 1.3, because the agents (ops and vulnerability agent) accept nothing older so that their key exchange is hybrid post-quantum (Caddy offers TLS 1.3 by default; otherwise an agent fails with "reverse proxy must offer TLS 1.3")
 - `StateDirectory=nebula/server` (0750), `UMask=0027`, `Restart=on-failure`, and the same hardening block as the executor unit (plus `RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6`, since it listens on TCP)
 
 `install.sh` writes `/etc/nebula/server.json` (mode 0640, owner `root:nebula-server`) only if it does not exist yet, using the validated `--rp-id` as `public_origin` (`https://<rp-id>`); later runs leave it untouched. After installing:
