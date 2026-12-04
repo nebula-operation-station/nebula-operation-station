@@ -75,7 +75,9 @@ func NewHTTPAgentConfig(o AgentConfigOptions) (*HTTPAgentConfig, error) {
 	if err != nil {
 		return nil, err
 	}
-	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	// TLS 1.3 only: it is the version with the hybrid post-quantum key
+	// exchange, which Go's default curve preferences offer first.
+	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS13}
 	if o.CAFile != "" {
 		pool, err := loadCA(o.CAFile)
 		if err != nil {
@@ -169,9 +171,13 @@ func (c *HTTPAgentConfig) AgentConfig(ctx context.Context) (RemoteLLM, error) {
 	req.Header.Set("Accept", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
+		version := nosclient.IsTLSVersionError(err)
 		var ue *url.Error
 		if errors.As(err, &ue) {
 			err = ue.Err
+		}
+		if version {
+			return RemoteLLM{}, fmt.Errorf("agent settings: %w: %s", nosclient.ErrTLSVersion, c.redact(err.Error()))
 		}
 		return RemoteLLM{}, fmt.Errorf("agent settings: %s", c.redact(err.Error()))
 	}
