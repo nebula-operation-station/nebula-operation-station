@@ -279,8 +279,9 @@ func TestParseLogPageCountsInvalidRecords(t *testing.T) {
 		"action unknown":   set("action", "alert"),
 		"uuid upper":       set("rule_uuid", strings.ToUpper(logTrafficUUID)),
 		"uuid short":       set("rule_uuid", "0b6f"),
-		"app control":      set("app", "ss\u0085l"), // C1 control: valid XML, not printable
-		"app bidi":         set("app", "ss‮l"),
+		"app control":      set("app", "ss\u0085l"),                   // C1 control: valid XML, not printable
+		"app bidi":         set("app", "ss"+string(rune(0x202e))+"l"), // RIGHT-TO-LEFT OVERRIDE
+		"zone bidi":        set("to", "w"+string(rune(0x2066))+"an"),  // LEFT-TO-RIGHT ISOLATE
 		"rule long":        set("rule", strings.Repeat("r", netdevcontract.MaxFWLogTextBytes+1)),
 		"zone empty":       set("from", ""),
 		"bytes text":       set("bytes", "1k"),
