@@ -219,9 +219,11 @@ func parseBaseURL(s string) (*url.URL, error) {
 }
 
 // tlsConfig verifies the server against the pinned CA file or, without
-// one, the system pool. InsecureSkipVerify is never set.
+// one, the system pool. InsecureSkipVerify is never set. TLS 1.3 is the
+// minimum: only TLS 1.3 negotiates the hybrid post-quantum key exchange,
+// which Go's default curve preferences offer first (so they are not set).
 func tlsConfig(caFile string) (*tls.Config, error) {
-	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13}
 	if caFile == "" {
 		return cfg, nil
 	}
@@ -345,7 +347,7 @@ func (c *Client) do(ctx context.Context, rq request) ([]byte, error) {
 			if se.Status == rq.keepStatus && rq.keepStatus != 0 {
 				return body, err
 			}
-		case errors.Is(err, ErrProtocol), errors.Is(err, ErrCertificate):
+		case errors.Is(err, ErrProtocol), errors.Is(err, ErrCertificate), errors.Is(err, ErrTLSVersion):
 			retry = false
 		default:
 			retry = rq.retry.transport
@@ -414,6 +416,9 @@ func (c *Client) once(ctx context.Context, rq request) ([]byte, time.Duration, e
 		var cv *tls.CertificateVerificationError
 		if errors.As(err, &cv) {
 			return nil, 0, fmt.Errorf("%s: %w: %s", rq.op, ErrCertificate, c.token.redact(err.Error()))
+		}
+		if IsTLSVersionError(err) {
+			return nil, 0, fmt.Errorf("%s: %w: %s", rq.op, ErrTLSVersion, c.token.redact(err.Error()))
 		}
 		return nil, 0, fmt.Errorf("%s: %s", rq.op, c.token.redact(err.Error()))
 	}
