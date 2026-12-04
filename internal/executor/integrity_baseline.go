@@ -146,15 +146,15 @@ func (a *baselineListAcc) add(c *pb.CompareBaselineListRequest) error {
 // recomputeDigest checks the counts and computes the digest the same way
 // an approval does (fimbaseline.NewBaseline), which also enforces the
 // path, link, uniqueness and hash rules.
-func (a *baselineListAcc) recomputeDigest() (string, error) {
+func (a *baselineListAcc) recomputeDigest() (*fimbaseline.Baseline, error) {
 	if a.gotEntries != a.wantEntries || a.gotMounts != a.wantMounts {
-		return "", invalidList("fewer entries or mounts than declared")
+		return nil, invalidList("fewer entries or mounts than declared")
 	}
 	b, err := fimbaseline.NewBaseline(&a.res)
 	if err != nil {
-		return "", invalidList("%v", err)
+		return nil, invalidList("%v", err)
 	}
-	return b.Digest().String(), nil
+	return b, nil
 }
 
 // baselineRecord converts one entry; enum values outside the known set,
@@ -242,20 +242,28 @@ func (s *Service) approvedBaselineDigest(hostID, by string) (executordb.Baseline
 
 func (s *Service) finishBaselineCompare(acc *baselineListAcc, by string) (baselineResult, error) {
 	host := acc.header.GetHostId()
-	computed, err := acc.recomputeDigest()
+	list, err := acc.recomputeDigest()
 	if err != nil {
 		return baselineResult{}, err
 	}
+	computed := list.Digest().String()
 	approved, ok, err := s.approvedBaselineDigest(host, by)
 	if err != nil {
 		return baselineResult{}, err
 	}
 	if !ok {
+		s.dropBaselineState(host, false)
 		return baselineResult{Result: BaselineNone, Computed: computed}, nil
 	}
 	if approved.Digest == computed {
+		// The verified list is the only base of a non-initial proposal
+		// (integrity_baseline_approve.go).
+		s.holdVerifiedBaselineList(host, computed, list)
 		return baselineResult{Result: BaselineMatch, Computed: computed}, nil
 	}
+	// No proposal is built on, or approved from, a list the server
+	// rewrote.
+	s.dropBaselineState(host, true)
 	f, audit, err := s.db.RecordBaselineTamper(host, approved.Digest, computed)
 	if err != nil {
 		// The mismatch is still reported and audited; only its storage

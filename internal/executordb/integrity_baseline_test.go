@@ -5,6 +5,7 @@ package executordb
 import (
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -68,6 +69,51 @@ func TestBaselineDigestRejectsStaleApprovals(t *testing.T) {
 	cur, err := db.ApprovedBaselineDigest("h1")
 	if err != nil || cur.Digest != dg('a') {
 		t.Fatalf("after rejections: %+v, %v; want digest a unchanged", cur, err)
+	}
+}
+
+// TestBaselineDigestConcurrentApprovalsOneWins: approvals built on the same
+// previous digest race; the compare-and-swap inside the transaction lets
+// exactly one store its digest and refuses the others as stale (IG-06).
+func TestBaselineDigestConcurrentApprovalsOneWins(t *testing.T) {
+	db := openAtT(t, privateDir(t), t0)
+	if _, err := db.StoreApprovedBaselineDigest(BaselineDigest{HostID: "h1", Digest: dg('a'), Kind: BaselineApprovalInitial}); err != nil {
+		t.Fatal(err)
+	}
+	cands := []byte("bcdef")
+	errs := make([]error, len(cands))
+	var wg sync.WaitGroup
+	for i, c := range cands {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = db.StoreApprovedBaselineDigest(BaselineDigest{HostID: "h1", Digest: dg(c), PreviousDigest: dg('a'), Kind: BaselineApprovalCLI})
+		}()
+	}
+	wg.Wait()
+	winner := -1
+	for i, err := range errs {
+		switch {
+		case err == nil:
+			if winner >= 0 {
+				t.Fatalf("two approvals on the same previous digest were stored (%d and %d)", winner, i)
+			}
+			winner = i
+		case !errors.Is(err, ErrBaselineDigestStale):
+			t.Fatalf("approval %d: err = %v, want nil or ErrBaselineDigestStale", i, err)
+		}
+	}
+	if winner < 0 {
+		t.Fatal("no approval was stored")
+	}
+	cur, err := db.ApprovedBaselineDigest("h1")
+	if err != nil || cur.Digest != dg(cands[winner]) || cur.PreviousDigest != dg('a') {
+		t.Fatalf("active = %+v, %v; want the winner %c built on a", cur, err, cands[winner])
+	}
+	// Replaying the winning approval is stale too: its previous digest is
+	// no longer the approved one.
+	if _, err := db.StoreApprovedBaselineDigest(BaselineDigest{HostID: "h1", Digest: dg(cands[winner]), PreviousDigest: dg('a'), Kind: BaselineApprovalCLI}); !errors.Is(err, ErrBaselineDigestStale) {
+		t.Fatalf("replay: err = %v, want ErrBaselineDigestStale", err)
 	}
 }
 
