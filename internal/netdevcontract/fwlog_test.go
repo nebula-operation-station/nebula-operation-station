@@ -5,6 +5,7 @@ package netdevcontract
 import (
 	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -148,6 +149,27 @@ func TestCheckFWLogHourRequest(t *testing.T) {
 		if got := CheckFWLogHourRequest(tc.hour, now); got != tc.ok {
 			t.Errorf("%v: %v, want %v", tc.hour, got, tc.ok)
 		}
+	}
+}
+
+func TestFWLogActionSetsAreSortedAndClosed(t *testing.T) {
+	for _, typ := range []FWLogType{FWLogTraffic, FWLogThreat} {
+		as := FWLogActions(typ)
+		if len(as) == 0 || !slices.IsSorted(as) {
+			t.Fatalf("%s actions not sorted: %v", typ, as)
+		}
+		for _, a := range as {
+			if !ValidFWLogAction(typ, a) {
+				t.Fatalf("%s %s", typ, a)
+			}
+		}
+		as[0] = "commit"
+		if ValidFWLogAction(typ, "commit") {
+			t.Fatal("closed set mutated through FWLogActions")
+		}
+	}
+	if FWLogActions("url") != nil || len(FWLogSeverities()) > 8 || len(FWLogDirections()) > 8 {
+		t.Fatal("closed sets do not fit the aggregator bit sets")
 	}
 }
 

@@ -104,6 +104,18 @@ func ValidFWLogAction(t FWLogType, a string) bool {
 	return false
 }
 
+// FWLogActions returns the closed action set of log type t in canonical
+// (sorted) order, nil for an unknown type.
+func FWLogActions(t FWLogType) []string {
+	switch t {
+	case FWLogTraffic:
+		return slices.Clone(fwLogTrafficActions)
+	case FWLogThreat:
+		return slices.Clone(fwLogThreatActions)
+	}
+	return nil
+}
+
 // FWLogSeverities returns the threat severities, lowest first.
 func FWLogSeverities() []string { return slices.Clone(fwLogSeverities) }
 
