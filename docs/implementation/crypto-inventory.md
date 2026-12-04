@@ -68,20 +68,22 @@ All clients below leave `CurvePreferences`, `CipherSuites` and
 one. A client without an explicit `tls.Config` (the notification client)
 uses the Go default, whose client minimum is also TLS 1.2. Server
 authentication is classical in every case (X.509 with RSA or
-ECDSA, chosen by the peer).
+ECDSA, chosen by the peer). How much a recorded session exposes to harvest
+now, decrypt later depends on what it carries; each row names the
+credentials sent over it.
 
 | Location | Purpose | Algorithms and parameters | Kind | PQ today | Peer |
 |---|---|---|---|---|---|
 | Reverse proxy in front of `nebula-server` (`deploy/quickstart/`: Caddy) | Browser, agents and API reach the web UI; `nebula-server` itself terminates no TLS (no `crypto/tls` server in the tree) | Proxy configuration; quickstart uses a Caddy internal CA or an operator certificate | Key exchange + signature (certificate) | Depends on the proxy and its TLS library; outside this repository | Operator |
-| `internal/opsagent/nosclient/client.go` | Ops agent → NOS (through the proxy) | `MinVersion` TLS 1.2, `CurvePreferences` unset, `RootCAs` from the configured CA file or system pool | Key exchange | hybrid if peer (TLS 1.3) | Operator (proxy) |
-| `internal/vulnagent/nosclient/client.go` | Vulnerability agent → NOS | `MinVersion` TLS 1.2, `CurvePreferences` unset, pinned CA file or system pool; `InsecureSkipVerify` never set | Key exchange | hybrid if peer (TLS 1.3) | Operator (proxy) |
-| `internal/vulnagent/run/agentcfg.go` | Vulnerability agent reads its settings from NOS | `MinVersion` TLS 1.2, `CurvePreferences` unset, optional CA file | Key exchange | hybrid if peer (TLS 1.3) | Operator (proxy) |
-| `internal/llmclient/client.go` | Help assistant → configured LLM endpoint | `MinVersion` TLS 1.2, `CurvePreferences` unset, `RootCAs` from options (both transport paths, lines ~290 and ~300) | Key exchange | hybrid if peer (TLS 1.3) | Operator-chosen endpoint (often third party) |
-| `internal/iconfetch/client.go` | Fetch service icons | `MinVersion` TLS 1.2, `CurvePreferences` unset | Key exchange | hybrid if peer (TLS 1.3) | Third party |
-| `internal/registrymeta/client.go` | Container registry metadata | `MinVersion` TLS 1.2, `CurvePreferences` unset | Key exchange | hybrid if peer (TLS 1.3) | Third party |
-| `internal/registrypull/transport.go` | Container image pull | `MinVersion` TLS 1.2, `CurvePreferences` unset | Key exchange | hybrid if peer (TLS 1.3) | Third party |
-| `internal/vulnfeed/fetch.go` | Vulnerability feed download | `MinVersion` TLS 1.2, `CurvePreferences` unset | Key exchange | hybrid if peer (TLS 1.3) | Third party |
-| `internal/pvetransport/tls.go` (`Trust.TLSConfig`, used by `pvetransport/client.go`, `internal/executor/pve_read.go` through `NewRoundTripper`, and `internal/panapi`) | Proxmox VE API; firewall API (`panapi`) | `MinVersion` TLS 1.2, `CurvePreferences` unset; `InsecureSkipVerify` with verification only in `VerifyPeerCertificate` against a pin: SHA-256 of the leaf or of the pinned CA certificate | Key exchange | hybrid if peer (TLS 1.3) | Third-party device |
+| `internal/opsagent/nosclient/client.go` | Ops agent → NOS (through the proxy) | `MinVersion` TLS 1.2, `CurvePreferences` unset, `RootCAs` from the configured CA file or system pool. Carries the agent's bearer token (`Authorization: Bearer`, line ~402) | Key exchange | hybrid if peer (TLS 1.3) | Operator (proxy) |
+| `internal/vulnagent/nosclient/client.go` | Vulnerability agent → NOS | `MinVersion` TLS 1.2, `CurvePreferences` unset, pinned CA file or system pool; `InsecureSkipVerify` never set. Carries the agent's bearer token (line ~405) | Key exchange | hybrid if peer (TLS 1.3) | Operator (proxy) |
+| `internal/vulnagent/run/agentcfg.go` | Vulnerability agent reads its settings from NOS | `MinVersion` TLS 1.2, `CurvePreferences` unset, optional CA file. Carries the agent's bearer token (line ~168) | Key exchange | hybrid if peer (TLS 1.3) | Operator (proxy) |
+| `internal/llmclient/client.go` | Help assistant → configured LLM endpoint | `MinVersion` TLS 1.2, `CurvePreferences` unset, `RootCAs` from options (both transport paths, lines ~290 and ~300). Carries the LLM API key (bearer token from the credential file, `readAPIKey`) and the assistant questions | Key exchange | hybrid if peer (TLS 1.3) | Operator-chosen endpoint (often third party) |
+| `internal/iconfetch/client.go` | Fetch service icons | `MinVersion` TLS 1.2, `CurvePreferences` unset; no credentials | Key exchange | hybrid if peer (TLS 1.3) | Third party |
+| `internal/registrymeta/client.go`, `internal/registrymeta/private.go`, `internal/executor/registry_private.go` | Container registry metadata | `MinVersion` TLS 1.2, `CurvePreferences` unset, `RootCAs` system pool or, for a private registry, an administrator-supplied CA bundle (`ca_pem`, at most 32 KiB). Public registries: anonymous. Private registries: Basic credentials or a personal access token from the executor vault (`registry.<id>.cred`), sent to the registry or its approved token realm, plus the bearer token obtained there | Key exchange | hybrid if peer (TLS 1.3) | Third party (public registries); operator (private registries, often operator-run) |
+| `internal/registrypull/transport.go`, `internal/registrypull/pull.go` | Container image pull | `MinVersion` TLS 1.2, `CurvePreferences` unset, `RootCAs` as above. Private registries: the vault credential from `registrymeta` (no `Authorization` header to blob redirect endpoints) | Key exchange | hybrid if peer (TLS 1.3) | Third party (public registries); operator (private registries) |
+| `internal/vulnfeed/fetch.go` | Vulnerability feed download | `MinVersion` TLS 1.2, `CurvePreferences` unset; no credentials | Key exchange | hybrid if peer (TLS 1.3) | Third party |
+| `internal/pvetransport/tls.go` (`Trust.TLSConfig`, used by `pvetransport/client.go`, `internal/executor/pve_read.go` through `NewRoundTripper`, and `internal/panapi`) | Proxmox VE API; firewall API (`panapi`) | `MinVersion` TLS 1.2, `CurvePreferences` unset; `InsecureSkipVerify` with verification only in `VerifyPeerCertificate` against a pin: SHA-256 of the leaf or of the pinned CA certificate. Carries the PVE API token from the executor vault (`Authorization: PVEAPIToken=…`, `pve_read.go` line ~227) and the firewall API key from the vault (`X-PAN-KEY` header, `panapi/client.go` line ~343) | Key exchange | hybrid if peer (TLS 1.3) | Third-party device |
 | `internal/executor/pve_admin.go` (`fetchPresentedChain`) | Credential-free first contact: read the PVE certificate chain for pinning | `MinVersion` TLS 1.2, `CurvePreferences` unset, `InsecureSkipVerify` (no credentials sent; admin confirms the fingerprint) | Key exchange | hybrid if peer (TLS 1.3) | Third-party device |
 | `internal/executor/netdev_admin.go` (`probeTLS`) | Credential-free first contact with a network device; pin = SHA-256 of the leaf certificate | `MinVersion` TLS 1.2, `CurvePreferences` unset, handshake aborted in `VerifyPeerCertificate` | Key exchange | hybrid if peer (TLS 1.3); no secret is sent | Third-party device |
 | `internal/notify/notify.go` (`New`, client nil from `cmd/nebula-server/main.go` → `&http.Client{Timeout: sendTimeout}`) | Notifications: webhook, ntfy, Telegram (`https://api.telegram.org`) | Default `http.Transport`, no own `tls.Config` (Go default: client minimum TLS 1.2, `CurvePreferences` unset, system roots); redirects not followed. Carries the Telegram bot token (in the URL path), the ntfy bearer token and HMAC-SHA-256-signed webhook bodies. Webhook and ntfy URLs may be `http://` (`serverconfig.isHTTPURL`), then without TLS | Key exchange | hybrid if peer (TLS 1.3); none with `http://` | Operator-chosen endpoint / third party (Telegram) |
@@ -105,14 +107,32 @@ set anywhere, so the SSH key exchange default above applies.
 
 ## 3. File encryption (key exchange)
 
-Backups are ciphertext at rest: whoever obtains a backup file can keep it
-and try to decrypt it later. They hold the executor vault and are kept for
-a long time, so this row is exposed to harvest now, decrypt later whenever
-a classical recipient is used.
+Backups are files at rest: whoever obtains one can keep it and try to
+decrypt it later, and backups are kept for a long time. What breaking the
+age layer exposes has two parts (archive contents: `pathRe` in
+`internal/backup/backup.go` line ~50, `readServerPart` in
+`cmd/nebula/backup.go` line ~135):
+
+- **Exposed in plaintext** once the age layer falls: `server/server.db`
+  (inventory, execution logs and artifacts, audit data), the configuration
+  (`server/config/server.json`, `backup-recipients`, systemd drop-ins) and
+  `executor/executor.db` apart from the vault secrets (executor state such as
+  the event chain, `trusted_signers` and host key pins). For classical `age1` recipients this
+  is the harvest-now-decrypt-later exposure.
+- **Second symmetric layer remains**: the vault secrets inside
+  `executor.db` stay encrypted with XChaCha20-Poly1305 under a key derived
+  from the passphrase with Argon2id (`internal/vault/vault.go`, section 5),
+  and the SSH client keys (`executor/keys/*.key`) stay passphrase-protected
+  OpenSSH key files (bcrypt KDF, `internal/keyring/keyring.go` line ~104).
+  A backup never holds the passphrase, the plaintext vault master key, a
+  plaintext secret or the event signing key (package comment of
+  `internal/backup/backup.go`). Breaking age therefore turns these into an
+  offline passphrase guess at the Argon2id or bcrypt cost, not into a
+  disclosure; that layer is not PQ-critical (symmetric).
 
 | Location | Purpose | Algorithms and parameters | Kind | PQ today | Peer |
 |---|---|---|---|---|---|
-| `internal/backup/backup.go`, `cmd/nebula/backup.go` | Encrypted backups (age) | `age.ParseRecipients` (age v1.3.2) accepts `age1…` (X25519) and `age1pq1…` (hybrid ML-KEM-768 + X25519 via HPKE, HKDF-SHA-256, ChaCha20-Poly1305); payload ChaCha20-Poly1305. No SSH recipients (ADR 0004 names X25519 or SSH) | Key exchange (harvest now, decrypt later) | classical with `age1`, hybrid with `age1pq1` (operator's choice) | Operator (recipient keys) |
+| `internal/backup/backup.go`, `cmd/nebula/backup.go` | Backups (age, or unencrypted on request) | `age.ParseRecipients` (age v1.3.2) accepts `age1…` (X25519) and `age1pq1…` (hybrid ML-KEM-768 + X25519 via HPKE, HKDF-SHA-256, ChaCha20-Poly1305); payload ChaCha20-Poly1305. No SSH recipients (ADR 0004 names X25519 or SSH). `nebula backup --no-encrypt` (`cmd/nebula/backup.go` line ~176) writes a plaintext archive after the operator types `unencrypted`; refused with `--pre-upgrade`; the manifest records `encrypted: false` | Key exchange (harvest now, decrypt later) | classical with `age1`; hybrid with `age1pq1`; none with `--no-encrypt` (operator opt-out: contents readable today, only the second layer above protects vault secrets and SSH keys) | Operator (recipient keys, choice of mode) |
 
 ## 4. Signatures
 
