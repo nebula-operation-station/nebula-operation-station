@@ -5,12 +5,14 @@ package executor
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/peercred"
 	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
@@ -518,5 +520,115 @@ func TestMethodRolesPVEImageSurface(t *testing.T) {
 	// D1 (a): preparation has guest provisioning's proposal roles.
 	if !slices.Equal(roles[propose], roles[pb.ExecutorService_ProposePVEGuestProvision_FullMethodName]) {
 		t.Errorf("%s roles %v, want those of ProposePVEGuestProvision", propose, roles[propose])
+	}
+}
+
+// i2BaselineApprovalMethods are exactly the I2 host baseline proposal and
+// approval RPCs (ADR 0015 D7, IG-06). They are the only baseline methods
+// besides CompareBaselineList; the baseline guards exempt these four by
+// name and nothing else. TestBaselineServerRequestsNameOnlyPaths pins what
+// their requests may carry.
+var i2BaselineApprovalMethods = map[string]bool{
+	pb.ExecutorService_ProposeBaseline_FullMethodName:        true,
+	pb.ExecutorService_ListPendingBaselines_FullMethodName:   true,
+	pb.ExecutorService_CommitBaselineProposal_FullMethodName: true,
+	pb.ExecutorService_ApproveBaselineCLI_FullMethodName:     true,
+}
+
+// TestMethodRolesBaselineApproval pins the I2 baseline proposal and
+// approval RPCs (ADR 0015 D7, IG-06) through the real interceptor: server
+// and admin may propose, read and relay a browser assertion; only the
+// admin may use the CLI approval, so the server role is denied there; no
+// collector and no unknown UID reaches any of them. None of them is held
+// by the I1 lock (they dispatch nothing).
+func TestMethodRolesBaselineApproval(t *testing.T) {
+	const (
+		serverUID uint32 = 30001
+		adminUID  uint32 = 30002
+		pveUID    uint32 = 30003
+		netdevUID uint32 = 30004
+		otherUID  uint32 = 30999
+	)
+	policy := peercred.NewPolicy(map[uint32][]peercred.Role{
+		serverUID: {peercred.RoleServer},
+		adminUID:  {peercred.RoleAdmin},
+		pveUID:    {peercred.RolePVECollector},
+		netdevUID: {peercred.RoleNetDevCollector},
+	}, MethodRoles())
+	allowed := map[string]map[uint32]bool{
+		pb.ExecutorService_ProposeBaseline_FullMethodName:        {serverUID: true, adminUID: true},
+		pb.ExecutorService_ListPendingBaselines_FullMethodName:   {serverUID: true, adminUID: true},
+		pb.ExecutorService_CommitBaselineProposal_FullMethodName: {serverUID: true, adminUID: true},
+		pb.ExecutorService_ApproveBaselineCLI_FullMethodName:     {adminUID: true},
+	}
+	for method, ok := range allowed {
+		for _, uid := range []uint32{serverUID, adminUID, pveUID, netdevUID, otherUID} {
+			ctx := peer.NewContext(context.Background(), &peer.Peer{AuthInfo: peercred.AuthInfo{UID: uid}})
+			reached := false
+			_, err := policy.UnaryInterceptor(nil)(ctx, nil, &grpc.UnaryServerInfo{FullMethod: method},
+				func(context.Context, any) (any, error) {
+					reached = true
+					return nil, nil
+				})
+			if ok[uid] {
+				if err != nil || !reached {
+					t.Errorf("%s uid %d: err %v reached %v, want allowed", method, uid, err, reached)
+				}
+			} else if status.Code(err) != codes.PermissionDenied || reached {
+				t.Errorf("%s uid %d: err %v reached %v, want PermissionDenied", method, uid, err, reached)
+			}
+		}
+		if locked, known := integrityLockedMethods[method]; !known || locked {
+			t.Errorf("%s lock classification = %v, %v; want known and not locked", method, locked, known)
+		}
+	}
+	if got := MethodRoles()[pb.ExecutorService_ApproveBaselineCLI_FullMethodName]; !slices.Equal(got, []peercred.Role{peercred.RoleAdmin}) {
+		t.Errorf("ApproveBaselineCLI roles = %v, want admin only", got)
+	}
+}
+
+// TestBaselineServerRequestsNameOnlyPaths pins the review rule of IG-06
+// (ADR 0015 D7): the server names only paths. The requests of the baseline
+// methods the server role may call carry exactly the listed fields and no
+// message field, so no record value and no list; the requests that build
+// or approve a proposal carry no digest. The read selects a stored
+// proposal by digest and approves nothing; the CLI approval, which takes
+// a digest, is admin only.
+func TestBaselineServerRequestsNameOnlyPaths(t *testing.T) {
+	list := pb.ExecutorService_ListPendingBaselines_FullMethodName
+	want := map[string]struct {
+		req    protoreflect.MessageDescriptor
+		fields []string
+	}{
+		pb.ExecutorService_ProposeBaseline_FullMethodName: {
+			(&pb.ProposeBaselineRequest{}).ProtoReflect().Descriptor(), []string{"host_id", "paths", "initial"}},
+		pb.ExecutorService_CommitBaselineProposal_FullMethodName: {
+			(&pb.CommitBaselineProposalRequest{}).ProtoReflect().Descriptor(), []string{"host_id", "assertion_json"}},
+		list: {
+			(&pb.ListPendingBaselinesRequest{}).ProtoReflect().Descriptor(), []string{"host_id", "proposal_digest"}},
+	}
+	roles := MethodRoles()
+	for method, w := range want {
+		if !slices.Contains(roles[method], peercred.RoleServer) {
+			t.Errorf("%s: server role expected", method)
+		}
+		fs := w.req.Fields()
+		var got []string
+		for i := 0; i < fs.Len(); i++ {
+			f := fs.Get(i)
+			got = append(got, string(f.Name()))
+			if f.Message() != nil {
+				t.Errorf("%s: field %s carries a message (record values or a list)", w.req.Name(), f.Name())
+			}
+			if strings.Contains(strings.ToLower(string(f.Name())), "digest") && method != list {
+				t.Errorf("%s: field %s carries a digest", w.req.Name(), f.Name())
+			}
+		}
+		if !slices.Equal(got, w.fields) {
+			t.Errorf("%s fields = %v, want %v", w.req.Name(), got, w.fields)
+		}
+	}
+	if slices.Contains(roles[pb.ExecutorService_ApproveBaselineCLI_FullMethodName], peercred.RoleServer) {
+		t.Error("the server role may call ApproveBaselineCLI")
 	}
 }

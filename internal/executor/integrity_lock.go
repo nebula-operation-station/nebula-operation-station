@@ -458,6 +458,11 @@ var integrityLockedMethods = map[string]bool{
 	pb.ExecutorService_GetIntegrityStatus_FullMethodName:              false,
 	pb.ExecutorService_AckIntegrityFinding_FullMethodName:             false,
 	pb.ExecutorService_CompareBaselineList_FullMethodName:             false,
+	// I2 baseline proposals and approvals dispatch nothing (IG-06).
+	pb.ExecutorService_ProposeBaseline_FullMethodName:        false,
+	pb.ExecutorService_ListPendingBaselines_FullMethodName:   false,
+	pb.ExecutorService_CommitBaselineProposal_FullMethodName: false,
+	pb.ExecutorService_ApproveBaselineCLI_FullMethodName:     false,
 }
 
 // IntegrityLockRefuses reports whether method is refused right now

@@ -188,16 +188,16 @@ func baselineRecord(e *pb.BaselineListEntry) (fimscan.Record, error) {
 		return fimscan.Record{}, invalidList("unknown hash kind")
 	}
 	if r.Hash.Kind == fimscan.HashNone {
-		if len(e.GetHashSum()) != 0 || e.GetHashSecret() {
+		if len(e.GetHashSum()) != 0 || e.GetSecretBearingPath() {
 			return fimscan.Record{}, invalidList("hash value on an entry without hash")
 		}
 	} else if len(e.GetHashSum()) != len(r.Hash.Sum) {
 		return fimscan.Record{}, invalidList("hash sum must be %d bytes", len(r.Hash.Sum))
 	}
-	if e.GetHashSecret() && r.Hash.Kind != fimscan.HashKeyed {
+	if e.GetSecretBearingPath() && r.Hash.Kind != fimscan.HashKeyed {
 		return fimscan.Record{}, invalidList("secret-bearing entry without keyed hash")
 	}
-	r.Hash.Secret = e.GetHashSecret()
+	r.Hash.Secret = e.GetSecretBearingPath()
 	copy(r.Hash.Sum[:], e.GetHashSum())
 	if len(e.GetLink()) > 0 {
 		r.Link = e.GetLink()

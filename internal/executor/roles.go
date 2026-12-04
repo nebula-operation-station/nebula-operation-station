@@ -274,6 +274,16 @@ func MethodRoles() map[string][]peercred.Role {
 		// the digest. No role has a method that sets the digest: only the
 		// executor's own approval paths store it.
 		pb.ExecutorService_CompareBaselineList_FullMethodName: {server, admin},
+		// I2 baseline proposal and approval (ADR 0015 D7, IG-06). The
+		// server only names paths: it may have the executor build a
+		// proposal, read the stored proposals and relay a browser
+		// assertion over the executor-issued challenge. The CLI approval,
+		// the only path for critical-class entries and the initial
+		// baseline, is admin only.
+		pb.ExecutorService_ProposeBaseline_FullMethodName:        {server, admin},
+		pb.ExecutorService_ListPendingBaselines_FullMethodName:   {server, admin},
+		pb.ExecutorService_CommitBaselineProposal_FullMethodName: {server, admin},
+		pb.ExecutorService_ApproveBaselineCLI_FullMethodName:     {admin},
 	}
 }
 

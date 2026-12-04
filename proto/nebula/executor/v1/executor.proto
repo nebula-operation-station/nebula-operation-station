@@ -734,6 +734,46 @@ service ExecutorService {
   // and never changes the stored digest. There is deliberately no RPC that
   // sets a baseline digest: only the executor's own approval paths write it.
   rpc CompareBaselineList(stream CompareBaselineListRequest) returns (CompareBaselineListResponse);
+
+  // I2 baseline proposal and approval (ADR 0015 D7 "The executor alone
+  // decides what goes into a baseline", "Critical-class entries are
+  // approved only in the executor-local CLI"; IG-06). The executor alone
+  // builds a proposal and computes its digest. No request of these methods
+  // carries a record value, a list or a digest the executor would approve:
+  // the server only names paths.
+  //
+  // Role: server, admin. Builds and stores one proposal for a host: the
+  // digest-checked approved list plus, for each named path, the record
+  // values of the executor's own retained run, or removal of the entry
+  // where that run shows the path absent. An initial proposal is the whole
+  // retained run and names no paths. Returns the proposal rendered from
+  // executor data and, when a browser may approve it, the challenge
+  // (domain `nebula-fim-baseline-v1`) bound to the host ID, the previous
+  // approved digest and the new executor-computed digest.
+  rpc ProposeBaseline(ProposeBaselineRequest) returns (ProposeBaselineResponse);
+
+  // Role: server, admin. Lists the stored proposals of a host
+  // (`nebula integrity pending <host>`), or renders one stored proposal in
+  // full from the executor's proposal store. Approves nothing.
+  rpc ListPendingBaselines(ListPendingBaselinesRequest) returns (ListPendingBaselinesResponse);
+
+  // Role: server, admin. Browser approval: relays a fresh user-verified
+  // assertion over the challenge ProposeBaseline returned. The executor
+  // approves the stored proposal that challenge is bound to, only if its
+  // approved digest is still the bound previous digest and the difference
+  // touches no critical-class entry; it never takes a digest from the
+  // request. Never an initial proposal.
+  rpc CommitBaselineProposal(CommitBaselineProposalRequest) returns (CommitBaselineProposalResponse);
+
+  // Role: admin only; there is no server or browser path.
+  // `nebula integrity approve [--initial] <host> <digest>`: approves the
+  // stored proposal with this digest after the CLI rendered it and the
+  // admin confirmed on the terminal. The digest only selects a stored
+  // proposal; the executor refuses an unknown digest, a stale previous
+  // digest, `initial` while it holds an approved digest and its absence
+  // while it holds none. The only approval path for critical-class
+  // entries and for the initial baseline.
+  rpc ApproveBaselineCLI(ApproveBaselineCLIRequest) returns (ApproveBaselineCLIResponse);
 }
 
 enum RiskClass {
@@ -4498,7 +4538,11 @@ message BaselineListEntry {
   int64 mtime = 8;
   int64 ctime = 9;
   BaselineHashKind hash_kind = 10;
-  bool hash_secret = 11;
+  // The path is a named secret-bearing path of ADR 0015 D6 (fixed path
+  // list, fimscan.SecretPath): its hash is keyed and only "content
+  // changed" is shown. A classification of the path, no secret material
+  // (renamed from hash_secret; same field number and type).
+  bool secret_bearing_path = 11;
   // 32 bytes when hash_kind is not NONE, empty otherwise.
   bytes hash_sum = 12;
   // Symlink target; empty for every other type.
@@ -4545,4 +4589,118 @@ message BaselineTamperFinding {
   int64 first_seen_unix = 4;
   int64 last_seen_unix = 5;
   int64 count = 6;
+}
+
+// I2 baseline proposal and approval (ADR 0015 D7, IG-06).
+
+message ProposeBaselineRequest {
+  // canonical host_id.
+  string host_id = 1;
+  // Paths to take into or drop from the approved list, raw bytes as in
+  // BaselineListEntry.path. Whether a path is added, changed or removed,
+  // and with which values, the executor decides from its own retained
+  // run. Empty exactly when initial is set.
+  repeated bytes paths = 2;
+  // The first baseline of a host: the whole retained complete run; named
+  // paths are refused. Refused while the executor holds an approved digest.
+  bool initial = 3;
+}
+
+message ProposeBaselineResponse {
+  BaselineProposal proposal = 1;
+  // WebAuthn challenge of domain `nebula-fim-baseline-v1`, bound to the
+  // host ID, the previous and the new digest. Empty when the proposal is
+  // cli_only.
+  bytes challenge = 2;
+  int64 challenge_expiry_unix = 3;
+  // CredentialRequestOptions JSON over the challenge; empty without one.
+  bytes request_options_json = 4;
+}
+
+// How an entry of a proposal differs from the approved baseline.
+enum BaselineChange {
+  BASELINE_CHANGE_UNSPECIFIED = 0;
+  BASELINE_CHANGE_ADDED = 1;
+  BASELINE_CHANGE_CHANGED = 2;
+  BASELINE_CHANGE_REMOVED = 3;
+}
+
+// One entry in which a stored proposal differs from the baseline it was
+// built on, with the values the executor stored with the proposal.
+message BaselineProposalEntry {
+  bytes path = 1;
+  BaselineChange change = 2;
+  // From the digest-checked approved list; absent when added.
+  BaselineListEntry old_record = 3;
+  // From the executor's retained run; absent when removed.
+  BaselineListEntry new_record = 4;
+  // Classified by the executor from its own data (ADR 0015 D7, D9).
+  bool critical_class = 5;
+}
+
+// A stored proposal, rendered from the executor's proposal store.
+message BaselineProposal {
+  // canonical host_id.
+  string host_id = 1;
+  // Lowercase hex digest of the proposed list, computed by the executor.
+  string proposal_digest = 2;
+  bool initial = 3;
+  // Execution ID of the retained complete run the values come from.
+  string run_id = 4;
+  int64 created_unix = 5;
+  int64 expiry_unix = 6;
+  // The difference adds, changes or removes a critical-class entry, or
+  // the proposal is initial: only ApproveBaselineCLI approves it.
+  bool cli_only = 7;
+  // Entries of the proposed list, and how many of them are critical-class.
+  uint32 entry_count = 8;
+  uint32 critical_class_entry_count = 9;
+  // Every difference entry; for an initial proposal every critical-class
+  // entry (as added), the others are only counted. Empty in a listing.
+  repeated BaselineProposalEntry entries = 10;
+}
+
+message ListPendingBaselinesRequest {
+  // canonical host_id.
+  string host_id = 1;
+  // Empty: list the host's stored proposals without entries. Otherwise
+  // render the stored proposal with this digest in full. Selects only;
+  // approves nothing.
+  string proposal_digest = 2;
+}
+
+// Fails with ResourceExhausted above the executor's response bound; no
+// proposal is silently truncated.
+message ListPendingBaselinesResponse {
+  repeated BaselineProposal proposals = 1;
+}
+
+message CommitBaselineProposalRequest {
+  // canonical host_id.
+  string host_id = 1;
+  // UTF-8 WebAuthn assertion JSON, 1..16 KiB. Verified by the executor
+  // against the challenge it issued for the host's stored proposal.
+  bytes assertion_json = 2;
+}
+
+message CommitBaselineProposalResponse {
+  // canonical host_id.
+  string host_id = 1;
+}
+
+message ApproveBaselineCLIRequest {
+  // canonical host_id.
+  string host_id = 1;
+  // Lowercase hex digest of a stored proposal, as rendered by
+  // ListPendingBaselines; selects it and is never stored from here.
+  string proposal_digest = 2;
+  // `--initial`.
+  bool initial = 3;
+}
+
+message ApproveBaselineCLIResponse {
+  // canonical host_id.
+  string host_id = 1;
+  // The digest the executor now holds as approved for the host.
+  string digest = 2;
 }
