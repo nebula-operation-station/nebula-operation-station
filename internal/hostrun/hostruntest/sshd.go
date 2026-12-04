@@ -46,9 +46,26 @@ func Start(t *testing.T, authorized ssh.PublicKey) *Server {
 	return s
 }
 
+// StartWithKeyExchanges is Start with the server offering only the given
+// key exchange algorithms, for negotiation tests.
+func StartWithKeyExchanges(t *testing.T, authorized ssh.PublicKey, kex []string) *Server {
+	t.Helper()
+	s, stop, err := serve(authorized, kex)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	return s
+}
+
 // Serve starts a server on a loopback port; stop ends it. For test
 // programs that have no testing.T (the browser harness).
 func Serve(authorized ssh.PublicKey) (*Server, func(), error) {
+	return serve(authorized, nil)
+}
+
+// serve starts the server; a nil kex keeps the x/crypto defaults.
+func serve(authorized ssh.PublicKey, kex []string) (*Server, func(), error) {
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, nil, err
@@ -63,6 +80,7 @@ func Serve(authorized ssh.PublicKey) (*Server, func(), error) {
 		}
 		return nil, errors.New("denied")
 	}}
+	cfg.KeyExchanges = kex
 	cfg.AddHostKey(hk)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
