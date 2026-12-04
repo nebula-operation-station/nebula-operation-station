@@ -31,7 +31,9 @@ const (
 
 const integrityUsage = "usage: nebula integrity verify --offline RELEASE-DIR --root MOUNT --version X.Y.Z --flavour FLAVOUR\n" +
 	"       nebula integrity status\n" +
-	"       nebula integrity ack FINDING"
+	"       nebula integrity ack FINDING\n" +
+	"       nebula integrity pending HOST [DIGEST]\n" +
+	"       nebula integrity approve [--initial] HOST DIGEST"
 
 // offlineConfig is one offline check. The version and flavour come from
 // the admin, never from the checked installation (ADR 0015 D2).

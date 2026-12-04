@@ -30,6 +30,8 @@ func integrityExecutorCmd(ctx context.Context, c pb.ExecutorServiceClient, args 
 		return integrityStatus(ctx, c, out)
 	case len(args) == 2 && args[0] == "ack":
 		return integrityAck(ctx, c, args[1], in, out)
+	case len(args) > 0 && (args[0] == "pending" || args[0] == "approve"):
+		return integrityBaselineCmd(ctx, c, args, in, out)
 	default:
 		return errors.New(integrityUsage)
 	}
