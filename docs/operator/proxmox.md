@@ -188,7 +188,7 @@ and each one only on exactly the target you registered there
 
 | Privilege | Only on |
 | --- | --- |
-| `VM.Clone` | `/pool/<template pool>` |
+| `VM.Clone` | `/pool/<template pool>`, and as PVE propagates it `/vms/<vmid>` of each guest in that pool |
 | `VM.Allocate`, `VM.Config.Disk`, `VM.Config.CPU`, `VM.Config.Memory`, `VM.Config.Network`, `VM.Config.Cloudinit` | `/vms/<vmid>` for each VMID in the enabled range |
 | `Datastore.AllocateSpace` | `/storage/<id>` for each target storage |
 | `SDN.Use` | `/sdn/zones/localnetwork/<bridge>` for a Linux bridge, `/sdn/zones/<zone>/<vnet>` for an SDN VNet |
@@ -207,8 +207,8 @@ pveum role add NOSGuestVM      --privs "VM.Allocate VM.Config.Disk VM.Config.CPU
 pveum role add NOSGuestStorage --privs "Datastore.AllocateSpace"
 pveum role add NOSGuestBridge  --privs "SDN.Use"
 
-pveum acl modify /pool/nos-templates --users nos-action@pve --roles NOSGuestClone --propagate 0
-pveum acl modify /pool/nos-templates --tokens 'nos-action@pve!nosaction1' --roles NOSGuestClone --propagate 0
+pveum acl modify /pool/nos-templates --users nos-action@pve --roles NOSGuestClone
+pveum acl modify /pool/nos-templates --tokens 'nos-action@pve!nosaction1' --roles NOSGuestClone
 for vmid in $(seq 9100 9109); do
   pveum acl modify /vms/$vmid --users nos-action@pve --roles NOSGuestVM
   pveum acl modify /vms/$vmid --tokens 'nos-action@pve!nosaction1' --roles NOSGuestVM
@@ -220,10 +220,20 @@ pveum acl modify /sdn/zones/localnetwork/vmbr0 --tokens 'nos-action@pve!nosactio
 ```
 
 For an SDN VNet use its path instead, for example
-`/sdn/zones/zone1/vnet1`. `--propagate 0` on the pool and the bridge keeps the
-privilege off the pool members and the bridge's VLAN paths. Pool membership
-never widens what the executor accepts: a `/vms/<vmid>` outside the range is
-refused even if the guest is in the template pool. Never grant these roles on
+`/sdn/zones/zone1/vnet1`. `--propagate 0` on the bridge keeps the privilege
+off its VLAN paths. The pool ACL is propagated (the default; previously this
+guide set `--propagate 0` there too): PVE checks `VM.Clone` on
+`/vms/<template vmid>` and reaches it only through the pool, so the token's
+effective permissions then also list `VM.Clone` on `/vms/<vmid>` of every
+guest in the pool. The executor accepts `VM.Clone` there only for guests that
+PVE reports as members of the registered template pool, read with the read
+token (`GET /pools/<pool>`, covered by its `Pool.Audit` on `/pool`); if that
+list cannot be read, the token is refused. Keep only templates in the
+template pool, and no storage: a storage member would also get `VM.Clone`
+listed on `/storage/<id>`, which the executor refuses. Pool membership never
+widens the other privileges: `VM.Config.*` or `VM.Allocate` on a template, or
+on any `/vms/<vmid>` outside the range, is refused even if the guest is in the
+template pool. Never grant these roles on
 `/`, `/vms`, `/pool`, `/storage` or `/sdn`. Whether every supported PVE minor
 version checks exactly these privileges for a clone is still to be verified
 ([spec 06](../spec/06-credentials.md#v23-06-04)).
