@@ -138,6 +138,36 @@ NS-04 only if Q11 says yes.
 NS-15, NS-16) comes **after the vulnerability agent (va01–va08)**.
 (Previously: release placement per Q10.)
 
+## NS-12 state (2026-12-04, branch `agent/ns12-panos-log-reads`)
+
+Built: the two reads as `NetDeviceRead` values and schedgrant read names
+(`panos_log_traffic_hourly`, `panos_log_threat_hourly`) with `hour_unix`
+as the only extra request field; the fixed query, job poll and allowlist
+parser (`internal/panapi/logs.go`); the aggregate contract and limits
+(`internal/netdevcontract/fwlog.go`); aggregation with the byte budget and
+the read path with its own log key (`internal/executor/netdev_log*.go`,
+vault entry `netdev-<scope>-lc`, envelope purpose `l`). Named budgets:
+`FWLogPollInterval` = 2 s, `MaxFWLogPollsPerCall` = 240,
+`FWLogCallBudget` = 12 min.
+
+Open (outside the ticket's paths, follow-up needed before the collector
+schedules the reads, NS-13):
+
+- **Setting the log key.** No admin RPC or CLI stores or rotates the log
+  key yet (`internal/executor/netdev_admin.go`, `cmd/nebula/`); until one
+  exists every log read fails closed with "log credential unavailable".
+- **Lease binding of the log key version** (spec 07 v31-07-01): the lease
+  target binds only the configuration read key's version
+  (`permit.NetDeviceTarget.CredentialVersion`, protected `internal/permit/`).
+  The executor discards a call whose log key changed during it, but a
+  rotation between calls does not revoke the lease.
+- **Per-page request budget**: the lease is charged one run per call, not
+  one per log job (`internal/executor/netdev_grant.go`).
+- **NS-03 verify**: field names (`tid`, `threatid`, `repeatcnt`), the
+  `skip` paging parameter, the device time zone of `time_generated`, the
+  action sets, and whether a full 5,000-record page stays inside the ND-09
+  element limit of 500,000 (a real PAN-OS entry has about 100 elements).
+
 ## Follow-up items (not phase 1, no ticket)
 
 - **NetBird VPS auth-failure logs (open).** Fail2Ban and Caddy
