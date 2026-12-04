@@ -949,7 +949,8 @@ func (a *NetDevAdmin) Unblock(_ context.Context, id, confirm string) (executordb
 
 // Remove removes a device in the mandated order (ADR 0010 D2, as for PVE
 // remotes): block, revoke dependent grants, delete the device's vault
-// entries, tombstone the id. A locked vault refuses before any side
+// entries (read credential, log key, baseline, digest and fingerprint
+// keys; a missing entry is not an error), tombstone the id. A locked vault refuses before any side
 // effect; a failed step stops there with the device blocked, and a retry
 // resumes (vault entries already deleted are skipped).
 func (a *NetDevAdmin) Remove(_ context.Context, id, confirm string) (executordb.NetDevice, error) {
@@ -971,7 +972,7 @@ func (a *NetDevAdmin) Remove(_ context.Context, id, confirm string) (executordb.
 	if err := a.revoke(id, "network device removed"); err != nil {
 		return executordb.NetDevice{}, err
 	}
-	for _, ref := range []string{netDevReadCredRef(dev), netDevBaselineRef(dev.ID), dev.DigestKeyRef, dev.FingerprintKeyRef} {
+	for _, ref := range []string{netDevReadCredRef(dev), netDevLogCredRef(dev), netDevBaselineRef(dev.ID), dev.DigestKeyRef, dev.FingerprintKeyRef} {
 		if err := a.Vault.Delete(ref); err != nil && !errors.Is(err, vault.ErrNotFound) {
 			return executordb.NetDevice{}, fmt.Errorf("remove network device %s: delete vault entry: %w", id, err)
 		}
