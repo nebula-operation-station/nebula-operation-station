@@ -46,9 +46,27 @@ func Start(t *testing.T, authorized ssh.PublicKey) *Server {
 	return s
 }
 
+// StartWithConfig is Start with configure applied to the server's
+// ssh.ServerConfig before it listens, e.g. to restrict algorithms in
+// negotiation tests. Algorithm choices stay in the calling _test.go file.
+func StartWithConfig(t *testing.T, authorized ssh.PublicKey, configure func(*ssh.ServerConfig)) *Server {
+	t.Helper()
+	s, stop, err := serve(authorized, configure)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(stop)
+	return s
+}
+
 // Serve starts a server on a loopback port; stop ends it. For test
 // programs that have no testing.T (the browser harness).
 func Serve(authorized ssh.PublicKey) (*Server, func(), error) {
+	return serve(authorized, nil)
+}
+
+// serve starts the server; a nil configure keeps the x/crypto defaults.
+func serve(authorized ssh.PublicKey, configure func(*ssh.ServerConfig)) (*Server, func(), error) {
 	_, priv, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		return nil, nil, err
@@ -63,6 +81,9 @@ func Serve(authorized ssh.PublicKey) (*Server, func(), error) {
 		}
 		return nil, errors.New("denied")
 	}}
+	if configure != nil {
+		configure(cfg)
+	}
 	cfg.AddHostKey(hk)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
