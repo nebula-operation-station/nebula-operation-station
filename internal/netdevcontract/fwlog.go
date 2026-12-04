@@ -18,7 +18,9 @@ import (
 // server applies again before storing it.
 
 // Firewall log limits. Values marked *spec choice* in spec 09 are fixed
-// there; FWLogPageRecords is the PAN-OS nlogs maximum (*verify* in NS-03).
+// there; FWLogPageRecords is the nlogs value, below the PAN-OS nlogs
+// maximum of 5,000 (*verify* in NS-03) so that a full page fits the ND-09
+// XML element limit.
 const (
 	// MaxFWLogKeysPerHour bounds the aggregate keys kept per device, log
 	// type and hour. Over it the top keys by sessions are kept and the hour
@@ -28,8 +30,24 @@ const (
 	// hour.
 	MaxFWLogPagesPerHour = 20
 	// FWLogPageRecords is the nlogs value of every page: the most records
-	// one log job returns.
-	FWLogPageRecords = 5000
+	// one log job returns. It is chosen so that a full page stays well
+	// inside the ND-09 response limit of MaxXMLElements = 500,000 elements:
+	// a real PAN-OS traffic or threat entry has about 100 to 130 child
+	// elements; we assume at most FWLogMaxEntryElements = 180 (room for
+	// future fields) and keep a reserve factor of 2, so
+	// 500,000 / (180 × 2) = 1,388, rounded down to 1,250. A full page is
+	// then at most 1,250 × 180 = 225,000 elements plus a few envelope
+	// elements, 45 % of the limit (and about 25 % with real 130-element
+	// entries). Spec 09 allows nlogs up to 5,000; the smaller page lowers
+	// the records per hour to MaxFWLogPagesPerHour × 1,250 = 25,000, still
+	// above MaxFWLogKeysPerHour so that key_cap stays reachable, and a
+	// busier hour is marked incomplete (nlogs_cap) instead of failing with
+	// xml_limit.
+	FWLogPageRecords = 1250
+	// FWLogMaxEntryElements is the assumed upper bound of XML elements in
+	// one PAN-OS log entry (including the entry element) that
+	// FWLogPageRecords is sized against.
+	FWLogMaxEntryElements = 180
 	// MaxFWLogWorkingKeys bounds the distinct keys one call holds before
 	// the top-by-sessions selection: one key per record at most.
 	MaxFWLogWorkingKeys = MaxFWLogPagesPerHour * FWLogPageRecords

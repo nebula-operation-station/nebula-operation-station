@@ -83,7 +83,7 @@ func TestLogQueryRequestIsFixed(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := url.Values{
-		"type": {"log"}, "log-type": {"traffic"}, "nlogs": {"5000"}, "skip": {"15000"}, "dir": {"forward"},
+		"type": {"log"}, "log-type": {"traffic"}, "nlogs": {"1250"}, "skip": {"3750"}, "dir": {"forward"},
 		"query": {"(time_generated geq '2026/12/04 10:00:00') and (time_generated leq '2026/12/04 10:59:59')"},
 	}
 	if fmt.Sprint(got) != fmt.Sprint(want) {
@@ -364,6 +364,46 @@ func TestParseLogPageRefusesHostileReplies(t *testing.T) {
 			}
 			if err != nil && strings.Contains(err.Error(), "LEAK") {
 				t.Fatal("device text in error")
+			}
+		})
+	}
+}
+
+// TestFullLogPageOfRealisticEntriesStaysUnderXMLLimit sends a full page of
+// FWLogPageRecords entries, each padded to FWLogMaxEntryElements elements
+// like a real PAN-OS entry with all its non-allowlisted fields, through
+// the ND-09 checks and the parser: it must parse, not fail with xml_limit.
+func TestFullLogPageOfRealisticEntriesStaysUnderXMLLimit(t *testing.T) {
+	for _, typ := range []netdevcontract.FWLogType{netdevcontract.FWLogTraffic, netdevcontract.FWLogThreat} {
+		t.Run(string(typ), func(t *testing.T) {
+			fields := trafficFields()
+			if typ == netdevcontract.FWLogThreat {
+				fields = threatFields()
+			}
+			for i := len(fields); i < netdevcontract.FWLogMaxEntryElements-1; i++ { // -1: the entry element
+				fields = append(fields, [2]string{fmt.Sprintf("extra_field_%03d", i), "0x8000000000000000"})
+			}
+			entry := entryXML(fields)
+			if n := strings.Count(entry, "</"); n != netdevcontract.FWLogMaxEntryElements {
+				t.Fatalf("entry has %d elements, want %d", n, netdevcontract.FWLogMaxEntryElements)
+			}
+			entries := make([]string, netdevcontract.FWLogPageRecords)
+			for i := range entries {
+				entries[i] = entry
+			}
+			body := logReply(logTestJobID, "FIN", entries...)
+			if elems := strings.Count(string(body), "</") + strings.Count(string(body), "/>"); 2*elems > MaxXMLElements {
+				t.Fatalf("full page has %d elements, more than half of %d", elems, MaxXMLElements)
+			}
+			if err := checkResponse(body); err != nil {
+				t.Fatalf("ND-09 check refused a full page: %v", err)
+			}
+			page, err := ParseLogPage(body, typ, logTestJobID, logTestHour)
+			if err != nil {
+				t.Fatalf("full page refused: %v", err)
+			}
+			if page.Seen != netdevcontract.FWLogPageRecords || len(page.Records) != netdevcontract.FWLogPageRecords {
+				t.Fatalf("seen %d, kept %d, want %d", page.Seen, len(page.Records), netdevcontract.FWLogPageRecords)
 			}
 		})
 	}

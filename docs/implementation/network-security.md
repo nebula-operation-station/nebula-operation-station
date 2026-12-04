@@ -165,8 +165,13 @@ schedules the reads, NS-13):
   one per log job (`internal/executor/netdev_grant.go`).
 - **NS-03 verify**: field names (`tid`, `threatid`, `repeatcnt`), the
   `skip` paging parameter, the device time zone of `time_generated`, the
-  action sets, and whether a full 5,000-record page stays inside the ND-09
-  element limit of 500,000 (a real PAN-OS entry has about 100 elements).
+  action sets, and the real element count of a log entry. The page size
+  is `FWLogPageRecords` = 1,250 (previously 5,000, which at about 100
+  elements per entry would hit the ND-09 element limit of 500,000): sized
+  for at most `FWLogMaxEntryElements` = 180 elements per entry with a
+  reserve factor of 2, so a full page uses at most 45 % of the limit. An
+  hour is read up to 20 × 1,250 = 25,000 records (spec 09 allows up to
+  100,000); a busier hour is incomplete with `nlogs_cap`.
 
 ## Follow-up items (not phase 1, no ticket)
 

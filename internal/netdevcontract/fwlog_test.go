@@ -185,9 +185,30 @@ func TestFWLogActionSetsAreSortedAndClosed(t *testing.T) {
 }
 
 func TestFWLogLimitsMatchSpec(t *testing.T) {
-	if MaxFWLogKeysPerHour != 20000 || MaxFWLogPagesPerHour != 20 || MaxFWLogWorkingKeys != 100000 ||
+	// MaxFWLogWorkingKeys is MaxFWLogPagesPerHour × nlogs (spec 09); with
+	// nlogs at its spec maximum of 5,000 that is 100,000, with the smaller
+	// page sized for ND-09 it is less.
+	if MaxFWLogKeysPerHour != 20000 || MaxFWLogPagesPerHour != 20 ||
+		MaxFWLogWorkingKeys != MaxFWLogPagesPerHour*FWLogPageRecords || MaxFWLogWorkingKeys > 100000 ||
 		MaxFWLogWorkingBytes != 64<<20 || FWLogKeyChargeBytes != 256 || FWLogValueChargeBytes != 64 ||
-		MaxFWLogAttrValues != 8 || FWLogPageRecords > 5000 {
+		MaxFWLogAttrValues != 8 || FWLogPageRecords > 5000 || FWLogPageRecords < 1 {
 		t.Fatal("firewall log limits differ from spec 09 v31-09-01/v31-09-03")
+	}
+	if MaxFWLogWorkingKeys <= MaxFWLogKeysPerHour {
+		t.Fatal("pages × nlogs does not exceed MaxFWLogKeysPerHour: key_cap would be unreachable")
+	}
+}
+
+// TestFWLogFullPageFitsXMLElementLimit checks the sizing of
+// FWLogPageRecords: a full page of entries with FWLogMaxEntryElements
+// elements each, plus the reply envelope, uses at most half of the ND-09
+// element limit.
+func TestFWLogFullPageFitsXMLElementLimit(t *testing.T) {
+	const envelope = 16 // response, result, job and its children, log, logs
+	if FWLogMaxEntryElements < 130 {
+		t.Fatalf("assumed entry size %d is below a real PAN-OS entry (about 100 to 130 elements)", FWLogMaxEntryElements)
+	}
+	if full := FWLogPageRecords*FWLogMaxEntryElements + envelope; 2*full > MaxXMLElements {
+		t.Fatalf("full log page has %d elements, more than half of MaxXMLElements %d", full, MaxXMLElements)
 	}
 }

@@ -203,7 +203,7 @@ func TestReadNetDevicePANOSLogTrafficReturnsMinimisedAggregates(t *testing.T) {
 			}
 		}
 	}
-	if reqs[0].form.Get("log-type") != "traffic" || reqs[0].form.Get("skip") != "0" || reqs[0].form.Get("nlogs") != "5000" ||
+	if reqs[0].form.Get("log-type") != "traffic" || reqs[0].form.Get("skip") != "0" || reqs[0].form.Get("nlogs") != strconv.Itoa(netdevcontract.FWLogPageRecords) ||
 		!strings.Contains(reqs[0].form.Get("query"), e.hour.Format("2006/01/02 15:04:05")) {
 		t.Fatalf("query %v", reqs[0].form)
 	}
@@ -328,12 +328,13 @@ func TestReadNetDevicePANOSLogNeedsLeaseNamingIt(t *testing.T) {
 	}
 }
 
-// TestReadNetDevicePANOSLogPagesAndKeyCap: an hour of more than 5,000
-// records is read in executor-built pages and reaches the key cap; the
+// TestReadNetDevicePANOSLogPagesAndKeyCap: an hour of more than one page
+// of records is read in executor-built pages and reaches the key cap; the
 // hour is incomplete with key_cap and the dropped count.
 func TestReadNetDevicePANOSLogPagesAndKeyCap(t *testing.T) {
 	e := newFWLogEnv(t)
 	n := netdevcontract.MaxFWLogKeysPerHour + 1500
+	pages := (n + netdevcontract.FWLogPageRecords - 1) / netdevcontract.FWLogPageRecords
 	for p := 0; p*netdevcontract.FWLogPageRecords < n; p++ {
 		var page []string
 		for i := p * netdevcontract.FWLogPageRecords; i < min(n, (p+1)*netdevcontract.FWLogPageRecords); i++ {
@@ -347,10 +348,14 @@ func TestReadNetDevicePANOSLogPagesAndKeyCap(t *testing.T) {
 	}
 	h := got.GetPanosLogTrafficHourly()
 	if !got.Incomplete || !slices.Equal(reasonsOf(h), []pb.NetDevFWLogReason{pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_KEY_CAP}) ||
-		h.DroppedKeys != 1500 || len(h.Traffic) != netdevcontract.MaxFWLogKeysPerHour || h.PagesRead != 5 || h.RecordsRead != uint64(n) {
+		h.DroppedKeys != 1500 || len(h.Traffic) != netdevcontract.MaxFWLogKeysPerHour || h.PagesRead != uint32(pages) || h.RecordsRead != uint64(n) {
 		t.Fatalf("reasons %v dropped %d kept %d pages %d records %d", h.Reasons, h.DroppedKeys, len(h.Traffic), h.PagesRead, h.RecordsRead)
 	}
-	if want := []string{"0", "5000", "10000", "15000", "20000"}; !slices.Equal(e.fw.enqueued, want) {
+	var want []string
+	for p := range pages {
+		want = append(want, strconv.Itoa(p*netdevcontract.FWLogPageRecords))
+	}
+	if !slices.Equal(e.fw.enqueued, want) {
 		t.Fatalf("skips %v", e.fw.enqueued)
 	}
 }
@@ -493,8 +498,8 @@ func TestCollectFWLogHourMemoryCapStopsReading(t *testing.T) {
 	run := func() (fwlogOutcome, netdevcontract.FWLogHour, int) {
 		calls := 0
 		agg := newFWLogAggregator(netdevcontract.FWLogTraffic)
-		// Room for 6,000 keys of 4 short values: the cap hits on page 2.
-		agg.budget = 6000 * (netdevcontract.FWLogKeyChargeBytes + 4*(netdevcontract.FWLogValueChargeBytes+10))
+		// Room for 1.2 pages of keys of 4 short values: the cap hits on page 2.
+		agg.budget = netdevcontract.FWLogPageRecords * 6 / 5 * (netdevcontract.FWLogKeyChargeBytes + 4*(netdevcontract.FWLogValueChargeBytes+10))
 		o, err := collectFWLogHour(context.Background(), context.Background(), fakeFWLogDo(t, func(p int) []string {
 			out := make([]string, len(full))
 			for i := range full {
@@ -512,7 +517,7 @@ func TestCollectFWLogHourMemoryCapStopsReading(t *testing.T) {
 	}
 	o, h, calls := run()
 	if !slices.Equal(o.reasons, []netdevcontract.FWLogReason{netdevcontract.FWLogReasonMemoryCap}) || o.pages != 2 ||
-		o.stopPageRecords != netdevcontract.FWLogPageRecords || calls != 4 || len(h.Traffic) == 0 || len(h.Traffic) >= 10000 {
+		o.stopPageRecords != netdevcontract.FWLogPageRecords || calls != 4 || len(h.Traffic) == 0 || len(h.Traffic) >= 2*netdevcontract.FWLogPageRecords {
 		t.Fatalf("%+v calls %d kept %d", o, calls, len(h.Traffic))
 	}
 	if err := netdevcontract.ValidateFWLogHour(h); err != nil {

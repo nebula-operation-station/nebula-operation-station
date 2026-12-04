@@ -103,13 +103,13 @@ func TestFWLogAggregateRefusesForeignRecords(t *testing.T) {
 	}
 }
 
-// TestFWLogKeyCapKeepsTopBySessions: an hour of more than 5,000 records
-// (several pages) reaches the key cap; every distinct key is kept until the
+// TestFWLogKeyCapKeepsTopBySessions: an hour of more than one page of
+// records (several pages) reaches the key cap; every distinct key is kept until the
 // end, so a key that is small early and large overall is kept, and ties
 // are broken by the canonical key order.
 func TestFWLogKeyCapKeepsTopBySessions(t *testing.T) {
 	a := newFWLogAggregator(netdevcontract.FWLogTraffic)
-	n := netdevcontract.MaxFWLogKeysPerHour + 5000
+	n := netdevcontract.MaxFWLogKeysPerHour + netdevcontract.FWLogPageRecords
 	late := n + 1 // the key that grows late
 	r := trafficRecord(late)
 	if !a.add(r) {
