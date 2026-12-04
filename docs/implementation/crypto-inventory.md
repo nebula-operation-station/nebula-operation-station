@@ -143,7 +143,7 @@ signature over that challenge is the WebAuthn assertion below.
 
 | Location | Purpose | Algorithms and parameters | Kind | PQ today | Peer |
 |---|---|---|---|---|---|
-| `internal/events/events.go` (verifiers: `cmd/nebula/events.go`, `internal/web/ui/history.go`, executor) | Executor event chain | Ed25519 over `Hash` = SHA-256(PrevHash ‖ Body), Body RFC 8785 JSON; key = 32-byte seed file in the executor data directory; key history as `Key{FirstSeq, PublicKey}` (each key covers events from its `FirstSeq`) | Signature | classical | NOS |
+| `internal/events/events.go` (verifiers: `cmd/nebula/events.go`, `internal/web/ui/history.go`, executor) | Executor event chain | Algorithm-agile (identifier `alg` on key and record), today `ed25519` only (spec [03 v32-03-01](../spec/03-processes-and-data.md#v32-03-01), designfragen #10, 2026-12-04; previously: Ed25519 implied, no identifier; the code does not carry `alg` yet). Ed25519 over `Hash` = SHA-256(PrevHash ‖ Body), Body RFC 8785 JSON; key = 32-byte seed file in the executor data directory; key history as `Key{FirstSeq, PublicKey}` (each key covers events from its `FirstSeq`) | Signature | classical | NOS |
 | `internal/release/` with `internal/sshsig/sshsig.go` (`VerifySecurityKey`) | Release manifest, root rotation, built-in bundle, image catalog (`catalog.go`, `image-catalog.json.sig`) | SSHSIG, namespace `nebula-release`, key type `sk-ssh-ed25519@openssh.com` (FIDO/YubiKey) bound to application `ssh:`, user presence required; message hash SHA-256 or SHA-512; anchors compiled in (`rootkeys.txt`), at most 4 active roots | Signature | classical | NOS (project release roots) |
 | `internal/sshsig/sshsig.go` (`Verify`), `internal/executor/modules.go`, `internal/executordb` `trusted_signers`, `cmd/nebula/signer.go` | Module signatures | SSHSIG, namespace `nebula-module`, signature over the lock JSON; only `ssh-ed25519` keys; signers stored by OpenSSH SHA-256 fingerprint | Signature | classical | Operator (trusts third-party authors) |
 | `internal/webauthnreg/webauthnreg.go` | WebAuthn registration | `pubKeyCredParams`: ES256 (ECDSA P-256, SHA-256), EdDSA (Ed25519), RS256 (RSASSA-PKCS1-v1_5, SHA-256), via go-webauthn; `checkPublicKey` rejects other keys: EC2 only P-256, OKP only Ed25519, RSA ≥ 2048 bit with exponent > 1 | Signature | classical | Operator (authenticator) |
@@ -172,11 +172,13 @@ whose key exchange decides its exposure.
 ## Signature formats and algorithm agility
 
 What each signature format NOS defines or consumes says about its
-algorithm. This records the state only; the decision is designfragen #10.
+algorithm. This records the state only; the decision is designfragen #10
+(decided 2026-12-04, option A, for the executor events first: see the
+`events.Record` row; previously: open).
 
 | Format | Carries an algorithm identifier? |
 |---|---|
-| `events.Record` (`Seq`, `Body`, `PrevHash`, `Hash`, `Sig`) | No. `Sig` is bare Ed25519; `Key{FirstSeq, PublicKey}` is a bare 32-byte key. The algorithm is implied by the code. A different algorithm would need a format change. |
+| `events.Record` (`Seq`, `Body`, `PrevHash`, `Hash`, `Sig`) | No. `Sig` is bare Ed25519; `Key{FirstSeq, PublicKey}` is a bare 32-byte key. The algorithm is implied by the code. Decided (spec [03 v32-03-01](../spec/03-processes-and-data.md#v32-03-01); previously: "a different algorithm would need a format change"): key and record gain `alg`, today only `ed25519`, missing = `ed25519`, outside the signed body so existing chains stay valid; an unknown identifier is a verification error. Not implemented yet. |
 | SSHSIG (releases, modules) | Yes, through the SSH key type in the signature blob (`sk-ssh-ed25519@openssh.com`, `ssh-ed25519`) and the `HashAlg` field (`sha256`/`sha512`). NOS restricts the key type in code (`ErrKeyType`). |
 | WebAuthn assertions | Yes: the COSE key stores its `alg`; registration negotiates from the list in `webauthnreg`. |
 | OpenPGP (CSAF) | Yes: public key algorithm and hash in the packets. |
