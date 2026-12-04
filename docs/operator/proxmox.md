@@ -47,7 +47,7 @@ before anything is spooled.
 | PVE pages and the PVE part of the inventory chart | Available | `/pve`, `/pve/<id>`, `/inventory/chart` |
 | Read leases and live values | Available | `/leases`, `/pve/<id>` |
 | Deploy profiles (saved presets; nothing is deployed from them today) | Available | `/deploy` |
-| Image preparation and guest provisioning | **Available, with a gap:** prepare a template on the Images page, then provision from the wizard; cloning may need a token privilege the action token can lack | [Guest provisioning](#guest-provisioning) |
+| Image preparation and guest provisioning | **Available, with a gap:** prepare a template on the Images page, then provision from the wizard; cloning needs the per-remote [guest provisioning profile](#enabling-the-guest-provisioning-profile) (off by default) | [Guest provisioning](#guest-provisioning) |
 | Guest power: start, graceful shutdown, hard stop | **Available:** Power section on the inventory chart; each action is proposed, then approved on its proposal page | `/inventory/chart` (Power section), `/pve/guests/power/<digest>` (proposal) |
 | Guest snapshots: create, delete, rollback | **Available:** each action is proposed, then approved on its proposal page | `/pve/guests/snapshots` |
 | Guest backup, intra-cluster migration, node reboot | **Not available:** executor code only, no RPC, page or CLI command | none |
@@ -176,6 +176,57 @@ pveum acl modify /vms/101 --tokens 'nos-action@pve!nosaction1' --roles NOSAction
 Add one `/vms/<vmid>` entry per guest you want to be able to operate later.
 No console, guest exec, guest file access, permission administration,
 storage deletion or HA-configuration privileges belong to either token.
+
+### Guest provisioning profile (optional, off by default)
+
+Cloning a guest from a prepared template needs more than `VM.PowerMgmt`. The
+executor accepts these extra privileges on the action token only after you
+enable the guest provisioning profile for the remote on the executor host
+(see [Enabling the guest provisioning profile](#enabling-the-guest-provisioning-profile)),
+and each one only on exactly the target you registered there
+([spec 06](../spec/06-credentials.md#v33-06-01)):
+
+| Privilege | Only on |
+| --- | --- |
+| `VM.Clone` | `/pool/<template pool>` |
+| `VM.Allocate`, `VM.Config.Disk`, `VM.Config.CPU`, `VM.Config.Memory`, `VM.Config.Network`, `VM.Config.Cloudinit` | `/vms/<vmid>` for each VMID in the enabled range |
+| `Datastore.AllocateSpace` | `/storage/<id>` for each target storage |
+| `SDN.Use` | `/sdn/zones/localnetwork/<bridge>` for a Linux bridge, `/sdn/zones/<zone>/<vnet>` for an SDN VNet |
+
+Any of these privileges on another path (for example `/vms`, `/pool`,
+`/storage`, a whole zone, a VLAN path under a bridge, or a VMID outside the
+range), and any privilege not in the table, makes the executor refuse the
+token. Without the opt-in every privilege of the table refuses it. Create one
+role per target class and grant it on exactly those paths, to both the user
+and the token (the example uses the template pool `nos-templates`, the VMIDs
+9100 to 9109, the storage `local-lvm` and the bridge `vmbr0`):
+
+```sh
+pveum role add NOSGuestClone   --privs "VM.Clone"
+pveum role add NOSGuestVM      --privs "VM.Allocate VM.Config.Disk VM.Config.CPU VM.Config.Memory VM.Config.Network VM.Config.Cloudinit"
+pveum role add NOSGuestStorage --privs "Datastore.AllocateSpace"
+pveum role add NOSGuestBridge  --privs "SDN.Use"
+
+pveum acl modify /pool/nos-templates --users nos-action@pve --roles NOSGuestClone --propagate 0
+pveum acl modify /pool/nos-templates --tokens 'nos-action@pve!nosaction1' --roles NOSGuestClone --propagate 0
+for vmid in $(seq 9100 9109); do
+  pveum acl modify /vms/$vmid --users nos-action@pve --roles NOSGuestVM
+  pveum acl modify /vms/$vmid --tokens 'nos-action@pve!nosaction1' --roles NOSGuestVM
+done
+pveum acl modify /storage/local-lvm --users nos-action@pve --roles NOSGuestStorage
+pveum acl modify /storage/local-lvm --tokens 'nos-action@pve!nosaction1' --roles NOSGuestStorage
+pveum acl modify /sdn/zones/localnetwork/vmbr0 --users nos-action@pve --roles NOSGuestBridge --propagate 0
+pveum acl modify /sdn/zones/localnetwork/vmbr0 --tokens 'nos-action@pve!nosaction1' --roles NOSGuestBridge --propagate 0
+```
+
+For an SDN VNet use its path instead, for example
+`/sdn/zones/zone1/vnet1`. `--propagate 0` on the pool and the bridge keeps the
+privilege off the pool members and the bridge's VLAN paths. Pool membership
+never widens what the executor accepts: a `/vms/<vmid>` outside the range is
+refused even if the guest is in the template pool. Never grant these roles on
+`/`, `/vms`, `/pool`, `/storage` or `/sdn`. Whether every supported PVE minor
+version checks exactly these privileges for a clone is still to be verified
+([spec 06](../spec/06-credentials.md#v23-06-04)).
 
 ### NOS automation key (guest provisioning)
 
@@ -364,6 +415,40 @@ marked `offsite` (ADR 0006: an offsite node reboot is CRITICAL, manual and
 needs an agreed recovery path, so NOS does not offer it) and a remote whose
 site is still unset, even when the remote has an action token. Mark offsite
 hosts such as `ProxmoxOFS1` `offsite`.
+
+## Enabling the guest provisioning profile
+
+The [guest provisioning profile](#guest-provisioning-profile-optional-off-by-default)
+is off for every remote, also for one re-added after removal. Only the local
+admin turns it on, on the executor host, for a remote that is already added:
+
+```sh
+nebula pve remote guest-provision <id> --template-pool nos-templates --vmids 9100-9109 \
+  --storage local-lvm --bridge vmbr0 [--bridge zone1/vnet1 ...]
+nebula pve remote guest-provision <id> --off
+```
+
+All four parts are required: one template pool, one VMID range
+(100 ≤ MIN ≤ MAX), 1 to 16 `--storage` and 1 to 16 `--bridge`. A bridge is
+`BRIDGE` for a Linux bridge or `ZONE/VNET` for an SDN VNet. Type `yes` to
+confirm. A malformed scope is refused before anything is asked. `nebula pve
+remote list` shows the scope in the **GUEST PROVISIONING** column.
+
+- **Enabling or widening** checks nothing in PVE. Afterwards rotate in an
+  action token that has the profile's privileges
+  (`nebula pve remote rotate-token <id> --purpose action`); before the opt-in,
+  such a token is refused at `add` and `rotate-token`.
+- **Narrowing or `--off`** (another pool, a smaller range, a storage or bridge
+  removed) checks the stored action token again against the new scope. If it
+  still fits, it stays. If it holds a privilege outside the new scope, or the
+  check cannot be done (remote blocked, PVE unreachable, trust failure), the
+  new scope is stored and the token is **withdrawn**: its secret is deleted,
+  its reference cleared and the remote's grants revoked. Remove the extra
+  ACLs in PVE, then rotate in a token that fits. With a locked vault the
+  narrowing is refused and nothing changes.
+- **Audit.** Every change is in the remote's change trail (`guest_provision`)
+  and the audit log with your UID, the remote, the old and new scope and what
+  happened to the action token. Token values are never written.
 
 ## Listing remotes
 
@@ -671,9 +756,12 @@ a VMID is reserved and before PVE is changed. A static address from the IPAM is
 the one thing that can stay: the message then adds that the address stays
 reserved, and you clear it on the network page.
 
-**Open gap.** Provisioning runs with the action token, which may hold only
-`VM.PowerMgmt`, and that is not enough to clone a guest. Until that is closed,
-a provisioning can fail when PVE refuses the clone.
+**Clone privileges.** Provisioning runs with the action token. Without the
+[guest provisioning profile](#enabling-the-guest-provisioning-profile) the
+token may hold only `VM.PowerMgmt` (and the image preparation privileges),
+which is not enough to clone a guest, and a provisioning fails when PVE
+refuses the clone (previously: an open gap without a profile). Enable the
+profile for the remote and rotate in a token with its privileges.
 
 ## Linking guests to hosts
 
