@@ -131,6 +131,17 @@ func TestFWLogProtocolCanonicalForms(t *testing.T) {
 	}
 }
 
+func TestFWLogHourFromUnix(t *testing.T) {
+	if h, ok := FWLogHourFromUnix(testFWHour.Unix()); !ok || !h.Equal(testFWHour) || h.Location() != time.UTC {
+		t.Fatalf("%v %v", h, ok)
+	}
+	for _, sec := range []int64{0, -3600, testFWHour.Unix() + 1, testFWHour.Unix() + 1800} {
+		if _, ok := FWLogHourFromUnix(sec); ok {
+			t.Errorf("%d accepted", sec)
+		}
+	}
+}
+
 func TestCheckFWLogHourRequest(t *testing.T) {
 	now := time.Date(2026, 12, 4, 12, 30, 0, 0, time.UTC)
 	for _, tc := range []struct {

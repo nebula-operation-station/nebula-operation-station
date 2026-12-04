@@ -5,7 +5,6 @@ package executor
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -70,7 +69,7 @@ func ValidateReadNetDeviceRequest(req *pb.ReadNetDeviceRequest) error {
 		if req.HourUnix != 0 {
 			return status.Error(codes.InvalidArgument, "read network device: hour is only valid for a log read")
 		}
-	} else if req.HourUnix <= 0 || !netdevcontract.ValidFWLogHourStart(time.Unix(req.HourUnix, 0).UTC()) {
+	} else if _, ok := netdevcontract.FWLogHourFromUnix(req.HourUnix); !ok {
 		return status.Error(codes.InvalidArgument, "read network device: hour is not the start of a UTC hour")
 	}
 	return nil
@@ -116,7 +115,7 @@ func (s *Service) ReadNetDevice(ctx context.Context, in *pb.ReadNetDeviceRequest
 	// A log read names a completed UTC hour within the 30-day retention by
 	// the executor clock; anything else is refused before the lease is spent.
 	_, isLog := fwlogReadType(in.Read)
-	hour := time.Unix(in.HourUnix, 0).UTC()
+	hour, _ := netdevcontract.FWLogHourFromUnix(in.HourUnix)
 	if isLog && !netdevcontract.CheckFWLogHourRequest(hour, s.clock()) {
 		return nil, status.Error(codes.InvalidArgument, "read network device: hour is not a completed UTC hour of the last 30 days")
 	}
@@ -140,12 +139,10 @@ func (s *Service) ReadNetDevice(ctx context.Context, in *pb.ReadNetDeviceRequest
 		}
 		return nil, st
 	}
-	// The read is authorized and its spend is recorded.
-	if isLog {
-		return s.readPANOSLog(ctx, dev, grant, in.Read, hour)
-	}
+	// The read is authorized and its spend is recorded. readPANOS serves the
+	// log reads too (readPANOSLog), so device I/O has the same two entries.
 	if dev.Family == netdevcontract.FamilyPANOS {
-		return s.readPANOS(ctx, dev, grant, in.Read)
+		return s.readPANOS(ctx, dev, grant, in.Read, hour)
 	}
 	return s.readCBS(ctx, dev, grant, in.Read)
 }

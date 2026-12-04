@@ -288,6 +288,17 @@ func ValidFWLogHourStart(t time.Time) bool {
 	return !t.IsZero() && t.Location() == time.UTC && t.Equal(t.Truncate(time.Hour)) && t.Nanosecond() == 0
 }
 
+// FWLogHourFromUnix returns the UTC time of Unix seconds sec and whether
+// it is the start of a UTC hour after the epoch (the hour of a log read
+// request).
+func FWLogHourFromUnix(sec int64) (time.Time, bool) {
+	if sec <= 0 {
+		return time.Time{}, false
+	}
+	t := time.Unix(sec, 0).UTC()
+	return t, ValidFWLogHourStart(t)
+}
+
 // CheckFWLogHourRequest checks that hour names a completed UTC hour no
 // older than MaxFWLogHourAge at now (spec 07 v31-07-01).
 func CheckFWLogHourRequest(hour, now time.Time) bool {
