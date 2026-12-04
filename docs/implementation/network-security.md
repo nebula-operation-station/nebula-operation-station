@@ -156,11 +156,14 @@ schedules the reads, NS-13):
 - **Setting the log key.** No admin RPC or CLI stores or rotates the log
   key yet (`internal/executor/netdev_admin.go`, `cmd/nebula/`); until one
   exists every log read fails closed with "log credential unavailable".
-- **Lease binding of the log key version** (spec 07 v31-07-01): the lease
-  target binds only the configuration read key's version
-  (`permit.NetDeviceTarget.CredentialVersion`, protected `internal/permit/`).
-  The executor discards a call whose log key changed during it, but a
-  rotation between calls does not revoke the lease.
+- **Lease binding of the log key version** (spec 07 v31-07-01): done
+  (previously open: the target bound only the read key's version). A
+  target naming a log read binds `permit.NetDeviceTarget.LogCredentialVersion`
+  (JSON `log_credential_version`, omitted without log reads) like
+  `CredentialVersion`; `netDevTargetMatches` compares it on approval, spend,
+  re-check and after the call, so a log key rotated between calls makes the
+  lease stale. `NetDeviceInfo.log_credential_version` carries the version
+  to the CLI lease builder.
 - **Per-page request budget**: the lease is charged one run per call, not
   one per log job (`internal/executor/netdev_grant.go`).
 - **NS-03 verify**: field names (`tid`, `threatid`, `repeatcnt`), the

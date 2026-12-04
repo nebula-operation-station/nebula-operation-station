@@ -1183,13 +1183,22 @@ func (a *NetDevAdmin) LeaseDocument(_ context.Context, in NetDevLeaseRequest) (N
 	if err != nil {
 		return NetDevLease{}, fmt.Errorf("network device lease %s: %w", d.ID, err)
 	}
-	return NetDevLeaseFromInfo(netDeviceInfo(d, v), in, a.now())
+	lv, err := a.credentialVersion(netDevLogCredRef(d))
+	if err != nil {
+		return NetDevLease{}, fmt.Errorf("network device lease %s: %w", d.ID, err)
+	}
+	info := netDeviceInfo(d, v)
+	info.LogCredentialVersion = lv
+	return NetDevLeaseFromInfo(info, in, a.now())
 }
 
 // NetDevLeaseFromInfo builds a device read lease document from a registry
 // row as the executor returns it (ListNetDevices, admin-only) and the
 // admin's request. The frozen target takes the device id, pin, trust
-// generation and credential version from dev only. The document uses the
+// generation and credential version from dev only, and for a lease naming
+// a log read also the log key version (refused with
+// ErrNetDevReadNoLogCredential while no log key is stored). The document
+// uses the
 // device profile (schedgrant.NetDeviceReadProfile), the 15-minute floor,
 // the default budget and a scheduled trigger; it is checked with
 // permit.ParseReadGrant before it is returned.
@@ -1213,6 +1222,16 @@ func NetDevLeaseFromInfo(dev *pb.NetDeviceInfo, in NetDevLeaseRequest, now time.
 	if err != nil {
 		return NetDevLease{}, err
 	}
+	target := permit.NetDeviceTarget{
+		DeviceID: dev.GetDeviceId(), TrustPin: dev.GetTrustPin(), TrustGeneration: dev.GetTrustGeneration(),
+		CredentialVersion: dev.GetCredentialVersion(), Reads: reads,
+	}
+	if target.NamesLogRead() {
+		if dev.GetLogCredentialVersion() < 1 {
+			return NetDevLease{}, fmt.Errorf("network device lease %s: %w", dev.GetDeviceId(), ErrNetDevReadNoLogCredential)
+		}
+		target.LogCredentialVersion = dev.GetLogCredentialVersion()
+	}
 	issuer := in.Issuer
 	if issuer == "" {
 		issuer = netDevLeaseIssuer
@@ -1227,10 +1246,7 @@ func NetDevLeaseFromInfo(dev *pb.NetDeviceInfo, in NetDevLeaseRequest, now time.
 		ExpiryUnix: created + int64(lifetime/time.Second), Trigger: permit.TriggerScheduled,
 		Actions: []permit.ReadGrantAction{}, MinIntervalS: int64(schedgrant.NetDeviceMinInterval / time.Second),
 		RunBudget: schedgrant.NetDeviceDefaultRunBudget, RateProfile: schedgrant.NetDeviceReadProfile,
-		NetDeviceTargets: []permit.NetDeviceTarget{{
-			DeviceID: dev.GetDeviceId(), TrustPin: dev.GetTrustPin(), TrustGeneration: dev.GetTrustGeneration(),
-			CredentialVersion: dev.GetCredentialVersion(), Reads: reads,
-		}},
+		NetDeviceTargets: []permit.NetDeviceTarget{target},
 	}
 	raw, err := json.Marshal(doc)
 	if err != nil {
@@ -1401,7 +1417,9 @@ func maskNetDevRefs(err error) string {
 func (s *Service) netDevInfo(a *NetDevAdmin, d executordb.NetDevice) *pb.NetDeviceInfo {
 	// The version is display metadata; a failed read shows 0.
 	v, _ := a.credentialVersion(netDevReadCredRef(d))
-	return netDeviceInfo(d, v)
+	info := netDeviceInfo(d, v)
+	info.LogCredentialVersion, _ = a.credentialVersion(netDevLogCredRef(d))
+	return info
 }
 
 // ProbeNetDevice probes a device endpoint without credentials and returns
@@ -1617,6 +1635,7 @@ func listNetDevices(ctx context.Context, store netDevListStore) (*pb.ListNetDevi
 		v, ok := versions[netDevReadCredRef(d)]
 		info := netDeviceInfo(d, v)
 		info.CredentialMissing = d.CredentialRef != "" && !ok
+		info.LogCredentialVersion = versions[netDevLogCredRef(d)]
 		out.Devices = append(out.Devices, info)
 	}
 	return out, nil

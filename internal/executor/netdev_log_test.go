@@ -258,13 +258,24 @@ func TestPANOSLogKeyIsSeparate(t *testing.T) {
 		}
 	})
 	t.Run("no log key refuses without a request", func(t *testing.T) {
+		// A lease naming a log read cannot be built while no log key is
+		// stored: there is no version to bind.
 		noFWLogWait(t)
 		pe := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
+		if _, err := pe.svc.netDevAdmin().LeaseDocument(context.Background(), NetDevLeaseRequest{DeviceID: panosTestDevice,
+			Reads: []string{schedgrant.NetDeviceReadPANOSLogTrafficHourly}}); !errors.Is(err, ErrNetDevReadNoLogCredential) {
+			t.Fatalf("lease without log key: %v", err)
+		}
+		// A log key removed after approval leaves the lease without effect.
+		putLogKey(t, pe.netDevGrantEnv, netDevPurposeLog, panosTestLogKey)
 		pe.grant(schedgrant.NetDeviceMaxRunBudget, 900, permit.DefaultReadGrantLifetime,
 			pe.target(panosTestDevice, schedgrant.NetDeviceReadPANOSLogTrafficHourly))
+		if err := pe.svc.vault.Delete(netDevLogCredRef(pe.device(panosTestDevice))); err != nil {
+			t.Fatal(err)
+		}
 		e := &fwlogEnv{panosEnv: pe, hour: pe.clock.Now().UTC().Truncate(time.Hour).Add(-time.Hour)}
 		_, err := e.readLog(fwlogTrafficRead)
-		if status.Code(err) != codes.FailedPrecondition || e.srv.hits.Load() != 0 {
+		if status.Code(err) != codes.PermissionDenied || e.srv.hits.Load() != 0 {
 			t.Fatalf("%v, %d requests", err, e.srv.hits.Load())
 		}
 		e.assertNoLogSecret("no key", err.Error())
@@ -443,6 +454,64 @@ func TestReadNetDevicePANOSLogDiscardsAcrossLogKeyChange(t *testing.T) {
 	e.fw.pages = [][]string{{fwlogEntry(e.hour, 1, 1)}}
 	if _, err := e.readLog(fwlogTrafficRead); status.Code(err) != codes.FailedPrecondition {
 		t.Fatalf("%v", err)
+	}
+}
+
+// TestPANOSLogLeaseBindsLogKeyVersion: the lease binds the log key version
+// (spec 07 v31-07-01). A log key rotated between two calls makes the
+// lease stale: the second call is refused before any device request, and
+// a lease approved after the rotation works again.
+func TestPANOSLogLeaseBindsLogKeyVersion(t *testing.T) {
+	e := newFWLogEnv(t)
+	e.fw.pages = [][]string{{fwlogEntry(e.hour, 1, 1)}}
+	first, err := e.readLog(fwlogTrafficRead)
+	if err != nil || first.GetPanosLogTrafficHourly() == nil {
+		t.Fatalf("first call: %v", err)
+	}
+	hits := e.srv.hits.Load()
+
+	putLogKey(t, e.netDevGrantEnv, netDevPurposeLog, panosTestLogKey) // rotation: same value, new version
+	e.clock.Add(time.Hour)
+	_, err = e.readLog(fwlogThreatRead)
+	if status.Code(err) != codes.PermissionDenied || !strings.Contains(err.Error(), "needs replacement") {
+		t.Fatalf("call after rotation: %v", err)
+	}
+	if e.srv.hits.Load() != hits {
+		t.Fatal("a device request was made under the stale lease")
+	}
+	e.assertNoLogSecret("rotation", err.Error())
+
+	e.grant(schedgrant.NetDeviceMaxRunBudget, 900, permit.DefaultReadGrantLifetime,
+		e.target(panosTestDevice, schedgrant.NetDeviceReadPANOSLogTrafficHourly, schedgrant.NetDeviceReadPANOSLogThreatHourly))
+	if _, err := e.readLog(fwlogThreatRead); err != nil {
+		t.Fatalf("call under the new lease: %v", err)
+	}
+}
+
+// TestPANOSLogLeaseFromInfoBindsLogKeyVersion: the lease builder takes the
+// log key version from the registry row for a log read only, and refuses a
+// log read while no log key is stored.
+func TestPANOSLogLeaseFromInfoBindsLogKeyVersion(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	info := &pb.NetDeviceInfo{DeviceId: "fw-1", Family: "panos", TrustPin: strings.Repeat("ab", 32), TrustGeneration: 2,
+		CredentialVersion: 3, LogCredentialVersion: 7}
+	lease, err := NetDevLeaseFromInfo(info, NetDevLeaseRequest{DeviceID: "fw-1",
+		Reads: []string{schedgrant.NetDeviceReadPANOSLogTrafficHourly}}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tg := lease.Doc.NetDeviceTargets[0]; tg.LogCredentialVersion != 7 || tg.CredentialVersion != 3 ||
+		!strings.Contains(string(lease.JSON), `"log_credential_version":7`) {
+		t.Fatalf("target %+v", tg)
+	}
+	lease, err = NetDevLeaseFromInfo(info, NetDevLeaseRequest{DeviceID: "fw-1", Reads: []string{schedgrant.NetDeviceReadPANOSZones}}, now)
+	if err != nil || lease.Doc.NetDeviceTargets[0].LogCredentialVersion != 0 || strings.Contains(string(lease.JSON), "log_credential") {
+		t.Fatalf("config lease binds a log version: %v %s", err, lease.JSON)
+	}
+	info.LogCredentialVersion = 0
+	if _, err := NetDevLeaseFromInfo(info, NetDevLeaseRequest{DeviceID: "fw-1",
+		Reads: []string{schedgrant.NetDeviceReadPANOSLogThreatHourly}}, now); !errors.Is(err, ErrNetDevReadNoLogCredential) {
+		t.Fatalf("log lease without log key: %v", err)
 	}
 }
 

@@ -101,7 +101,8 @@ func (e *netDevGrantEnv) device(id string) executordb.NetDevice {
 	return d
 }
 
-// target freezes the current registry row of id with the given reads.
+// target freezes the current registry row of id with the given reads; a
+// target naming a log read also freezes the current log key version.
 func (e *netDevGrantEnv) target(id string, reads ...string) permit.NetDeviceTarget {
 	e.t.Helper()
 	d := e.device(id)
@@ -109,7 +110,13 @@ func (e *netDevGrantEnv) target(id string, reads ...string) permit.NetDeviceTarg
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	return permit.NetDeviceTarget{DeviceID: d.ID, TrustPin: d.PinValue, TrustGeneration: d.TrustGeneration, CredentialVersion: v, Reads: reads}
+	t := permit.NetDeviceTarget{DeviceID: d.ID, TrustPin: d.PinValue, TrustGeneration: d.TrustGeneration, CredentialVersion: v, Reads: reads}
+	if t.NamesLogRead() {
+		if t.LogCredentialVersion, err = e.svc.netDevAdmin().credentialVersion(netDevLogCredRef(d)); err != nil {
+			e.t.Fatal(err)
+		}
+	}
+	return t
 }
 
 // grant proposes and approves a device read lease and returns its id.

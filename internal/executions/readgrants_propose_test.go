@@ -430,6 +430,7 @@ func TestSameReadGrantComparesNetDeviceTargets(t *testing.T) {
 		{"other trust pin", func(d *permit.ReadGrantDoc) { d.NetDeviceTargets[1].TrustPin = strings.Repeat("ef", 32) }},
 		{"other trust generation", func(d *permit.ReadGrantDoc) { d.NetDeviceTargets[0].TrustGeneration = 7 }},
 		{"other credential version", func(d *permit.ReadGrantDoc) { d.NetDeviceTargets[1].CredentialVersion = 5 }},
+		{"other log credential version", func(d *permit.ReadGrantDoc) { d.NetDeviceTargets[1].LogCredentialVersion = 3 }},
 		{"other reads", func(d *permit.ReadGrantDoc) { d.NetDeviceTargets[0].Reads = []string{"cbs_lldp"} }},
 		{"extra device", func(d *permit.ReadGrantDoc) {
 			d.NetDeviceTargets = append(d.NetDeviceTargets, permit.NetDeviceTarget{DeviceID: "sw-3", TrustPin: strings.Repeat("01", 32), TrustGeneration: 1, CredentialVersion: 1, Reads: []string{"cbs_version"}})

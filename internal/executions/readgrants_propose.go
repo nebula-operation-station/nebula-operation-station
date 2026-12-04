@@ -534,8 +534,8 @@ func sameReadGrant(a, b permit.ReadGrantDoc) bool {
 }
 
 // sameNetDeviceTargets reports whether a and b name the same devices, each
-// with the same trust pin, trust generation, credential version and the same
-// reads. Devices and reads are compared as sets (canonicalization may
+// with the same trust pin, trust generation, credential version, log
+// credential version and the same reads. Devices and reads are compared as sets (canonicalization may
 // reorder them). A device ID that occurs twice on either side is a mismatch.
 func sameNetDeviceTargets(a, b []permit.NetDeviceTarget) bool {
 	if len(a) != len(b) {
@@ -555,7 +555,8 @@ func sameNetDeviceTargets(a, b []permit.NetDeviceTarget) bool {
 		}
 		delete(byID, t.DeviceID)
 		if x.TrustPin != t.TrustPin || x.TrustGeneration != t.TrustGeneration ||
-			x.CredentialVersion != t.CredentialVersion || !sameMultiset(x.Reads, t.Reads) {
+			x.CredentialVersion != t.CredentialVersion || x.LogCredentialVersion != t.LogCredentialVersion ||
+			!sameMultiset(x.Reads, t.Reads) {
 			return false
 		}
 	}

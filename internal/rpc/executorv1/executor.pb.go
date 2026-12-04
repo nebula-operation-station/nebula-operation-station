@@ -25977,8 +25977,12 @@ type NetDeviceInfo struct {
 	// credential whose vault entry does not exist (credential_version is
 	// then 0). The device is listed so the admin can see and remove it.
 	CredentialMissing bool `protobuf:"varint,14,opt,name=credential_missing,json=credentialMissing,proto3" json:"credential_missing,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	// log_credential_version is the vault version of the separate PAN-OS
+	// log key, 0 while none is stored. A lease naming a log read binds it
+	// (spec 07 v31-07-01).
+	LogCredentialVersion int64 `protobuf:"varint,15,opt,name=log_credential_version,json=logCredentialVersion,proto3" json:"log_credential_version,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *NetDeviceInfo) Reset() {
@@ -26107,6 +26111,13 @@ func (x *NetDeviceInfo) GetCredentialMissing() bool {
 		return x.CredentialMissing
 	}
 	return false
+}
+
+func (x *NetDeviceInfo) GetLogCredentialVersion() int64 {
+	if x != nil {
+		return x.LogCredentialVersion
+	}
+	return 0
 }
 
 // NetDeviceProbeFacts are what the endpoint presented to a credential-free
@@ -33149,7 +33160,7 @@ const file_nebula_executor_v1_executor_proto_rawDesc = "" +
 	"\"ResolveContainerRecreationResponse\x12K\n" +
 	"\n" +
 	"recreation\x18\x01 \x01(\v2+.nebula.executor.v1.ContainerRecreationInfoR\n" +
-	"recreation\"\xdd\x03\n" +
+	"recreation\"\x93\x04\n" +
 	"\rNetDeviceInfo\x12\x1b\n" +
 	"\tdevice_id\x18\x01 \x01(\tR\bdeviceId\x12\x16\n" +
 	"\x06family\x18\x02 \x01(\tR\x06family\x12\x14\n" +
@@ -33166,7 +33177,8 @@ const file_nebula_executor_v1_executor_proto_rawDesc = "" +
 	"\x12credential_version\x18\v \x01(\x03R\x11credentialVersion\x12&\n" +
 	"\x0fcreated_at_unix\x18\f \x01(\x03R\rcreatedAtUnix\x12&\n" +
 	"\x0fupdated_at_unix\x18\r \x01(\x03R\rupdatedAtUnix\x12-\n" +
-	"\x12credential_missing\x18\x0e \x01(\bR\x11credentialMissing\"\x8e\x02\n" +
+	"\x12credential_missing\x18\x0e \x01(\bR\x11credentialMissing\x124\n" +
+	"\x16log_credential_version\x18\x0f \x01(\x03R\x14logCredentialVersion\"\x8e\x02\n" +
 	"\x13NetDeviceProbeFacts\x12,\n" +
 	"\x12ssh_server_version\x18\x01 \x01(\tR\x10sshServerVersion\x12)\n" +
 	"\x11ssh_host_key_type\x18\x02 \x01(\tR\x0esshHostKeyType\x12\x1f\n" +

@@ -3954,6 +3954,10 @@ message NetDeviceInfo {
   // credential whose vault entry does not exist (credential_version is
   // then 0). The device is listed so the admin can see and remove it.
   bool credential_missing = 14;
+  // log_credential_version is the vault version of the separate PAN-OS
+  // log key, 0 while none is stored. A lease naming a log read binds it
+  // (spec 07 v31-07-01).
+  int64 log_credential_version = 15;
 }
 
 // NetDeviceProbeFacts are what the endpoint presented to a credential-free

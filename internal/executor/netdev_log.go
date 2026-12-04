@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -118,22 +117,6 @@ func (s *Service) openPANOSLogKey(dev executordb.NetDevice) (string, int64, erro
 		return "", 0, errNetDevPANOSLogCredential
 	}
 	return string(secret), version, nil
-}
-
-// netDevLogKeyVersion returns the current vault version of the log key,
-// 0 if none is stored. It reads metadata only.
-func (s *Service) netDevLogKeyVersion(dev executordb.NetDevice) (int64, error) {
-	rows, err := s.db.ListSecrets()
-	if err != nil {
-		return 0, fmt.Errorf("list vault secrets: %w", err)
-	}
-	ref := netDevLogCredRef(dev)
-	for _, r := range rows {
-		if r.ID == ref {
-			return r.Version, nil
-		}
-	}
-	return 0, nil
 }
 
 // fwlogFatal reports whether a request error ends the call with an error
@@ -333,6 +316,11 @@ func (s *Service) readPANOSLog(ctx context.Context, dev executordb.NetDevice, g 
 	if err != nil {
 		return nil, err
 	}
+	// The lease binds the log key version (spec 07 v31-07-01): a key
+	// rotated after the lease was approved is never used under it.
+	if g.Target.LogCredentialVersion < 1 || logVersion != g.Target.LogCredentialVersion {
+		return nil, errNetDevPANOSLogCredential
+	}
 	client, err := panapi.New(panapi.Options{
 		Endpoint: ap,
 		Trust:    pvetransport.Trust{LeafFingerprint: pin},
@@ -382,11 +370,8 @@ func (s *Service) readPANOSLog(ctx context.Context, dev executordb.NetDevice, g 
 	if st, err := s.vault.State(); err != nil || st != vault.StateUnlocked {
 		return nil, errNetDevPANOSChanged
 	}
-	cur, credVersion, err := s.netDevLiveIdentity(dev.ID)
-	if err != nil || !netDevTargetMatches(g.Target, cur, credVersion) {
-		return nil, errNetDevPANOSChanged
-	}
-	if v, err := s.netDevLogKeyVersion(cur); err != nil || v != logVersion {
+	cur, credVersions, err := s.netDevLiveIdentity(dev.ID)
+	if err != nil || !netDevTargetMatches(g.Target, cur, credVersions) || credVersions.log != logVersion {
 		return nil, errNetDevPANOSChanged
 	}
 
