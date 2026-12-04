@@ -17,7 +17,9 @@ import (
 func dialTestSSHD(t *testing.T, kex string) (*Client, error) {
 	t.Helper()
 	user := edSigner(t)
-	s := hostruntest.StartWithKeyExchanges(t, user.PublicKey(), []string{kex})
+	s := hostruntest.StartWithConfig(t, user.PublicKey(), func(c *ssh.ServerConfig) {
+		c.KeyExchanges = []string{kex}
+	})
 	ep, err := ParseEndpoint(s.Addr)
 	if err != nil {
 		t.Fatal(err)
