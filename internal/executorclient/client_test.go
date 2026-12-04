@@ -69,6 +69,8 @@ type harness struct {
 	socket  string
 	dataDir string // executor.db directory (BackupExecutor snapshot source)
 	keysDir string // SSH key files (BackupExecutor key source)
+	db      *executordb.DB
+	svc     *executor.Service // in-process, for what the local admin does
 	rp      virtualwebauthn.RelyingParty
 	dev     virtualwebauthn.Authenticator
 	cred    virtualwebauthn.Credential
@@ -141,7 +143,7 @@ func newHarness(t *testing.T, o harnessOptions) *harness {
 	svc := executor.NewService(auth, keyring.New(keysDir), db, reg, discardLogger())
 	// BackupExecutor reads the real snapshot and the key files from these dirs.
 	svc.SetBackupDirs(dataDir, keysDir)
-	h.dataDir, h.keysDir = dataDir, keysDir
+	h.dataDir, h.keysDir, h.db, h.svc = dataDir, keysDir, db, svc
 
 	sockDir := t.TempDir()
 	if err := os.Chmod(sockDir, 0o755); err != nil {
