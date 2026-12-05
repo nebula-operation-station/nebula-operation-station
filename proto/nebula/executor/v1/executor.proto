@@ -776,6 +776,14 @@ service ExecutorService {
   // while it holds none. The only approval path for critical-class
   // entries and for the initial baseline.
   rpc ApproveBaselineCLI(ApproveBaselineCLIRequest) returns (ApproveBaselineCLIResponse);
+
+  // Role: admin only (ADR 0015 D7, Entscheidung 04.12.2026 #11). Returns
+  // the approved baseline digest the executor holds for a host, empty when
+  // the host has none yet, so `nebula integrity approve` can show the
+  // previous digest next to the new one. It reads only that stored digest.
+  // After PR #579 no answer the server role can reach carries the approved
+  // digest; this method is never granted to the server or a collector.
+  rpc GetApprovedBaselineDigest(GetApprovedBaselineDigestRequest) returns (GetApprovedBaselineDigestResponse);
 }
 
 enum RiskClass {
@@ -4818,4 +4826,17 @@ message ApproveBaselineCLIResponse {
   string host_id = 1;
   // The digest the executor now holds as approved for the host.
   string digest = 2;
+}
+
+message GetApprovedBaselineDigestRequest {
+  // canonical host_id.
+  string host_id = 1;
+}
+
+message GetApprovedBaselineDigestResponse {
+  // canonical host_id.
+  string host_id = 1;
+  // Lowercase hex digest the executor holds as approved for the host;
+  // empty when the host has no approved baseline yet.
+  string approved_digest = 2;
 }
