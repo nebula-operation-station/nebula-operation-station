@@ -4,6 +4,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	grpcstatus "google.golang.org/grpc/status"
 
@@ -243,7 +245,8 @@ func TestIntegrityApproveInitialStoresShownDigest(t *testing.T) {
 		t.Fatalf("approve: %v\n%s", err, out)
 	}
 	for _, want := range []string{"Approve this baseline proposal? (as seen by the executor)", "WARNING: trust on first scan",
-		"host " + baselineTestHost, "run " + baselineTestRun, digest, "critical-class 4, not critical-class 0",
+		"host " + baselineTestHost, "run " + baselineTestRun, "new digest      " + digest,
+		"previous digest keiner (Initial-Baseline)", "critical-class 4, not critical-class 0",
 		"-- all 4 entries shown.", "Type the host ID (" + baselineTestHost + ") to approve",
 		"approved: " + baselineTestHost + " baseline digest " + digest} {
 		if !strings.Contains(out, want) {
@@ -307,7 +310,7 @@ func TestIntegrityApproveChangeAfterVerifiedList(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"changed  critical  /etc/passwd", "old: file size 1200", "new: file size 1300",
-		"previous digest NOT SHOWN: the executor's rendering does not carry it"} {
+		"previous digest shown by `nebula integrity approve`"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("rendering lacks %q:\n%s", want, out)
 		}
@@ -326,7 +329,10 @@ func TestIntegrityApproveChangeAfterVerifiedList(t *testing.T) {
 	if err != nil {
 		t.Fatalf("approve: %v\n%s", err, out)
 	}
-	for _, want := range []string{"changed  critical  /etc/passwd", "-- all 1 entries shown.", "previous digest NOT SHOWN"} {
+	// The approval screen shows the host ID and both digests (ADR 0015 D7,
+	// Entscheidung 04.12.2026 #11), before the confirmation.
+	for _, want := range []string{"proposal for host " + baselineTestHost, "new digest      " + digest,
+		"previous digest " + initial.GetProposalDigest(), "changed  critical  /etc/passwd", "-- all 1 entries shown."} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("approval screen lacks %q:\n%s", want, out)
 		}
@@ -623,5 +629,89 @@ func TestApprovalRenderingMustCarryEveryEntry(t *testing.T) {
 				t.Fatalf("err = %v, want ok=%v", err, tc.ok)
 			}
 		})
+	}
+}
+
+// approvedDigestFake passes every call to the real executor except
+// GetApprovedBaselineDigest, which answers resp, err and counts calls.
+type approvedDigestFake struct {
+	pb.ExecutorServiceClient
+	resp  *pb.GetApprovedBaselineDigestResponse
+	err   error
+	calls int
+}
+
+func (f *approvedDigestFake) GetApprovedBaselineDigest(context.Context, *pb.GetApprovedBaselineDigestRequest, ...grpc.CallOption) (*pb.GetApprovedBaselineDigestResponse, error) {
+	f.calls++
+	return f.resp, f.err
+}
+
+// TestIntegrityApproveFailsClosedWithoutPreviousDigest (ADR 0015 D7,
+// Entscheidung 04.12.2026 #11): when the previous digest cannot be read,
+// or the answer is malformed, for another host, or does not fit the
+// proposal, approve refuses before it asks for a confirmation and the
+// executor stores nothing.
+func TestIntegrityApproveFailsClosedWithoutPreviousDigest(t *testing.T) {
+	e := newBaselineExecutor(t)
+	digest := e.proposeInitial(t).GetProposalDigest()
+	for _, tc := range []struct {
+		name string
+		resp *pb.GetApprovedBaselineDigestResponse
+		err  error
+	}{
+		{"rpc error", nil, grpcstatus.Error(codes.Unavailable, "executor gone")},
+		{"permission denied", nil, grpcstatus.Error(codes.PermissionDenied, "admin only")},
+		{"other host", &pb.GetApprovedBaselineDigestResponse{HostId: "web-2"}, nil},
+		{"malformed digest", &pb.GetApprovedBaselineDigestResponse{HostId: baselineTestHost, ApprovedDigest: "ABC"}, nil},
+		{"uppercase digest", &pb.GetApprovedBaselineDigestResponse{HostId: baselineTestHost, ApprovedDigest: strings.Repeat("A", 64)}, nil},
+		{"digest with escape", &pb.GetApprovedBaselineDigestResponse{HostId: baselineTestHost,
+			ApprovedDigest: "\x1b[2J" + strings.Repeat("a", 60)}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &approvedDigestFake{ExecutorServiceClient: e.admin, resp: tc.resp, err: tc.err}
+			out, err := runIntegrity(t, f, typeHost, "approve", "--initial", baselineTestHost, digest)
+			if err == nil || !strings.Contains(err.Error(), "not approved") {
+				t.Fatalf("err = %v\n%s", err, out)
+			}
+			if f.calls != 1 {
+				t.Fatalf("GetApprovedBaselineDigest calls = %d, want 1", f.calls)
+			}
+			if tc.err != nil && grpcstatus.Code(errors.Unwrap(err)) != grpcstatus.Code(tc.err) {
+				t.Fatalf("err = %v, want the RPC error wrapped", err)
+			}
+			if strings.Contains(out, "Type ") || strings.Contains(out, "approved:") {
+				t.Fatalf("asked or approved without the previous digest:\n%s", out)
+			}
+		})
+	}
+	if _, ok := e.approved(t); ok || e.pendingCount(t) != 1 {
+		t.Fatal("an approval without the previous digest stored something")
+	}
+}
+
+// TestIntegrityApproveShowsExecutorPreviousDigest: the approval screen
+// shows the previous digest exactly as the executor answers it, before
+// the confirmation; when it is not the one the proposal was built on, the
+// executor refuses the approval and stores nothing.
+func TestIntegrityApproveShowsExecutorPreviousDigest(t *testing.T) {
+	e := newBaselineExecutor(t)
+	digest := e.proposeInitial(t).GetProposalDigest()
+	// Another approval stores a baseline after the proposal was built.
+	other := strings.Repeat("7", 64)
+	if _, err := e.db.StoreApprovedBaselineDigest(executordb.BaselineDigest{HostID: baselineTestHost, Digest: other,
+		Kind: executordb.BaselineApprovalInitial}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := runIntegrity(t, e.admin, typeHost, "approve", "--initial", baselineTestHost, digest)
+	if err == nil {
+		t.Fatalf("approved over a previous digest the proposal was not built on:\n%s", out)
+	}
+	prompt := strings.Index(out, "Type the host ID")
+	shown := strings.Index(out, "previous digest "+other)
+	if shown < 0 || prompt < 0 || shown > prompt || !strings.Contains(out, "new digest      "+digest) {
+		t.Fatalf("both digests not shown before the confirmation:\n%s", out)
+	}
+	if got, ok := e.approved(t); !ok || got.Digest != other {
+		t.Fatalf("approved = %+v; want %s unchanged", got, other)
 	}
 }

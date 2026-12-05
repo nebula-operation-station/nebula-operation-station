@@ -694,3 +694,26 @@ func (s *Service) approveBaselineCLI(req *pb.ApproveBaselineCLIRequest, by strin
 func (s *Service) ApproveBaselineCLI(ctx context.Context, req *pb.ApproveBaselineCLIRequest) (*pb.ApproveBaselineCLIResponse, error) {
 	return s.approveBaselineCLI(req, callerName(ctx))
 }
+
+// GetApprovedBaselineDigest returns the approved baseline digest the
+// executor holds for a host, empty when it holds none, so `nebula integrity
+// approve` shows the previous digest next to the new one (ADR 0015 D7,
+// Entscheidung 04.12.2026 #11). It reads only that stored digest. The
+// method table allows exactly the admin role: after PR #579 no answer the
+// server role can reach carries the approved digest. An unreadable digest
+// is an error, never an empty answer.
+func (s *Service) GetApprovedBaselineDigest(ctx context.Context, req *pb.GetApprovedBaselineDigestRequest) (*pb.GetApprovedBaselineDigestResponse, error) {
+	host := req.GetHostId()
+	if !canonical.ValidHostID(host) {
+		return nil, status.Error(codes.InvalidArgument, "approved baseline digest: host_id is malformed")
+	}
+	approved, ok, err := s.approvedBaselineDigest(host, callerName(ctx))
+	if err != nil {
+		return nil, status.Error(codes.Internal, "approved baseline digest: the approved digest could not be read")
+	}
+	out := &pb.GetApprovedBaselineDigestResponse{HostId: host}
+	if ok {
+		out.ApprovedDigest = approved.Digest
+	}
+	return out, nil
+}

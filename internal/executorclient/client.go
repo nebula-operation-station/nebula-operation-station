@@ -1106,6 +1106,20 @@ func (c *Client) ApproveBaselineCLI(ctx context.Context, in *pb.ApproveBaselineC
 	return resp, mapCallError(ctx, err)
 }
 
+// errApprovedDigestAdminOnly is returned by GetApprovedBaselineDigest.
+var errApprovedDigestAdminOnly = status.Error(codes.PermissionDenied,
+	"executorclient: GetApprovedBaselineDigest is admin-only; the server never reads the approved baseline digest")
+
+// GetApprovedBaselineDigest is admin-only on the executor (ADR 0015 D7,
+// Entscheidung 04.12.2026 #11) and only `nebula integrity approve` calls
+// it. This client is the server's: it refuses locally and sends nothing,
+// so the approved digest never reaches the server even if the executor's
+// role table were wrong. It exists so the client implements the
+// interface.
+func (c *Client) GetApprovedBaselineDigest(context.Context, *pb.GetApprovedBaselineDigestRequest, ...grpc.CallOption) (*pb.GetApprovedBaselineDigestResponse, error) {
+	return nil, errApprovedDigestAdminOnly
+}
+
 // Compile-time check: the client must implement the generated interface so
 // that a generated-code change breaks the build here.
 var _ pb.ExecutorServiceClient = (*Client)(nil)
