@@ -8,7 +8,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"math"
 	"net/netip"
 	"slices"
 	"time"
@@ -22,20 +21,37 @@ const (
 	// MaxLayerEdges bounds the edges one TrafficLayer call returns; a
 	// query may lower it, never raise it.
 	MaxLayerEdges = 4000
-	// MaxLayerKeys bounds the folded keys held while reading; keys beyond
-	// it are counted in OmittedEdges.
+	// MaxLayerKeys bounds the folded keys held while reading. When a new
+	// key would pass it, the held keys are compacted: the largest half by
+	// sessions and bytes so far stays, the rest is left out and counted
+	// once in OmittedEdges, and later rows of a left-out key are skipped.
 	MaxLayerKeys = 50000
-	// MaxLayerGroups bounds the grouped rows one call reads from the
-	// database; at the cap the read stops and the layer is ScanCut.
-	MaxLayerGroups = 500000
+	// layerOmittedFactor bounds the left-out keys remembered so that each
+	// is counted once, as a multiple of MaxLayerKeys (200,000); when the
+	// bound is reached the read stops and the layer is ScanCut.
+	layerOmittedFactor = 4
+	// MaxLayerRows bounds the stored rows one call reads, newest hour
+	// first; at the cap the read stops and the layer is ScanCut. It is
+	// the stored volume of 21 days at the per-hour key cap of one device
+	// (21 × 24 × MaxFWLogKeysPerHour = 10,080,000), so in practice
+	// MaxLayerDuration stops a read first.
+	MaxLayerRows = 21 * 24 * netdevcontract.MaxFWLogKeysPerHour
 	// MaxLayerDevices bounds the device IDs listed per edge.
 	MaxLayerDevices = 8
-	// MaxLayerDuration is the wall-clock budget of one read. The grouping
-	// runs inside SQLite before the first row arrives, so the budget is a
-	// context deadline: when it passes, the read stops and the layer is
-	// ScanCut with what was read so far (possibly nothing), never an
-	// error and never a silent partial result.
+	// MaxLayerDuration is the wall-clock budget of one read, a context
+	// deadline. Rows stream from the covering index fwlog_traffic_layer
+	// newest hour first, so when it passes, the read stops and the layer
+	// is ScanCut with the newest hours read so far, never an error and
+	// never a silent partial result.
 	MaxLayerDuration = 5 * time.Second
+	// maxLayerCache bounds each lookup cache of one read (address
+	// classification, rule name sets, interned texts); past it a value is
+	// computed again for every row instead of being remembered.
+	maxLayerCache = 1 << 16
+	// maxLayerSeenNameSets bounds the rule name sets an edge remembers as
+	// merged; past it a set seen again is merged again (its names are
+	// already in, only RuleNamesOther may grow).
+	maxLayerSeenNameSets = 8
 )
 
 // TrafficLayerQuery selects the traffic aggregates of a window.
@@ -83,10 +99,12 @@ func (e LayerEdge) DstExternal() bool { return !e.Dst.IsValid() }
 type TrafficLayer struct {
 	// Edges are ordered by sessions, then bytes, largest first.
 	Edges []LayerEdge
-	// OmittedEdges counts keys left out by MaxLayerKeys or the edge cap.
+	// OmittedEdges counts the folded keys left out by MaxLayerKeys or the
+	// edge cap, each once.
 	OmittedEdges int
-	// ScanCut is set when MaxLayerGroups or MaxLayerDuration stopped the
-	// read.
+	// ScanCut is set when MaxLayerRows, the bound on left-out keys or
+	// MaxLayerDuration stopped the read; the edges then cover the newest
+	// hours read.
 	ScanCut bool
 	// Hours counts the stored traffic hours (per device) of the window;
 	// IncompleteHours those of them that are incomplete.
@@ -96,20 +114,50 @@ type TrafficLayer struct {
 // Truncated reports whether a cap left anything out.
 func (l TrafficLayer) Truncated() bool { return l.OmittedEdges > 0 || l.ScanCut }
 
-// trafficLayerSQL groups the traffic rows of a window over all hours, so a
-// key that repeats every hour is one row; it reads through the hour index
-// and joins the hour record by its primary key.
-const trafficLayerSQL = `SELECT t.device_id, t.src, t.src_reduced, t.dst, t.dst_reduced, t.action, t.rule_uuid, t.rule_names,
-	TOTAL(t.sessions), TOTAL(t.bytes), MAX(h.state = 'incomplete')
-	FROM fwlog_traffic_hourly t INDEXED BY fwlog_traffic_hour
-	LEFT JOIN fwlog_hours h ON h.device_id = t.device_id AND h.log_type = 'traffic' AND h.hour = t.hour
-	WHERE t.hour >= ? AND t.hour < ?
-	GROUP BY t.device_id, t.src, t.src_reduced, t.dst, t.dst_reduced, t.action, t.rule_uuid, t.rule_names`
+// trafficLayerSQL reads the traffic rows of a window, newest hour first.
+// Every column it names is in the index fwlog_traffic_layer (migration
+// 0003), which starts with hour: SQLite answers it with a range scan of
+// that index alone, with no row lookup and no sort, and the rows stream
+// from the first one. Grouping in SQL would group raw external addresses
+// (nearly one group per row) in a temporary B-tree that is built before
+// the first row arrives; the fold to the one external end happens in Go
+// while the rows stream instead (TestTrafficLayerReadsTwentyOneDays).
+const trafficLayerSQL = `SELECT device_id, hour, src_reduced, src, dst_reduced, dst, action, rule_uuid, rule_names, sessions, bytes
+	FROM fwlog_traffic_hourly
+	WHERE hour >= ? AND hour < ?
+	ORDER BY hour DESC`
 
 // layerKey identifies a folded edge.
 type layerKey struct {
 	src, dst         netip.Addr
 	action, ruleUUID string
+}
+
+// deviceHour identifies a stored hour of one device.
+type deviceHour struct {
+	device string
+	hour   int64
+}
+
+// layerEdgeState is a held edge with the rule name sets merged into it.
+type layerEdgeState struct {
+	LayerEdge
+	seenNames []int
+}
+
+// layerRead is the state of one TrafficLayer read. Its caches are bounded
+// by maxLayerCache; the held keys by maxKeys and the left-out keys by
+// layerOmittedFactor × maxKeys.
+type layerRead struct {
+	c          classifier
+	maxKeys    int
+	incomplete map[deviceHour]bool
+	ends       map[string]netip.Addr
+	texts      map[string]string
+	nameIDs    map[string]int
+	nameSets   []netdevcontract.FWLogAttrSet
+	edges      map[layerKey]*layerEdgeState
+	omitted    map[layerKey]struct{}
 }
 
 // TrafficLayer returns the traffic aggregates of a window folded for the
@@ -134,7 +182,7 @@ func (s *Store) TrafficLayer(ctx context.Context, q TrafficLayerQuery) (TrafficL
 	// expired(hour, now) is now >= hour+Retention: keep hour > now-Retention.
 	lo = max(lo, now.Add(-Retention).Unix()+1)
 	hi := q.To.Unix()
-	var out TrafficLayer
+	out := TrafficLayer{Edges: []LayerEdge{}}
 	if lo >= hi {
 		return out, nil
 	}
@@ -142,19 +190,20 @@ func (s *Store) TrafficLayer(ctx context.Context, q TrafficLayerQuery) (TrafficL
 	if err != nil {
 		return TrafficLayer{}, err
 	}
-	c := classifier{ipam: ipam}
+	r := &layerRead{
+		c: classifier{ipam: ipam}, maxKeys: s.layerKeys,
+		incomplete: make(map[deviceHour]bool), ends: make(map[string]netip.Addr), texts: make(map[string]string),
+		nameIDs: make(map[string]int), edges: make(map[layerKey]*layerEdgeState), omitted: make(map[layerKey]struct{}),
+	}
 
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return TrafficLayer{}, fmt.Errorf("fwlogstore: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	var incomplete float64
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*), TOTAL(state = 'incomplete') FROM fwlog_hours
-		WHERE log_type = 'traffic' AND hour >= ? AND hour < ?`, lo, hi).Scan(&out.Hours, &incomplete); err != nil {
-		return TrafficLayer{}, fmt.Errorf("fwlogstore: count layer hours: %w", err)
+	if err := r.readHours(ctx, tx, lo, hi, &out); err != nil {
+		return TrafficLayer{}, err
 	}
-	out.IncompleteHours = int(incomplete)
 
 	readCtx, cancel := context.WithTimeout(ctx, s.layerBudget)
 	defer cancel()
@@ -163,85 +212,190 @@ func (s *Store) TrafficLayer(ctx context.Context, q TrafficLayerQuery) (TrafficL
 	budgetCut := func() bool {
 		return ctx.Err() == nil && errors.Is(readCtx.Err(), context.DeadlineExceeded)
 	}
-	rows, err := tx.QueryContext(readCtx, trafficLayerSQL, lo, hi)
-	if err != nil {
-		if budgetCut() {
-			out.ScanCut = true
-			out.Edges = []LayerEdge{}
-			return out, nil
-		}
-		return TrafficLayer{}, fmt.Errorf("fwlogstore: read layer: %w", err)
-	}
-	defer rows.Close()
-	edges := make(map[layerKey]*LayerEdge)
-	// Rule name sets repeat across keys; each stored text is decoded once.
-	names := make(map[string]netdevcontract.FWLogAttrSet)
-	groups := 0
-	for rows.Next() {
-		if groups >= MaxLayerGroups {
-			out.ScanCut = true
-			break
-		}
-		groups++
-		var dev, src, dst, action, rule, ruleNames string
-		var srcRed, dstRed int
-		var sessions, bytes float64
-		var inc sql.NullInt64
-		if err := rows.Scan(&dev, &src, &srcRed, &dst, &dstRed, &action, &rule, &ruleNames, &sessions, &bytes, &inc); err != nil {
-			return TrafficLayer{}, fmt.Errorf("fwlogstore: scan layer row: %w", err)
-		}
-		k := layerKey{src: c.layerEnd(src, srcRed == 1), dst: c.layerEnd(dst, dstRed == 1), action: action, ruleUUID: rule}
-		e, ok := edges[k]
-		if !ok {
-			if len(edges) >= MaxLayerKeys {
-				out.OmittedEdges++
-				continue
-			}
-			e = &LayerEdge{Src: k.src, Dst: k.dst, Action: action, RuleUUID: rule, RuleNames: []string{}, Devices: []string{}}
-			edges[k] = e
-		}
-		e.Sessions = satAdd(e.Sessions, floatCount(sessions))
-		e.Bytes = satAdd(e.Bytes, floatCount(bytes))
-		e.Incomplete = e.Incomplete || (inc.Valid && inc.Int64 == 1)
-		switch {
-		case slices.Contains(e.Devices, dev):
-		case len(e.Devices) < MaxLayerDevices:
-			e.Devices = append(e.Devices, dev)
-		default:
-			e.MoreDevices = true
-		}
-		set, ok := names[ruleNames]
-		if !ok {
-			if set, err = decodeAttr(ruleNames); err != nil {
-				return TrafficLayer{}, err
-			}
-			names[ruleNames] = set
-		}
-		merged := mergeAttr(netdevcontract.FWLogAttrSet{Values: e.RuleNames, Other: e.RuleNamesOther}, set)
-		e.RuleNames, e.RuleNamesOther = merged.Values, merged.Other
-	}
-	if err := rows.Err(); err != nil {
-		if !budgetCut() {
-			return TrafficLayer{}, fmt.Errorf("fwlogstore: read layer: %w", err)
-		}
+	cut, err := r.readRows(readCtx, tx, lo, hi)
+	switch {
+	case err != nil && budgetCut():
+		out.ScanCut = true
+	case err != nil:
+		return TrafficLayer{}, err
+	case cut:
 		out.ScanCut = true
 	}
 
-	out.Edges = make([]LayerEdge, 0, min(len(edges), maxEdges))
-	all := make([]*LayerEdge, 0, len(edges))
-	for _, e := range edges {
+	all := make([]*layerEdgeState, 0, len(r.edges))
+	for _, e := range r.edges {
 		all = append(all, e)
 	}
-	slices.SortFunc(all, compareLayerEdges)
-	for i, e := range all {
-		if i >= maxEdges {
-			out.OmittedEdges += len(all) - maxEdges
-			break
-		}
+	slices.SortFunc(all, compareLayerStates)
+	out.OmittedEdges = len(r.omitted)
+	if len(all) > maxEdges {
+		out.OmittedEdges += len(all) - maxEdges
+		all = all[:maxEdges]
+	}
+	out.Edges = make([]LayerEdge, 0, len(all))
+	for _, e := range all {
 		slices.Sort(e.Devices)
-		out.Edges = append(out.Edges, *e)
+		out.Edges = append(out.Edges, e.LayerEdge)
 	}
 	return out, nil
+}
+
+// readHours counts the stored traffic hours of the window and remembers
+// the incomplete ones.
+func (r *layerRead) readHours(ctx context.Context, tx *sql.Tx, lo, hi int64, out *TrafficLayer) error {
+	rows, err := tx.QueryContext(ctx, `SELECT device_id, hour, state = 'incomplete' FROM fwlog_hours
+		WHERE log_type = 'traffic' AND hour >= ? AND hour < ?`, lo, hi)
+	if err != nil {
+		return fmt.Errorf("fwlogstore: read layer hours: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var dh deviceHour
+		var inc bool
+		if err := rows.Scan(&dh.device, &dh.hour, &inc); err != nil {
+			return fmt.Errorf("fwlogstore: scan layer hour: %w", err)
+		}
+		out.Hours++
+		if inc {
+			out.IncompleteHours++
+			r.incomplete[dh] = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("fwlogstore: read layer hours: %w", err)
+	}
+	return nil
+}
+
+// readRows streams the rows of the window into the held edges. It reports
+// cut when a cap stopped it; an error is returned wrapped, also when the
+// context ended it.
+func (r *layerRead) readRows(ctx context.Context, tx *sql.Tx, lo, hi int64) (cut bool, err error) {
+	rows, err := tx.QueryContext(ctx, trafficLayerSQL, lo, hi)
+	if err != nil {
+		return false, fmt.Errorf("fwlogstore: read layer: %w", err)
+	}
+	defer rows.Close()
+	var dev, src, dst, action, rule, ruleNames sql.RawBytes
+	var hour, srcRed, dstRed, sessions, bytes int64
+	n := 0
+	for rows.Next() {
+		if n >= MaxLayerRows {
+			return true, nil
+		}
+		n++
+		if err := rows.Scan(&dev, &hour, &srcRed, &src, &dstRed, &dst, &action, &rule, &ruleNames, &sessions, &bytes); err != nil {
+			return false, fmt.Errorf("fwlogstore: scan layer row: %w", err)
+		}
+		k := layerKey{src: r.end(src, srcRed == 1), dst: r.end(dst, dstRed == 1), action: r.text(action), ruleUUID: r.text(rule)}
+		if _, gone := r.omitted[k]; gone {
+			continue
+		}
+		e, ok := r.edges[k]
+		if !ok {
+			if len(r.edges) >= r.maxKeys {
+				r.compact()
+				if len(r.omitted) >= layerOmittedFactor*r.maxKeys {
+					return true, nil
+				}
+			}
+			e = &layerEdgeState{LayerEdge: LayerEdge{Src: k.src, Dst: k.dst, Action: k.action, RuleUUID: k.ruleUUID,
+				RuleNames: []string{}, Devices: []string{}}}
+			r.edges[k] = e
+		}
+		device := r.text(dev)
+		e.Sessions = satAdd(e.Sessions, max(sessions, 0))
+		e.Bytes = satAdd(e.Bytes, max(bytes, 0))
+		e.Incomplete = e.Incomplete || r.incomplete[deviceHour{device: device, hour: hour}]
+		switch {
+		case slices.Contains(e.Devices, device):
+		case len(e.Devices) < MaxLayerDevices:
+			e.Devices = append(e.Devices, device)
+		default:
+			e.MoreDevices = true
+		}
+		if err := r.mergeNames(e, ruleNames); err != nil {
+			return false, err
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return false, fmt.Errorf("fwlogstore: read layer: %w", err)
+	}
+	return false, nil
+}
+
+// compact keeps the largest half of the held edges (by sessions and bytes
+// so far) and moves the others to the left-out keys.
+func (r *layerRead) compact() {
+	all := make([]*layerEdgeState, 0, len(r.edges))
+	for _, e := range r.edges {
+		all = append(all, e)
+	}
+	slices.SortFunc(all, compareLayerStates)
+	for _, e := range all[max(r.maxKeys/2, 1):] {
+		k := layerKey{src: e.Src, dst: e.Dst, action: e.Action, ruleUUID: e.RuleUUID}
+		delete(r.edges, k)
+		r.omitted[k] = struct{}{}
+	}
+}
+
+// end returns the layer end of a stored address column, cached by text.
+func (r *layerRead) end(text sql.RawBytes, reduced bool) netip.Addr {
+	if reduced {
+		return netip.Addr{}
+	}
+	if a, ok := r.ends[string(text)]; ok {
+		return a
+	}
+	a := r.c.layerEnd(string(text), false)
+	if len(r.ends) < maxLayerCache {
+		r.ends[string(text)] = a
+	}
+	return a
+}
+
+// text returns the stored text as a string, interned while the cache has
+// room.
+func (r *layerRead) text(b sql.RawBytes) string {
+	if s, ok := r.texts[string(b)]; ok {
+		return s
+	}
+	s := string(b)
+	if len(r.texts) < maxLayerCache {
+		r.texts[s] = s
+	}
+	return s
+}
+
+// mergeNames merges a stored rule name set into an edge once; each stored
+// text is decoded once while the cache has room.
+func (r *layerRead) mergeNames(e *layerEdgeState, raw sql.RawBytes) error {
+	id, ok := r.nameIDs[string(raw)]
+	var set netdevcontract.FWLogAttrSet
+	switch {
+	case ok:
+		if slices.Contains(e.seenNames, id) {
+			return nil
+		}
+		set = r.nameSets[id]
+	default:
+		var err error
+		if set, err = decodeAttr(string(raw)); err != nil {
+			return err
+		}
+		id = -1
+		if len(r.nameSets) < maxLayerCache {
+			id = len(r.nameSets)
+			r.nameSets = append(r.nameSets, set)
+			r.nameIDs[string(raw)] = id
+		}
+	}
+	if id >= 0 && len(e.seenNames) < maxLayerSeenNameSets {
+		e.seenNames = append(e.seenNames, id)
+	}
+	merged := mergeAttr(netdevcontract.FWLogAttrSet{Values: e.RuleNames, Other: e.RuleNamesOther}, set)
+	e.RuleNames, e.RuleNamesOther = merged.Values, merged.Other
+	return nil
 }
 
 // layerEnd returns the internal address of a stored column, or the zero
@@ -258,15 +412,9 @@ func (c classifier) layerEnd(text string, reduced bool) netip.Addr {
 	return a.Unmap()
 }
 
-// floatCount converts a TOTAL() of non-negative counters, saturating.
-func floatCount(f float64) int64 {
-	switch {
-	case f <= 0 || math.IsNaN(f):
-		return 0
-	case f >= math.MaxInt64:
-		return math.MaxInt64
-	}
-	return int64(f)
+// compareLayerStates orders held edges like compareLayerEdges.
+func compareLayerStates(a, b *layerEdgeState) int {
+	return compareLayerEdges(&a.LayerEdge, &b.LayerEdge)
 }
 
 // compareLayerEdges orders by sessions, then bytes (largest first), then

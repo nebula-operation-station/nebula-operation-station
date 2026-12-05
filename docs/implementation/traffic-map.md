@@ -102,19 +102,36 @@ An admin-only, switchable layer "Firewall" that draws the hourly firewall
 log aggregates (`fwlog.db`, ADR 0012 D5) over the map (previously: the
 traffic map had no firewall-log data).
 
-- **Store read.** `fwlogstore.(*Store).TrafficLayer` reads the traffic
-  aggregates of a window grouped over all hours (one SQL `GROUP BY`
-  through the index `fwlog_traffic_hour`) and folds them per internal
-  source, internal destination, action and rule. Every external address
-  (outside the IPAM networks and the special ranges, or stored as a
-  reduced /24 or /48 prefix) becomes the one external end inside the
-  store, so no external address leaves it through this read. Hours past
-  the 30-day retention are never read, also before the pruning ran.
-  Bounds: `MaxLayerEdges` (4,000), `MaxLayerKeys` (50,000),
-  `MaxLayerGroups` (500,000) and a wall-clock budget `MaxLayerDuration`
-  (5 s, a context deadline); a cut is reported (`OmittedEdges`,
-  `ScanCut`), never silent. Measured: a 21-day window over 20,160 rows
-  in about 0.1 s (`TestTrafficLayerReadsTwentyOneDays`).
+- **Store read.** `fwlogstore.(*Store).TrafficLayer` streams the traffic
+  rows of a window newest hour first from the covering index
+  `fwlog_traffic_layer` (migration `0003_fwlog_traffic_layer.sql`: hour
+  first, then every column the read needs; SQLite picks it on its own, no
+  row lookup, no sort) and folds them in Go per internal source, internal
+  destination, action and rule (previously, fix round 1: one SQL
+  `GROUP BY` of the raw addresses through the non-covering index
+  `fwlog_traffic_hour`, whose temporary B-tree was built before the first
+  row arrived, so at lab volume the budget could pass with nothing read).
+  Every external address (outside the IPAM networks and the special
+  ranges, or stored as a reduced /24 or /48 prefix) becomes the one
+  external end inside the store, so no external address leaves it
+  through this read. Hours past the 30-day retention are never read, also
+  before the pruning ran. Bounds: `MaxLayerEdges` (4,000), `MaxLayerKeys`
+  (50,000 folded keys held; past it the largest half so far stays and
+  the rest is left out, each left-out key counted once and its later rows
+  skipped; previously: new keys dropped in scan order and counted once
+  per row), at most 200,000 left-out keys remembered, `MaxLayerRows`
+  (10,080,000 = 21 days at the per-hour key cap of one device;
+  previously `MaxLayerGroups`, 500,000) and a wall-clock budget
+  `MaxLayerDuration` (5 s, a context deadline); a cut is reported
+  (`OmittedEdges`, `ScanCut`; with `ScanCut` the edges cover the newest
+  hours read), never silent. The index is a second copy of these columns
+  on disk. Measured (`TestTrafficLayerReadsTwentyOneDays`, development
+  host, 2026-12-05): 21 days at 1,000 keys per hour (504,000 rows, 5 % of
+  the per-hour key cap) in 1.25 s against 0.9 to 1.0 s for one plain read
+  of the same rows; the previous read needed 2.8 s for its SQL alone. The
+  test bounds the read at 2.5 times the plain read on the same machine
+  and, without the race detector, at `MaxLayerDuration`; under the race
+  detector it runs a tenth of the volume.
 - **Server side, admin-only.** `internal/web/ui/trafficmap`
   (`firewall.go`) takes `Options.Firewall` (`FirewallOptions`: `IsAdmin`,
   `Source`, `Nodes`, `Now`). For admins the page shows the switch

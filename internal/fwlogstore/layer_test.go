@@ -4,7 +4,9 @@ package fwlogstore
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"math"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -223,42 +225,196 @@ func TestTrafficLayerBudgetCutsAndSaysSo(t *testing.T) {
 	}
 }
 
-// TestTrafficLayerReadsTwentyOneDays:the 21-day window over a full hourly
-// dataset is read through the hour index, folds every hour of a key into
-// one edge and stays fast.
-func TestTrafficLayerReadsTwentyOneDays(t *testing.T) {
-	const days, keys = 21, 40
-	now := base.Add(days * 24 * time.Hour)
-	c := &clock{t: now}
+// TestTrafficLayerCompactsKeysLargestFirstAndCountsOnce: past the key cap
+// the largest keys so far stay, and every left-out key is counted once,
+// also when several devices logged it.
+func TestTrafficLayerCompactsKeysLargestFirstAndCountsOnce(t *testing.T) {
+	c := &clock{t: base.Add(2 * time.Hour)}
 	s := openTest(t, c)
-	// This test checks the result and the plan; the budget has its own
-	// test, and the race detector slows SQLite down a lot.
-	s.layerBudget = time.Minute
-	ctx := context.Background()
-	tx, err := s.db.BeginTx(ctx, nil)
+	s.layerKeys = 4
+	// Sessions of the keys from 192.168.1.1 to 192.168.1.6.
+	sessions := []uint64{4, 3, 5, 6, 2, 1}
+	var aggs []netdevcontract.FWTrafficAggregate
+	for i, n := range sessions {
+		aggs = append(aggs, traffic(fmt.Sprintf("192.168.1.%d", i+1), extA, n, base))
+	}
+	mustIngest(t, s, trafficHour(base, aggs...), base.Add(time.Hour))
+	second := trafficHour(base, aggs...)
+	second.DeviceID = "fw-2"
+	mustIngest(t, s, second, base.Add(time.Hour))
+
+	// The rows arrive in the order of the backward index scan (newest
+	// hour first, then device and address text descending): fw-2 with
+	// .6 (1), .5 (2), .4 (6) and .3 (5) fills the cap, .2 compacts it to
+	// the two largest so far (.4 and .3) and leaves out .6 and .5, then
+	// .2 (3) and .1 (4) are added. fw-1 logs all six again; its rows of
+	// the left-out keys are skipped, not counted again.
+	l := mustLayer(t, s, layerQuery(base, base.Add(time.Hour)))
+	if l.OmittedEdges != 2 || !l.Truncated() || l.ScanCut {
+		t.Fatalf("left-out keys must be counted once each: %+v", l)
+	}
+	want := []int64{6, 5, 4, 3}
+	if len(l.Edges) != len(want) {
+		t.Fatalf("edges: %+v", l.Edges)
+	}
+	for i, e := range l.Edges {
+		if e.Sessions != 2*want[i] || len(e.Devices) != 2 {
+			t.Fatalf("edge %d: %+v, want %d sessions from 2 devices", i, e, 2*want[i])
+		}
+	}
+}
+
+// TestTrafficLayerStopsAtLeftOutKeyBound: when the remembered left-out keys
+// reach their bound, the read stops and says so.
+func TestTrafficLayerStopsAtLeftOutKeyBound(t *testing.T) {
+	c := &clock{t: base.Add(2 * time.Hour)}
+	s := openTest(t, c)
+	s.layerKeys = 2
+	var aggs []netdevcontract.FWTrafficAggregate
+	for i := 1; i <= 40; i++ {
+		aggs = append(aggs, traffic(fmt.Sprintf("192.168.1.%d", i), extA, uint64(i), base))
+	}
+	mustIngest(t, s, trafficHour(base, aggs...), base.Add(time.Hour))
+	l := mustLayer(t, s, layerQuery(base, base.Add(time.Hour)))
+	if !l.ScanCut || l.OmittedEdges != layerOmittedFactor*2 || len(l.Edges) > 2 {
+		t.Fatalf("left-out bound: %+v", l)
+	}
+}
+
+// Volume of the 21-day test. NS-12 caps a stored hour at
+// netdevcontract.MaxFWLogKeysPerHour = 20,000 keys (src, dst, proto, port,
+// action, rule) per device; a homelab firewall logs far fewer, and no lab
+// figure is recorded yet (NS-03). layerTestKeysPerHour (layer_bound_test.go)
+// is 1,000 keys per hour (5 % of the cap, a busy lab): 21 days × 24 h ×
+// 1,000 = 504,000 rows. 70 % of the keys go to external addresses that
+// change every hour, given in full for the newest 7 days and as /24
+// prefixes before (Q2 reduction), so grouping by the raw address keeps
+// about 258,000 groups while the folded layer has 156 edges. Under the
+// race detector the volume is a tenth (layer_bound_race_test.go).
+const (
+	layerTestDays = 21
+	layerTestRows = layerTestDays * 24 * layerTestKeysPerHour
+	// layerTestRelativeBound bounds the layer read as a multiple of one
+	// plain read of the same rows (every column the layer needs, no
+	// window, no order, no fold) on the same machine, so the bound holds
+	// on a slow CI runner and under the race detector alike. Measured on
+	// the development host (Go 1.27.3, 2026-12-05): the layer read is
+	// 1.2 to 1.4 times the plain read; the previous read (GROUP BY of the
+	// raw addresses over the non-covering hour index, then the fold) took
+	// 3.1 times without and 3.8 times with the race detector for its SQL
+	// alone, before any fold.
+	layerTestRelativeBound = 2.5
+)
+
+// timeMin runs f twice and returns the shorter duration, to damp noise.
+func timeMin(t *testing.T, f func()) time.Duration {
+	t.Helper()
+	best := time.Duration(math.MaxInt64)
+	for range 2 {
+		start := time.Now()
+		f()
+		best = min(best, time.Since(start))
+	}
+	return best
+}
+
+// plainRead reads every row of the traffic table once with the columns of
+// trafficLayerSQL and returns the row count.
+func plainRead(t *testing.T, s *Store) int {
+	t.Helper()
+	rows, err := s.db.Query(`SELECT device_id, hour, src_reduced, src, dst_reduced, dst, action, rule_uuid, rule_names, sessions, bytes
+		FROM fwlog_traffic_hourly NOT INDEXED`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	sets := `{"values":["allow-web"],"other":0}`
-	for h := 0; h < days*24; h++ {
-		hour := base.Add(time.Duration(h) * time.Hour).Unix()
-		if _, err := tx.Exec(`INSERT INTO fwlog_hours (device_id, log_type, hour, state, reasons, dropped_keys, invalid_records,
-			pages_read, records_read, row_count, observed_at, ingested_at, reduced) VALUES (?, 'traffic', ?, 'complete', '', 0, 0, 1, ?, ?, 0, 0, 0)`,
-			device, hour, keys, keys); err != nil {
+	defer rows.Close()
+	var dev, src, dst, action, rule, names sql.RawBytes
+	var hour, srcRed, dstRed, sessions, bytes int64
+	n := 0
+	for rows.Next() {
+		if err := rows.Scan(&dev, &hour, &srcRed, &src, &dstRed, &dst, &action, &rule, &names, &sessions, &bytes); err != nil {
 			t.Fatal(err)
 		}
-		for k := 0; k < keys; k++ {
-			if _, err := tx.Exec(`INSERT INTO fwlog_traffic_hourly (device_id, hour, src, dst, proto, dst_port, action, rule_uuid,
-				src_reduced, dst_reduced, sessions, bytes, first_seen, last_seen, rule_names, applications, src_zones, dst_zones)
-				VALUES (?, ?, ?, ?, 'tcp', 443, 'allow', ?, 0, 0, 1, 100, ?, ?, ?, ?, ?, ?)`,
-				device, hour, fmt.Sprintf("192.168.1.%d", k%20+1), fmt.Sprintf("8.8.%d.%d", h%200, k+1), uuid, hour, hour, sets, sets, sets, sets); err != nil {
-				t.Fatal(err)
-			}
-		}
+		n++
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// fillLayerTraffic stores hours × keys traffic rows of device fw-1 ending
+// at now, generated inside SQLite (an insert per row from Go would take
+// longer than the read under test). Key j of every hour goes from
+// 192.168.1.(j%60+1) to an internal 192.168.2.x for j%10 < 3, otherwise
+// to an external address; j%7 == 0 is denied; the rule is j%20.
+func fillLayerTraffic(t *testing.T, s *Store, hours, keys int, now time.Time) {
+	t.Helper()
+	tx, err := s.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	first := now.Add(-time.Duration(hours) * time.Hour).Unix()
+	reducedBefore := now.Add(-7 * 24 * time.Hour).Unix()
+	if _, err := tx.Exec(`WITH RECURSIVE h(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM h WHERE i < ?)
+		INSERT INTO fwlog_hours (device_id, log_type, hour, state, reasons, dropped_keys, invalid_records,
+			pages_read, records_read, row_count, observed_at, ingested_at, reduced)
+		SELECT ?, 'traffic', ?+i*3600, 'complete', '', 0, 0, 1, ?, ?, 0, 0, (?+i*3600 < ?) FROM h`,
+		hours-1, device, first, keys, keys, first, reducedBefore); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`WITH RECURSIVE h(i) AS (SELECT 0 UNION ALL SELECT i+1 FROM h WHERE i < ?),
+		k(j) AS (SELECT 0 UNION ALL SELECT j+1 FROM k WHERE j < ?),
+		r(hour, red, j) AS (SELECT ?+i*3600, (?+i*3600 < ?), j FROM h, k)
+		INSERT INTO fwlog_traffic_hourly (device_id, hour, src, dst, proto, dst_port, action, rule_uuid,
+			src_reduced, dst_reduced, sessions, bytes, first_seen, last_seen, rule_names, applications, src_zones, dst_zones)
+		SELECT ?, hour, '192.168.1.' || (j % 60 + 1),
+			CASE WHEN j % 10 < 3 THEN '192.168.2.' || (j % 40 + 1)
+			     WHEN red THEN '8.' || ((hour / 3600) % 200) || '.' || (j % 250) || '.0/24'
+			     ELSE '8.' || ((hour / 3600) % 200) || '.' || (j % 250) || '.' || (j / 250 % 250 + 1) END,
+			'tcp', j, CASE WHEN j % 7 = 0 THEN 'deny' ELSE 'allow' END, printf('rule-%02d', j % 20),
+			0, CASE WHEN j % 10 < 3 THEN 0 ELSE red END, 1, 100, hour, hour,
+			printf('{"values":["rule-%02d"],"other":0}', j % 20), '{"values":["ssl"],"other":0}',
+			'{"values":["trust"],"other":0}', '{"values":["untrust"],"other":0}'
+		FROM r`, hours-1, keys-1, first, first, reducedBefore, device); err != nil {
+		t.Fatal(err)
 	}
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// layerTestEdges returns the folded edges fillLayerTraffic produces.
+func layerTestEdges(keys int) map[layerKey]bool {
+	out := make(map[layerKey]bool)
+	for j := range keys {
+		k := layerKey{src: addr(fmt.Sprintf("192.168.1.%d", j%60+1)), action: "allow", ruleUUID: fmt.Sprintf("rule-%02d", j%20)}
+		if j%10 < 3 {
+			k.dst = addr(fmt.Sprintf("192.168.2.%d", j%40+1))
+		}
+		if j%7 == 0 {
+			k.action = "deny"
+		}
+		out[k] = true
+	}
+	return out
+}
+
+// TestTrafficLayerReadsTwentyOneDays: the 21-day window over a realistic
+// lab volume is answered from the covering index that SQLite picks on its
+// own (no INDEXED BY), with no sort; every hour of a key folds into one
+// edge, and the read stays inside layerTestBound (layer_bound_test.go).
+func TestTrafficLayerReadsTwentyOneDays(t *testing.T) {
+	now := base.Add(layerTestDays * 24 * time.Hour)
+	c := &clock{t: now}
+	s := openTest(t, c)
+	// A budget cut would turn a slow read into a short ScanCut result;
+	// this test measures the whole read instead (the budget has its own
+	// test).
+	s.layerBudget = time.Hour
+	fillLayerTraffic(t, s, layerTestDays*24, layerTestKeysPerHour, now)
+	ctx := context.Background()
 
 	plan, err := s.db.QueryContext(ctx, "EXPLAIN QUERY PLAN "+trafficLayerSQL, base.Unix(), now.Unix())
 	if err != nil {
@@ -274,22 +430,44 @@ func TestTrafficLayerReadsTwentyOneDays(t *testing.T) {
 		steps = append(steps, detail)
 	}
 	_ = plan.Close()
-	if joined := strings.Join(steps, "\n"); !strings.Contains(joined, "INDEX fwlog_traffic_hour") {
-		t.Fatalf("the layer read must use the hour index, plan:\n%s", joined)
+	joined := strings.Join(steps, "\n")
+	if strings.Contains(trafficLayerSQL, "INDEXED BY") || !strings.Contains(joined, "USING COVERING INDEX fwlog_traffic_layer (hour>? AND hour<?)") {
+		t.Fatalf("the layer read must range over the covering index of its own choice, plan:\n%s", joined)
+	}
+	if strings.Contains(joined, "TEMP B-TREE") {
+		t.Fatalf("the layer read must not sort, plan:\n%s", joined)
 	}
 
-	start := time.Now()
-	l := mustLayer(t, s, layerQuery(now.Add(-days*24*time.Hour), now))
-	took := time.Since(start)
-	t.Logf("21-day layer read over %d rows: %v", days*24*keys, took)
-	if len(l.Edges) != 20 || l.Hours != days*24 {
-		t.Fatalf("edges = %d, hours = %d; want 20 and %d", len(l.Edges), l.Hours, days*24)
+	plain := timeMin(t, func() {
+		if n := plainRead(t, s); n != layerTestRows {
+			t.Fatalf("plain read: %d rows, want %d", n, layerTestRows)
+		}
+	})
+	var l TrafficLayer
+	took := timeMin(t, func() { l = mustLayer(t, s, layerQuery(now.Add(-layerTestDays*24*time.Hour), now)) })
+	bound := time.Duration(layerTestRelativeBound * float64(plain))
+	t.Logf("21-day layer read over %d rows: %v; plain read %v, relative bound %v, absolute bound %v", layerTestRows, took, plain, bound, layerTestAbsoluteBound)
+	if took > bound {
+		t.Errorf("21-day layer read over %d rows took %v, more than %.1f × the plain read of %v", layerTestRows, took, layerTestRelativeBound, plain)
+	}
+	if layerTestAbsoluteBound > 0 && took > layerTestAbsoluteBound {
+		t.Errorf("21-day layer read over %d rows took %v, more than its budget %v", layerTestRows, took, layerTestAbsoluteBound)
+	}
+	want := layerTestEdges(layerTestKeysPerHour)
+	if len(l.Edges) != len(want) || l.Hours != layerTestDays*24 || l.Truncated() {
+		t.Fatalf("edges = %d, hours = %d, truncated %v; want %d, %d, false", len(l.Edges), l.Hours, l.Truncated(), len(want), layerTestDays*24)
 	}
 	var sessions int64
 	for _, e := range l.Edges {
+		if !want[layerKey{src: e.Src, dst: e.Dst, action: e.Action, ruleUUID: e.RuleUUID}] {
+			t.Fatalf("unexpected edge %+v", e)
+		}
+		if len(e.RuleNames) != 1 || e.RuleNames[0] != e.RuleUUID || e.RuleNamesOther != 0 {
+			t.Fatalf("rule names of %+v", e)
+		}
 		sessions += e.Sessions
 	}
-	if sessions != days*24*keys {
-		t.Fatalf("sessions = %d, want %d", sessions, days*24*keys)
+	if sessions != layerTestRows {
+		t.Fatalf("sessions = %d, want %d", sessions, layerTestRows)
 	}
 }
