@@ -352,7 +352,7 @@ func pageHref(window, focus string, layer bool) string {
 	if focus != "" {
 		v.Set("focus", focus)
 	}
-	if layer != firewallDefaultOn {
+	if (layer && !firewallDefaultOn) || (!layer && firewallDefaultOn) {
 		v.Set(FirewallParam, onOff(layer))
 	}
 	return PagePath + "?" + v.Encode()
