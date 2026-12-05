@@ -164,8 +164,6 @@ schedules the reads, NS-13):
   re-check and after the call, so a log key rotated between calls makes the
   lease stale. `NetDeviceInfo.log_credential_version` carries the version
   to the CLI lease builder.
-- **Per-page request budget**: the lease is charged one run per call, not
-  one per log job (`internal/executor/netdev_grant.go`).
 - **NS-03 verify**: field names (`tid`, `threatid`, `repeatcnt`), the
   `skip` paging parameter, the device time zone of `time_generated`, the
   action sets, and the real element count of a log entry. The page size
