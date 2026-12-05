@@ -225,6 +225,41 @@ func TestTrafficLayerBudgetCutsAndSaysSo(t *testing.T) {
 	}
 }
 
+// TestLayerIndexMigrationUpgradesStore: a store at schema version 2 gets
+// the covering layer index on open, and its rows read the same.
+func TestLayerIndexMigrationUpgradesStore(t *testing.T) {
+	c := &clock{t: base.Add(2 * time.Hour)}
+	dir := filepath.Join(t.TempDir(), "fwlog")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "fwlog.db")
+	s, err := Open(path, Options{Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustIngest(t, s, trafficHour(base, traffic(intA, extA, 3, base)), base.Add(time.Hour))
+	if _, err := s.db.Exec(`DROP INDEX fwlog_traffic_layer; PRAGMA user_version = 2`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path, Options{Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var n int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'fwlog_traffic_layer'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("layer index after upgrade: %d (%v)", n, err)
+	}
+	l := mustLayer(t, s, layerQuery(base, base.Add(time.Hour)))
+	if e, ok := findEdge(l, addr(intA), netip.Addr{}, "allow"); !ok || e.Sessions != 3 {
+		t.Fatalf("read after upgrade: %+v", l)
+	}
+}
+
 // TestTrafficLayerCompactsKeysLargestFirstAndCountsOnce: past the key cap
 // the largest keys so far stay, and every left-out key is counted once,
 // also when several devices logged it.
