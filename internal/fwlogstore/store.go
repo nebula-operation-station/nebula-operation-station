@@ -97,6 +97,9 @@ type Store struct {
 	db       *sql.DB
 	now      func() time.Time
 	prefixes InternalPrefixes
+	// layerBudget is the wall-clock budget of one TrafficLayer read
+	// (MaxLayerDuration; tests lower it).
+	layerBudget time.Duration
 }
 
 // Options configure Open.
@@ -151,7 +154,7 @@ func Open(path string, o Options) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
-	return &Store{db: db, now: o.Now, prefixes: o.Internal}, nil
+	return &Store{db: db, now: o.Now, prefixes: o.Internal, layerBudget: MaxLayerDuration}, nil
 }
 
 // Close closes the database.
