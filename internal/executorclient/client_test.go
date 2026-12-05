@@ -577,3 +577,15 @@ func TestDefaultAuthorizeRunTimeout(t *testing.T) {
 		t.Fatalf("authorize run within the default 10s timeout: %v", err)
 	}
 }
+
+// TestServerClientNeverRequestsApprovedDigest: the server's client refuses
+// GetApprovedBaselineDigest locally (ADR 0015 D7, Entscheidung 04.12.2026
+// #11). The Client has no connection, so any attempt to send would fail
+// differently; the refusal comes before the network.
+func TestServerClientNeverRequestsApprovedDigest(t *testing.T) {
+	c := &Client{}
+	resp, err := c.GetApprovedBaselineDigest(context.Background(), &pb.GetApprovedBaselineDigestRequest{HostId: "web-1"})
+	if resp != nil || status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("GetApprovedBaselineDigest = %v, %v; want local PermissionDenied", resp, err)
+	}
+}
