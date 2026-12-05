@@ -1807,13 +1807,13 @@ kind `fwlog.retention_overdue`). Pages that show the data apply the 7- and
 `server.db`. `nebula backup` copies only `server.db`, so firewall logs are
 **not in any backup**; after a restore collection starts again with the next
 hour. `nebula restore` moves the old data directory aside
-(`*.pre-restore-<time>`), and with it the old `fwlog/fwlog.db`. Nebula's
-retention job does not run on that copy, so it keeps full external
-addresses beyond 7 days. Once you no longer need the rollback, delete the
-whole `*.pre-restore-<time>` directory, or at least its `fwlog/`
-directory (`sudo rm -r /var/lib/nebula/server.pre-restore-<time>/fwlog`).
-If you roll back instead, the retention job applies the 7- and 30-day
-rules to the old data on its next run.
+(`*.pre-restore-<time>`), and with it the old `fwlog/fwlog.db`. The
+hourly retention job also runs on the `fwlog/fwlog.db` of every
+`<data_dir>.pre-restore-<time>` copy, so the 7- and 30-day rules hold
+there too (each run logs one line per copy; a copy without a store is left
+alone). Once you no longer need the rollback, delete the whole
+`*.pre-restore-<time>` directory. (Before this, the copy kept full
+external addresses until it was deleted by hand.)
 
 **Who can see it.** Admins only. There is no API scope and no export for
 firewall logs. The status line is at `/firewall-logs/status` (plain text):
@@ -1823,10 +1823,13 @@ Firewall logs: last hour 2026-12-05 13:00 UTC, 1 incomplete, 2 missing (last 30 
 fw1 threat: last hour 2026-12-05 13:00 UTC, last complete 2026-12-05 13:00 UTC, 312 stored, 1 incomplete, 2 missing
 ```
 
-*Missing* counts the hours from the oldest stored hour of the last 30 days
-up to the last completed hour that have no record: gaps between stored
-hours and hours after the newest one (the collector was stopped, fell more
-than 48 hours behind, or lost its log key). An hour that ended less than
+*Missing* counts the hours of the last 30 days, from the first hour the
+firewall ever delivered up to the last completed hour, that have no
+record: gaps before, between and after stored hours (the collector was
+stopped, fell more than 48 hours behind, or lost its log key). A firewall
+that has delivered nothing for more than 30 days stays in the list with
+every hour missing. A firewall that never delivered an hour is not listed
+yet. An hour that ended less than
 an hour ago is still pending and not counted. Gaps are never filled
 silently; they stay visible here.
 
