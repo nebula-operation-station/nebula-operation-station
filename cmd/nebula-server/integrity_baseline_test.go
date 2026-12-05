@@ -459,21 +459,28 @@ func TestBaselineExecutorNotConnectedIsUnavailable(t *testing.T) {
 	}
 }
 
-// A rendering whose rebuilt list does not hash to the rendered digest is
-// refused and leaves neither a baseline nor a proposal behind.
+// A rendering that is malformed, has no usable executor digest, or names
+// another entry count than its list is refused and stores nothing. (A
+// well-formed digest is not compared with the list here: see
+// TestBaselineRecordStoresTheExecutorDigestAsRendered.)
 func TestBaselineRecordRefusesAListThatIsNotTheApprovedOne(t *testing.T) {
 	r := newBaselineRig(t)
 	ctx := testContext(t)
 	cases := map[string]func(p *pb.BaselineProposal){
-		"digest":       func(p *pb.BaselineProposal) { p.ProposalDigest = strings.Repeat("b", 64) },
-		"count":        func(p *pb.BaselineProposal) { p.EntryCount++ },
-		"other host":   func(p *pb.BaselineProposal) { p.HostId = "otherhost" },
-		"not added":    func(p *pb.BaselineProposal) { p.Entries[0].Change = pb.BaselineChange_BASELINE_CHANGE_CHANGED },
-		"path differs": func(p *pb.BaselineProposal) { p.Entries[1].NewRecord.Path = []byte("/etc/other") },
-		"hash kind":    func(p *pb.BaselineProposal) { p.Entries[2].NewRecord.HashKind = 9 },
-		"short hash":   func(p *pb.BaselineProposal) { p.Entries[2].NewRecord.HashSum = []byte{1} },
-		"entry type":   func(p *pb.BaselineProposal) { p.Entries[3].NewRecord.Type = 0 },
-		"no record":    func(p *pb.BaselineProposal) { p.Entries[3].NewRecord = nil },
+		"no digest":       func(p *pb.BaselineProposal) { p.ProposalDigest = "" },
+		"zero digest":     func(p *pb.BaselineProposal) { p.ProposalDigest = strings.Repeat("0", 64) },
+		"short digest":    func(p *pb.BaselineProposal) { p.ProposalDigest = strings.Repeat("b", 62) },
+		"upper digest":    func(p *pb.BaselineProposal) { p.ProposalDigest = strings.Repeat("B", 64) },
+		"non-hex digest":  func(p *pb.BaselineProposal) { p.ProposalDigest = strings.Repeat("g", 64) },
+		"count":           func(p *pb.BaselineProposal) { p.EntryCount++ },
+		"count too small": func(p *pb.BaselineProposal) { p.EntryCount-- },
+		"other host":      func(p *pb.BaselineProposal) { p.HostId = "otherhost" },
+		"not added":       func(p *pb.BaselineProposal) { p.Entries[0].Change = pb.BaselineChange_BASELINE_CHANGE_CHANGED },
+		"path differs":    func(p *pb.BaselineProposal) { p.Entries[1].NewRecord.Path = []byte("/etc/other") },
+		"hash kind":       func(p *pb.BaselineProposal) { p.Entries[2].NewRecord.HashKind = 9 },
+		"short hash":      func(p *pb.BaselineProposal) { p.Entries[2].NewRecord.HashSum = []byte{1} },
+		"entry type":      func(p *pb.BaselineProposal) { p.Entries[3].NewRecord.Type = 0 },
+		"no record":       func(p *pb.BaselineProposal) { p.Entries[3].NewRecord = nil },
 	}
 	for name, mut := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -485,10 +492,39 @@ func TestBaselineRecordRefusesAListThatIsNotTheApprovedOne(t *testing.T) {
 			if _, err := r.sync.store.GetApproved(ctx, r.hostID(t)); !errors.Is(err, fimstore.ErrNoBaseline) {
 				t.Fatalf("baseline stored: %v", err)
 			}
-			if _, err := r.sync.store.GetProposal(ctx, r.hostID(t)); !errors.Is(err, fimstore.ErrNoProposal) {
-				t.Fatalf("proposal left: %v", err)
+			if n := len(storedRows(t, r.sdb)); n != 0 {
+				t.Fatalf("%d list rows stored", n)
 			}
 		})
+	}
+}
+
+// The server stores the digest the executor rendered and does not hash the
+// list: a list that does not hash to it is stored as rendered, and the
+// executor reports it as a mismatch when the server sends it (the server
+// holds no digest check of its own any more).
+func TestBaselineRecordStoresTheExecutorDigestAsRendered(t *testing.T) {
+	r := newBaselineRig(t)
+	ctx := testContext(t)
+	p := renderInitial(t, scanRecords(8, nil))
+	named := strings.Repeat("b", 64)
+	if p.ProposalDigest == named {
+		t.Fatal("test digest equals the list hash")
+	}
+	p.ProposalDigest = named
+	a, err := r.sync.recordApprovedProposal(ctx, fimHost, p)
+	if err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	if a.Digest.String() != named || a.Entries != 8 || a.Version != 1 {
+		t.Fatalf("stored %+v, want the executor's digest %s", a, named)
+	}
+	cur, err := r.sync.store.GetApproved(ctx, r.hostID(t))
+	if err != nil || cur.Digest.String() != named {
+		t.Fatalf("stored digest %v, %v; want %s", cur.Digest, err, named)
+	}
+	if n := len(storedRows(t, r.sdb)); n != 8 {
+		t.Fatalf("%d list rows stored, want 8", n)
 	}
 }
 
@@ -602,17 +638,22 @@ func storeEmptyLists(t *testing.T, b *baselineSync, hosts ...string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := b.store.Propose(ctx, id, &fimscan.Result{ProfileID: fimscan.DefaultProfileID, Mode: fimscan.ModeFull}); err != nil {
-			t.Fatal(err)
-		}
-		p, err := b.store.GetProposal(ctx, id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := b.store.Approve(ctx, id, fimstore.Approval{Digest: p.Digest}); err != nil {
+		if _, err := storeAsExecutorApproved(ctx, b, id, nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
+}
+
+// storeAsExecutorApproved stores recs as the approved list of id with the
+// digest the executor would name for it (computed here in the test, as the
+// executor computes it), replacing prev.
+func storeAsExecutorApproved(ctx context.Context, b *baselineSync, id fimstore.HostID, prev *fimbaseline.Digest, recs []fimscan.Record) (fimstore.Approved, error) {
+	res := &fimscan.Result{ProfileID: fimscan.DefaultProfileID, Mode: fimscan.ModeFull, Records: recs}
+	base, err := fimbaseline.NewBaseline(res)
+	if err != nil {
+		return fimstore.Approved{}, err
+	}
+	return b.store.RecordApproved(ctx, id, fimstore.ExecutorApproval{Previous: prev, Digest: base.Digest(), Entries: base.Len(), List: res})
 }
 
 // A fim.scan run committed after a tick whose finish time is at or below
@@ -686,12 +727,8 @@ func (s *baselineSwapper) SendBaselineList(ctx context.Context, h *pb.CompareBas
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	p, err := s.b.store.Propose(ctx, id, &fimscan.Result{ProfileID: fimscan.DefaultProfileID, Mode: fimscan.ModeFull, Records: s.recs})
-	if err != nil {
-		s.t.Fatal(err)
-	}
 	prev := cur.Digest
-	if _, err := s.b.store.Approve(ctx, id, fimstore.Approval{Previous: &prev, Digest: p.Digest}); err != nil {
+	if _, err := storeAsExecutorApproved(ctx, s.b, id, &prev, s.recs); err != nil {
 		s.t.Fatal(err)
 	}
 	s.abortErr = entries(func(*pb.BaselineListEntry) error { s.streamd++; return nil })
@@ -738,11 +775,7 @@ func TestBaselineListChangedDuringComparisonIsRetried(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			p, err := b.store.Propose(ctx, id, &fimscan.Result{ProfileID: fimscan.DefaultProfileID, Mode: fimscan.ModeFull, Records: fimRecords(5, 1)})
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := b.store.Approve(ctx, id, fimstore.Approval{Digest: p.Digest}); err != nil {
+			if _, err := storeAsExecutorApproved(ctx, b, id, nil, fimRecords(5, 1)); err != nil {
 				t.Fatal(err)
 			}
 			out, err := b.compareHost(ctx, fimHost)

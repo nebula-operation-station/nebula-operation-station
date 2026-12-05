@@ -9,6 +9,8 @@ import (
 	"database/sql"
 	"errors"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -70,7 +72,8 @@ func newTestStore(t *testing.T, name string) (*Store, *sql.DB, HostID) {
 	return s, db, HostID(id)
 }
 
-// digestOf is the digest fimbaseline computes for the records of res.
+// digestOf is the digest fimbaseline computes for the records of res; in
+// these tests it stands for the digest the executor computed and named.
 func digestOf(t *testing.T, res *fimscan.Result) fimbaseline.Digest {
 	t.Helper()
 	b, err := fimbaseline.NewBaseline(res)
@@ -80,17 +83,20 @@ func digestOf(t *testing.T, res *fimscan.Result) fimbaseline.Digest {
 	return b.Digest()
 }
 
-// proposeAndApprove proposes res and approves it with the given previous
-// digest (nil for the first baseline).
-func proposeAndApprove(t *testing.T, s *Store, host HostID, prev *fimbaseline.Digest, res *fimscan.Result) Approved {
+// executorAnswer is what the executor names for res: its digest and entry
+// count, with prev as the approved digest the list replaces.
+func executorAnswer(t *testing.T, prev *fimbaseline.Digest, res *fimscan.Result) ExecutorApproval {
 	t.Helper()
-	p, err := s.Propose(context.Background(), host, res)
+	return ExecutorApproval{Previous: prev, Digest: digestOf(t, res), Entries: len(res.Records), List: res}
+}
+
+// record stores res as approved with the executor's digest and prev as the
+// expected previous digest (nil for the first list).
+func record(t *testing.T, s *Store, host HostID, prev *fimbaseline.Digest, res *fimscan.Result) Approved {
+	t.Helper()
+	a, err := s.RecordApproved(context.Background(), host, executorAnswer(t, prev, res))
 	if err != nil {
-		t.Fatalf("Propose: %v", err)
-	}
-	a, err := s.Approve(context.Background(), host, Approval{Previous: prev, Digest: p.Digest})
-	if err != nil {
-		t.Fatalf("Approve: %v", err)
+		t.Fatalf("RecordApproved: %v", err)
 	}
 	return a
 }
@@ -104,190 +110,244 @@ func countRows(t *testing.T, db *sql.DB, query string, args ...any) int {
 	return n
 }
 
-func TestFirstCompleteScanBecomesTrustOnFirstScanProposal(t *testing.T) {
+// requireNothingStored fails unless host has no approved list and no rows.
+func requireNothingStored(t *testing.T, s *Store, db *sql.DB, host HostID) {
+	t.Helper()
+	if _, err := s.GetApproved(context.Background(), host); !errors.Is(err, ErrNoBaseline) {
+		t.Errorf("refused list stored as approved: %v", err)
+	}
+	for _, table := range []string{"fim_baselines", "fim_baseline_entries", "fim_baseline_mounts"} {
+		if n := countRows(t, db, `SELECT COUNT(*) FROM `+table+` WHERE host_id = ?`, host); n != 0 {
+			t.Errorf("%d rows in %s after a refused list", n, table)
+		}
+	}
+}
+
+// The stored digest is the one the executor named. The store does not hash
+// the list: a digest that is not the list's hash is stored as it is, and
+// the executor finds the mismatch when it compares the list
+// (executor TestRewrittenBaselineListIsTamper).
+func TestStoredDigestIsTheExecutorsDigest(t *testing.T) {
 	s, _, host := newTestStore(t, "web-1")
+	ctx := context.Background()
 	res := scan(file("/etc/hosts", 1), file("/etc/passwd", 2))
-	p, err := s.Propose(context.Background(), host, res)
+	named := fimbaseline.Digest(sha256.Sum256([]byte("digest named by the executor")))
+	if named == digestOf(t, res) {
+		t.Fatal("test digest equals the list hash")
+	}
+	a, err := s.RecordApproved(ctx, host, ExecutorApproval{Digest: named, Entries: 2, List: res})
 	if err != nil {
-		t.Fatalf("Propose: %v", err)
+		t.Fatalf("RecordApproved: %v", err)
 	}
-	if !p.TrustOnFirstScan() || p.BaseVersion != 0 || p.BaseDigest != nil {
-		t.Errorf("first proposal not marked trust on first scan: %+v", p)
+	if a.Digest != named || a.Version != 1 || a.Entries != 2 || a.ProfileID != testProfile || !a.ApprovedAt.Equal(testNow) {
+		t.Errorf("approved %+v, want version 1 with the executor's digest %s", a, named)
 	}
-	if p.Digest != digestOf(t, res) {
-		t.Errorf("proposal digest %s, want %s", p.Digest, digestOf(t, res))
-	}
-	if p.Entries != 2 || p.ProfileID != testProfile {
-		t.Errorf("proposal entries %d profile %q", p.Entries, p.ProfileID)
-	}
-	if _, err := s.GetApproved(context.Background(), host); !errors.Is(err, ErrNoBaseline) {
-		t.Errorf("proposal visible as approved baseline: %v", err)
-	}
-	if err := s.ForEachApproved(context.Background(), host, func(fimscan.Record) error { return nil }); !errors.Is(err, ErrNoBaseline) {
-		t.Errorf("streaming a proposal as baseline: %v", err)
+	got, err := s.GetApproved(ctx, host)
+	if err != nil || got != a {
+		t.Errorf("stored %+v, %v; want %+v", got, err, a)
 	}
 }
 
-func TestProposalBecomesBaselineOnlyWithMatchingDigest(t *testing.T) {
-	s, _, host := newTestStore(t, "web-1")
+// fimstore offers no way to store a list as approved without an executor
+// digest: the only writer of approved lists is RecordApproved, and it
+// refuses the zero digest.
+func TestListWithoutExecutorDigestIsNeverApproved(t *testing.T) {
+	s, db, host := newTestStore(t, "web-1")
 	res := scan(file("/etc/hosts", 1))
-	p, err := s.Propose(context.Background(), host, res)
-	if err != nil {
-		t.Fatal(err)
+	_, err := s.RecordApproved(context.Background(), host, ExecutorApproval{Entries: 1, List: res})
+	if !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("list without executor digest: %v, want ErrInvalidInput", err)
 	}
-	wrong := digestOf(t, scan(file("/etc/hosts", 9)))
-	if _, err := s.Approve(context.Background(), host, Approval{Digest: wrong}); !errors.Is(err, ErrDigestMismatch) {
-		t.Fatalf("approval with wrong digest: %v, want ErrDigestMismatch", err)
+	requireNothingStored(t, s, db, host)
+
+	var methods []string
+	st := reflect.TypeFor[*Store]()
+	for i := range st.NumMethod() {
+		methods = append(methods, st.Method(i).Name)
 	}
-	if _, err := s.GetApproved(context.Background(), host); !errors.Is(err, ErrNoBaseline) {
-		t.Fatalf("refused approval still created a baseline: %v", err)
-	}
-	if _, err := s.GetProposal(context.Background(), host); err != nil {
-		t.Fatalf("refused approval removed the proposal: %v", err)
-	}
-	a, err := s.Approve(context.Background(), host, Approval{Digest: p.Digest})
-	if err != nil {
-		t.Fatalf("approval with matching digest refused: %v", err)
-	}
-	if a.Version != 1 || a.Digest != p.Digest {
-		t.Errorf("approved %+v, want version 1 digest %s", a, p.Digest)
-	}
-	if _, err := s.GetProposal(context.Background(), host); !errors.Is(err, ErrNoProposal) {
-		t.Errorf("proposal survived its approval: %v", err)
+	want := []string{"ApprovedMounts", "ForEachApproved", "GetApproved", "RecordApproved"}
+	if !slices.Equal(methods, want) {
+		t.Errorf("Store methods %v, want %v (no server-side proposal or approval)", methods, want)
 	}
 }
 
-func TestApprovalNeedsTheExpectedPreviousDigest(t *testing.T) {
+// The entry count is the executor's; a list with another count is not the
+// one the executor approved and is refused.
+func TestEntryCountMustBeTheExecutors(t *testing.T) {
+	s, db, host := newTestStore(t, "web-1")
+	ap := executorAnswer(t, nil, scan(file("/etc/hosts", 1), file("/etc/motd", 1)))
+	for _, n := range []int{-1, 0, 1, 3} {
+		ap.Entries = n
+		if _, err := s.RecordApproved(context.Background(), host, ap); !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("entry count %d for 2 records: %v, want ErrInvalidInput", n, err)
+		}
+	}
+	requireNothingStored(t, s, db, host)
+}
+
+func TestRecordNeedsTheExpectedPreviousDigest(t *testing.T) {
 	s, _, host := newTestStore(t, "web-1")
-	first := proposeAndApprove(t, s, host, nil, scan(file("/etc/hosts", 1)))
+	ctx := context.Background()
+	first := scan(file("/etc/hosts", 1))
+	// A first list named on a previous digest the host does not have.
+	somePrev := digestOf(t, scan(file("/etc/hosts", 7)))
+	if _, err := s.RecordApproved(ctx, host, executorAnswer(t, &somePrev, first)); !errors.Is(err, ErrDigestMismatch) {
+		t.Errorf("first list with a previous digest: %v, want ErrDigestMismatch", err)
+	}
+	a1 := record(t, s, host, nil, first)
 
 	second := scan(file("/etc/hosts", 2))
-	p, err := s.Propose(context.Background(), host, second)
+	// An approved list exists, so "no previous digest" is refused.
+	if _, err := s.RecordApproved(ctx, host, executorAnswer(t, nil, second)); !errors.Is(err, ErrDigestMismatch) {
+		t.Errorf("record without previous digest: %v", err)
+	}
+	if _, err := s.RecordApproved(ctx, host, executorAnswer(t, &somePrev, second)); !errors.Is(err, ErrDigestMismatch) {
+		t.Errorf("record with wrong previous digest: %v", err)
+	}
+	cur, err := s.GetApproved(ctx, host)
+	if err != nil || cur != a1 {
+		t.Fatalf("refused records changed the stored list: %+v, %v", cur, err)
+	}
+	a2, err := s.RecordApproved(ctx, host, executorAnswer(t, &a1.Digest, second))
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("record with expected previous digest refused: %v", err)
 	}
-	if p.BaseVersion != first.Version || p.BaseDigest == nil || *p.BaseDigest != first.Digest {
-		t.Fatalf("proposal built on %d %v, want approved %d %s", p.BaseVersion, p.BaseDigest, first.Version, first.Digest)
-	}
-	// An approved baseline exists, so "no previous digest" is refused.
-	if _, err := s.Approve(context.Background(), host, Approval{Digest: p.Digest}); !errors.Is(err, ErrDigestMismatch) {
-		t.Errorf("approval without previous digest: %v", err)
-	}
-	wrongPrev := digestOf(t, scan(file("/etc/hosts", 7)))
-	if _, err := s.Approve(context.Background(), host, Approval{Previous: &wrongPrev, Digest: p.Digest}); !errors.Is(err, ErrDigestMismatch) {
-		t.Errorf("approval with wrong previous digest: %v", err)
-	}
-	a, err := s.Approve(context.Background(), host, Approval{Previous: &first.Digest, Digest: p.Digest})
-	if err != nil {
-		t.Fatalf("approval with expected previous digest refused: %v", err)
-	}
-	if a.Version != 2 || a.Digest != p.Digest {
-		t.Errorf("approved %+v, want version 2", a)
-	}
-	got, err := s.GetApproved(context.Background(), host)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.Version != 2 || got.Entries != 1 {
-		t.Errorf("stored baseline %+v", got)
+	if a2.Version != 2 || a2.Digest != digestOf(t, second) || a2.Entries != 1 {
+		t.Errorf("approved %+v, want version 2", a2)
 	}
 }
 
-func TestApprovalWithoutAProposalIsRefused(t *testing.T) {
-	s, _, host := newTestStore(t, "web-1")
-	d := digestOf(t, scan(file("/etc/hosts", 1)))
-	if _, err := s.Approve(context.Background(), host, Approval{Digest: d}); !errors.Is(err, ErrNoProposal) {
-		t.Errorf("approval without proposal: %v, want ErrNoProposal", err)
-	}
-}
-
-func TestNewProposalReplacesTheOpenOne(t *testing.T) {
+func TestRecordedListReplacesTheStoredEntries(t *testing.T) {
 	s, db, host := newTestStore(t, "web-1")
-	ctx := context.Background()
-	a, err := s.Propose(ctx, host, scan(file("/etc/hosts", 1), file("/etc/motd", 1)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, err := s.Propose(ctx, host, scan(file("/etc/hosts", 2)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n := countRows(t, db, `SELECT COUNT(*) FROM fim_baseline_proposals WHERE host_id = ?`, host); n != 1 {
-		t.Errorf("%d open proposals for one host", n)
-	}
-	if n := countRows(t, db, `SELECT COUNT(*) FROM fim_baseline_proposal_entries WHERE host_id = ?`, host); n != 1 {
-		t.Errorf("%d proposal entries after replacement, want 1", n)
-	}
-	cur, err := s.GetProposal(ctx, host)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cur.Digest != b.Digest || cur.Digest == a.Digest {
-		t.Errorf("open proposal %s, want the newer %s", cur.Digest, b.Digest)
-	}
-	if _, err := s.Approve(ctx, host, Approval{Digest: a.Digest}); !errors.Is(err, ErrDigestMismatch) {
-		t.Errorf("replaced proposal approved: %v", err)
+	a := record(t, s, host, nil, scan(file("/etc/hosts", 1), file("/etc/motd", 1)))
+	record(t, s, host, &a.Digest, scan(file("/etc/hosts", 2)))
+	if n := countRows(t, db, `SELECT COUNT(*) FROM fim_baseline_entries WHERE host_id = ?`, host); n != 1 {
+		t.Errorf("%d entries after replacement, want 1", n)
 	}
 }
 
-func TestPartialScanNeverBecomesAProposal(t *testing.T) {
+func TestPartialScanIsNeverStored(t *testing.T) {
 	s, db, host := newTestStore(t, "web-1")
-	_, err := s.Propose(context.Background(), host, partialScan(file("/etc/hosts", 1)))
-	if !errors.Is(err, fimbaseline.ErrPartialScan) {
+	res := partialScan(file("/etc/hosts", 1))
+	ap := ExecutorApproval{Digest: digestOf(t, scan(file("/etc/hosts", 1))), Entries: 1, List: res}
+	if _, err := s.RecordApproved(context.Background(), host, ap); !errors.Is(err, fimbaseline.ErrPartialScan) {
 		t.Fatalf("partial scan: %v, want ErrPartialScan", err)
 	}
-	if n := countRows(t, db, `SELECT COUNT(*) FROM fim_baseline_proposals`); n != 0 {
-		t.Errorf("%d proposals after a partial scan", n)
-	}
+	requireNothingStored(t, s, db, host)
 }
 
 func TestPartialScanReplacesNothing(t *testing.T) {
 	s, _, host := newTestStore(t, "web-1")
-	open, err := s.Propose(context.Background(), host, scan(file("/etc/hosts", 1)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.Propose(context.Background(), host, partialScan(file("/etc/hosts", 2))); !errors.Is(err, fimbaseline.ErrPartialScan) {
+	a := record(t, s, host, nil, scan(file("/etc/hosts", 1)))
+	ap := ExecutorApproval{Previous: &a.Digest, Digest: digestOf(t, scan(file("/etc/hosts", 2))), Entries: 1,
+		List: partialScan(file("/etc/hosts", 2))}
+	if _, err := s.RecordApproved(context.Background(), host, ap); !errors.Is(err, fimbaseline.ErrPartialScan) {
 		t.Fatalf("partial scan: %v", err)
 	}
-	cur, err := s.GetProposal(context.Background(), host)
-	if err != nil {
-		t.Fatalf("open proposal lost after a refused partial scan: %v", err)
-	}
-	if cur.Digest != open.Digest {
-		t.Errorf("open proposal changed to %s", cur.Digest)
+	cur, err := s.GetApproved(context.Background(), host)
+	if err != nil || cur != a {
+		t.Errorf("stored list changed after a refused partial scan: %+v, %v", cur, err)
 	}
 }
 
-func TestUnhashedFileNeverBecomesAProposal(t *testing.T) {
-	s, _, host := newTestStore(t, "web-1")
+func TestUnhashedFileIsNeverStored(t *testing.T) {
+	s, db, host := newTestStore(t, "web-1")
 	unhashed := file("/etc/hosts", 1)
 	unhashed.Hash = fimscan.Hash{}
-	if _, err := s.Propose(context.Background(), host, scan(unhashed)); !errors.Is(err, fimbaseline.ErrUnhashedFile) {
+	ap := ExecutorApproval{Digest: digestOf(t, scan(file("/etc/hosts", 1))), Entries: 1, List: scan(unhashed)}
+	if _, err := s.RecordApproved(context.Background(), host, ap); !errors.Is(err, fimbaseline.ErrUnhashedFile) {
 		t.Errorf("unhashed file: %v, want ErrUnhashedFile", err)
 	}
+	requireNothingStored(t, s, db, host)
 }
 
 func TestRecordLimitRefusesWithReason(t *testing.T) {
 	s, db, host := newTestStore(t, "web-1")
 	recs := make([]fimscan.Record, MaxRecordsPerHost+1)
-	_, err := s.Propose(context.Background(), host, scan(recs...))
+	ap := ExecutorApproval{Digest: digestOf(t, scan()), Entries: len(recs), List: scan(recs...)}
+	_, err := s.RecordApproved(context.Background(), host, ap)
 	if !errors.Is(err, fimbaseline.ErrLimit) {
 		t.Fatalf("over the record limit: %v, want ErrLimit", err)
 	}
 	if !strings.Contains(err.Error(), "300001") || !strings.Contains(err.Error(), "300000") {
 		t.Errorf("refusal does not give the reason: %v", err)
 	}
-	if n := countRows(t, db, `SELECT COUNT(*) FROM fim_baseline_proposals`); n != 0 {
-		t.Errorf("%d proposals after a refused limit", n)
-	}
+	requireNothingStored(t, s, db, host)
 }
 
 func TestLongPathRefusedAsLimit(t *testing.T) {
-	s, _, host := newTestStore(t, "web-1")
+	s, db, host := newTestStore(t, "web-1")
 	long := file("/"+strings.Repeat("a", fimbaseline.MaxPathBytes), 1)
-	if _, err := s.Propose(context.Background(), host, scan(long)); !errors.Is(err, fimbaseline.ErrLimit) {
+	ap := ExecutorApproval{Digest: digestOf(t, scan()), Entries: 1, List: scan(long)}
+	if _, err := s.RecordApproved(context.Background(), host, ap); !errors.Is(err, fimbaseline.ErrLimit) {
 		t.Errorf("path over the limit: %v, want ErrLimit", err)
+	}
+	deep := file("/"+strings.Repeat("a/", fimbaseline.MaxPathDepth)+"b", 1)
+	ap.List = scan(deep)
+	if _, err := s.RecordApproved(context.Background(), host, ap); !errors.Is(err, fimbaseline.ErrLimit) {
+		t.Errorf("path over the depth limit: %v, want ErrLimit", err)
+	}
+	requireNothingStored(t, s, db, host)
+}
+
+// A malformed list is refused before anything is written, whatever digest
+// the executor named.
+func TestMalformedListIsRefused(t *testing.T) {
+	cases := map[string]func(r *fimscan.Result){
+		"empty profile":     func(r *fimscan.Result) { r.ProfileID = "" },
+		"long profile":      func(r *fimscan.Result) { r.ProfileID = strings.Repeat("p", fimbaseline.MaxProfileIDBytes+1) },
+		"profile not utf-8": func(r *fimscan.Result) { r.ProfileID = "p\xff" },
+		"duplicate path":    func(r *fimscan.Result) { r.Records[1].Path = []byte("/etc/a") },
+		"relative path":     func(r *fimscan.Result) { r.Records[0].Path = []byte("etc/a") },
+		"root path":         func(r *fimscan.Result) { r.Records[0].Path = []byte("/") },
+		"trailing slash":    func(r *fimscan.Result) { r.Records[0].Path = []byte("/etc/a/") },
+		"dot component":     func(r *fimscan.Result) { r.Records[0].Path = []byte("/etc/../a") },
+		"empty component":   func(r *fimscan.Result) { r.Records[0].Path = []byte("/etc//a") },
+		"nul in path":       func(r *fimscan.Result) { r.Records[0].Path = []byte("/etc/\x00a") },
+		"bad type":          func(r *fimscan.Result) { r.Records[0].Type = 0 },
+		"mode out of range": func(r *fimscan.Result) { r.Records[0].Mode = fimscan.MaxMode + 1 },
+		"negative size":     func(r *fimscan.Result) { r.Records[0].Size = -1 },
+		"link on a file":    func(r *fimscan.Result) { r.Records[0].Link = []byte("/x") },
+		"symlink no link": func(r *fimscan.Result) {
+			r.Records[0].Type, r.Records[0].Hash = fimscan.TypeSymlink, fimscan.Hash{}
+		},
+		"nul in link": func(r *fimscan.Result) {
+			r.Records[0] = fimscan.Record{Path: []byte("/etc/a"), Type: fimscan.TypeSymlink, Link: []byte("/x\x00")}
+		},
+		"long link": func(r *fimscan.Result) {
+			r.Records[0] = fimscan.Record{Path: []byte("/etc/a"), Type: fimscan.TypeSymlink,
+				Link: bytes.Repeat([]byte("l"), fimbaseline.MaxLinkBytes+1)}
+		},
+		"hash on a dir": func(r *fimscan.Result) { r.Records[0].Type = fimscan.TypeDir },
+		"bad hash kind": func(r *fimscan.Result) { r.Records[0].Hash.Kind = fimscan.HashKeyed + 1 },
+		"bad mount path": func(r *fimscan.Result) {
+			r.Mounts = []fimscan.Mount{{Path: []byte("boot"), FSType: "vfat"}}
+		},
+		"empty fstype": func(r *fimscan.Result) {
+			r.Mounts = []fimscan.Mount{{Path: []byte("/boot"), FSType: ""}}
+		},
+		"long fstype": func(r *fimscan.Result) {
+			r.Mounts = []fimscan.Mount{{Path: []byte("/boot"), FSType: strings.Repeat("f", fimbaseline.MaxFSTypeBytes+1)}}
+		},
+		"fstype not utf-8": func(r *fimscan.Result) {
+			r.Mounts = []fimscan.Mount{{Path: []byte("/boot"), FSType: "f\xff"}}
+		},
+		"duplicate mount": func(r *fimscan.Result) {
+			r.Mounts = []fimscan.Mount{{Path: []byte("/boot"), FSType: "vfat"}, {Path: []byte("/boot"), FSType: "ext4"}}
+		},
+	}
+	for name, mut := range cases {
+		t.Run(name, func(t *testing.T) {
+			s, db, host := newTestStore(t, "web-1")
+			res := scan(file("/etc/a", 1), file("/etc/b", 2))
+			ap := executorAnswer(t, nil, res)
+			mut(res)
+			_, err := s.RecordApproved(context.Background(), host, ap)
+			if !errors.Is(err, ErrInvalidInput) && !errors.Is(err, fimbaseline.ErrLimit) {
+				t.Fatalf("malformed list: %v, want ErrInvalidInput or ErrLimit", err)
+			}
+			requireNothingStored(t, s, db, host)
+		})
 	}
 }
 
@@ -301,52 +361,21 @@ func TestHostsKeepSeparateBaselines(t *testing.T) {
 	h2 := HostID(id)
 	ctx := context.Background()
 
-	a1 := proposeAndApprove(t, s, h1, nil, scan(file("/etc/hosts", 1)))
-	p2, err := s.Propose(ctx, h2, scan(file("/etc/hosts", 2), file("/etc/motd", 2)))
-	if err != nil {
-		t.Fatal(err)
+	a1 := record(t, s, h1, nil, scan(file("/etc/hosts", 1)))
+	second := scan(file("/etc/hosts", 2), file("/etc/motd", 2))
+	if _, err := s.RecordApproved(ctx, h2, executorAnswer(t, &a1.Digest, second)); !errors.Is(err, ErrDigestMismatch) {
+		t.Errorf("host 2 recorded on host 1's digest: %v", err)
 	}
-	if !p2.TrustOnFirstScan() {
-		t.Errorf("second host sees the first host's baseline: %+v", p2)
-	}
-	if _, err := s.Approve(ctx, h2, Approval{Previous: &a1.Digest, Digest: p2.Digest}); !errors.Is(err, ErrDigestMismatch) {
-		t.Errorf("host 2 approved on host 1's digest: %v", err)
-	}
-	if _, err := s.Approve(ctx, h2, Approval{Digest: p2.Digest}); err != nil {
-		t.Fatalf("host 2 approval: %v", err)
-	}
-	// Discarding a proposal on host 1 must not touch host 2.
-	if _, err := s.Propose(ctx, h1, scan(file("/etc/hosts", 3))); err != nil {
-		t.Fatal(err)
+	if _, err := s.RecordApproved(ctx, h2, executorAnswer(t, nil, second)); err != nil {
+		t.Fatalf("host 2 record: %v", err)
 	}
 	cur, err := s.GetApproved(ctx, h1)
-	if err != nil || cur.Digest != a1.Digest {
+	if err != nil || cur.Digest != a1.Digest || cur.Entries != 1 {
 		t.Errorf("host 1 baseline %+v, %v", cur, err)
 	}
 	cur2, err := s.GetApproved(ctx, h2)
-	if err != nil || cur2.Entries != 2 {
+	if err != nil || cur2.Entries != 2 || cur2.Version != 1 {
 		t.Errorf("host 2 baseline %+v, %v", cur2, err)
-	}
-}
-
-func TestDiscardNeedsTheProposalDigest(t *testing.T) {
-	s, _, host := newTestStore(t, "web-1")
-	ctx := context.Background()
-	if err := s.Discard(ctx, host, fimbaseline.Digest{}); !errors.Is(err, ErrNoProposal) {
-		t.Errorf("discard without proposal: %v", err)
-	}
-	p, err := s.Propose(ctx, host, scan(file("/etc/hosts", 1)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := s.Discard(ctx, host, digestOf(t, scan(file("/etc/hosts", 9)))); !errors.Is(err, ErrDigestMismatch) {
-		t.Errorf("discard with wrong digest: %v", err)
-	}
-	if err := s.Discard(ctx, host, p.Digest); err != nil {
-		t.Fatalf("discard: %v", err)
-	}
-	if _, err := s.GetProposal(ctx, host); !errors.Is(err, ErrNoProposal) {
-		t.Errorf("discarded proposal still there: %v", err)
 	}
 }
 
@@ -360,7 +389,7 @@ func TestApprovedBaselineStreamsRawBytesInPathOrder(t *testing.T) {
 		Hash: fimscan.Hash{Kind: fimscan.HashPlain, Sum: sha256.Sum256([]byte("a"))}}
 	unhashed := fimscan.Record{Path: raw, Type: fimscan.TypeDir, Size: 4096, Mode: 0o755, Inode: 2, Mtime: 1, Ctime: 1}
 	res := scan(link, plain, unhashed)
-	proposeAndApprove(t, s, host, nil, res)
+	record(t, s, host, nil, res)
 
 	var got []fimscan.Record
 	err := s.ForEachApproved(context.Background(), host, func(r fimscan.Record) error {
@@ -384,7 +413,7 @@ func TestApprovedBaselineStreamsRawBytesInPathOrder(t *testing.T) {
 
 func TestStreamingStopsAtTheFirstError(t *testing.T) {
 	s, _, host := newTestStore(t, "web-1")
-	proposeAndApprove(t, s, host, nil, scan(file("/etc/a", 1), file("/etc/b", 2)))
+	record(t, s, host, nil, scan(file("/etc/a", 1), file("/etc/b", 2)))
 	stop := errors.New("stop")
 	calls := 0
 	err := s.ForEachApproved(context.Background(), host, func(fimscan.Record) error {
@@ -396,16 +425,31 @@ func TestStreamingStopsAtTheFirstError(t *testing.T) {
 	}
 }
 
+func TestNoApprovedListBeforeTheFirstRecord(t *testing.T) {
+	s, _, host := newTestStore(t, "web-1")
+	ctx := context.Background()
+	if _, err := s.GetApproved(ctx, host); !errors.Is(err, ErrNoBaseline) {
+		t.Errorf("GetApproved: %v, want ErrNoBaseline", err)
+	}
+	if _, err := s.ApprovedMounts(ctx, host); !errors.Is(err, ErrNoBaseline) {
+		t.Errorf("ApprovedMounts: %v, want ErrNoBaseline", err)
+	}
+	if err := s.ForEachApproved(ctx, host, func(fimscan.Record) error { return nil }); !errors.Is(err, ErrNoBaseline) {
+		t.Errorf("ForEachApproved: %v, want ErrNoBaseline", err)
+	}
+}
+
 func TestInvalidInputIsRefused(t *testing.T) {
 	s, _, host := newTestStore(t, "web-1")
 	ctx := context.Background()
-	if _, err := s.Propose(ctx, host, nil); !errors.Is(err, ErrInvalidInput) {
-		t.Errorf("nil scan: %v", err)
+	ap := executorAnswer(t, nil, scan(file("/etc/a", 1)))
+	if _, err := s.RecordApproved(ctx, host, ExecutorApproval{Digest: ap.Digest}); !errors.Is(err, ErrInvalidInput) {
+		t.Errorf("nil list: %v", err)
 	}
-	if _, err := s.Propose(ctx, 0, scan(file("/etc/a", 1))); !errors.Is(err, ErrInvalidInput) {
+	if _, err := s.RecordApproved(ctx, 0, ap); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("host 0: %v", err)
 	}
-	if _, err := s.Propose(ctx, 999, scan(file("/etc/a", 1))); !errors.Is(err, ErrUnknownHost) {
+	if _, err := s.RecordApproved(ctx, 999, ap); !errors.Is(err, ErrUnknownHost) {
 		t.Errorf("unknown host: %v", err)
 	}
 	if _, err := New(nil, nil); !errors.Is(err, ErrInvalidInput) {
