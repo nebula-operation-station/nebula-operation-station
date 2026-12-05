@@ -206,6 +206,79 @@ func TestFWLogRetentionOverdueIsAuditedOnce(t *testing.T) {
 	}
 }
 
+// TestFWLogRetentionCoversPreRestoreCopies: the hourly job applies the 7-
+// and 30-day rules to fwlog.db in the *.pre-restore-<time> copies of the
+// data directory too, never creates a store in a copy that has none, and
+// skips a symbolic link.
+func TestFWLogRetentionCoversPreRestoreCopies(t *testing.T) {
+	parent := t.TempDir()
+	data := filepath.Join(parent, "server")
+	ctx := context.Background()
+	at := netdevTestNow
+	clock := func() time.Time { return at }
+	// A copy with an old store: one hour 8 days old, one 31 days old.
+	aside := data + ".pre-restore-20261101T000000Z"
+	old, err := openFWLogStore(aside, nil, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, age := range []time.Duration{8 * 24 * time.Hour, 31 * 24 * time.Hour} {
+		at = netdevTestNow.Add(-age + 2*time.Hour)
+		if _, err := old.Ingest(ctx, fwlogTestHour(netdevTestNow.Add(-age)), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = old.Close()
+	at = netdevTestNow
+	// A copy without a store, a symbolic link and an unrelated sibling.
+	empty := data + ".pre-restore-20261102T000000Z"
+	if err := os.Mkdir(empty, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(aside, data+".pre-restore-20261103T000000Z"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(data+".other", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store, err := openFWLogStore(data, nil, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	var buf strings.Builder
+	f := &fwlogRun{store: store, dataDir: data, now: clock, log: slog.New(slog.NewTextHandler(&buf, nil))}
+	f.prune(ctx)
+
+	copyStore, err := fwlogstore.Open(filepath.Join(aside, fwlogDir, fwlogFile), fwlogstore.Options{Now: clock})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer copyStore.Close()
+	if _, _, ok, err := copyStore.HourRows(ctx, "fw1", netdevcontract.FWLogThreat, netdevTestNow.Add(-31*24*time.Hour)); err != nil || ok {
+		t.Fatalf("31-day hour left in the copy: %v %v", ok, err)
+	}
+	st, err := copyStore.Status(ctx)
+	if err != nil || len(st.Sources) != 1 || st.Sources[0].Stored != 1 {
+		t.Fatalf("copy status %+v %v", st, err)
+	}
+	// The 8-day hour is reduced in the stored file, not only on display:
+	// the full external address is gone from the file.
+	raw, err := os.ReadFile(filepath.Join(aside, fwlogDir, fwlogFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), fwlogExternal) {
+		t.Fatal("full external address left in the pre-restore copy")
+	}
+	if _, err := os.Stat(filepath.Join(empty, fwlogDir)); !os.IsNotExist(err) {
+		t.Fatalf("store created in a copy without one: %v", err)
+	}
+	if !strings.Contains(buf.String(), "pre-restore") || !strings.Contains(buf.String(), "hours_deleted=1") {
+		t.Fatalf("copy retention not logged:\n%s", buf.String())
+	}
+}
+
 // TestFWLogStoreIsPrivateAndOutsideTheBackup: the store is its own private
 // file under the data directory, never server.db, and no backup path can
 // hold it.

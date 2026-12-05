@@ -195,6 +195,12 @@ Built:
   in one transaction, then confirm; a redelivery after a crash between
   commit and confirm is a duplicate (same collection time). The dataset
   importer ignores log files (its "superseded" rule would delete hours).
+  The spool's per-device replay watermark does not apply to log hours: a
+  log record versions its own hour, and the store versions each hour by
+  collection time, so only the exact name of a confirmed record is a
+  replay. Previously an hour left in the spool by a transient read failure
+  was discarded as a replay once a newer hour of the same device and read
+  was confirmed. Every discarded log record is logged with its reason.
 - **Store** (`internal/fwlogstore/`, own file `<data_dir>/fwlog/fwlog.db`,
   0700/0600, embedded migration): tables of spec 03 v31-03-02 except
   `fwlog_endpoints` (NS-16 creates its rows); an hour and its
@@ -214,18 +220,29 @@ Built:
   when both ends of a match are external the source in `internal_addr` is
   reduced after 7 days too, and the alert carries no internal address
   (previously only `external_addr` was reduced).
-- **Missing hours** (`Status`): counted from the oldest stored hour inside
-  the 30 days up to the last completed UTC hour, with a 1-h pending grace
-  (`PendingGrace`), so hours after the newest stored hour (collector
-  stopped, behind, catch-up skip, log key gone) are visible (previously
-  only gaps between stored hours). A source with no hour inside the
-  30 days is not listed.
+- **Missing hours** (`Status`): counted over the 30 days from the first
+  hour the source ever delivered (or the window start, if later) up to the
+  last completed UTC hour, with a 1-h pending grace (`PendingGrace`), so
+  gaps before, between and after stored hours (collector stopped, behind,
+  catch-up skip, log key gone) are visible. Sources come from
+  `fwlog_sources` (migration 0002: device, log type, first and newest
+  hour, no address, not pruned), so a source silent for more than 30 days
+  stays listed with every hour missing (previously it vanished, and the
+  gap before the oldest in-window hour was not counted). A source that
+  never delivered an hour is not known to the store (the log key lives in
+  the executor) and is not listed. A removed device's source stays listed.
+- **Overdue count** uses the run's start time, as deletion and reduction
+  do (previously a fresh clock read, so an hour crossing a boundary during
+  the run could start a spurious overdue episode).
 - **Notification** (`internal/notify/netsec.go`): `NetsecGate`, the spec 13
   rule, structured fields only (no address field), 10 per hour, the rest
   and capped matches counted into an hourly digest (logged as `digest`).
 - **Server** (`cmd/nebula-server/fwlog.go`): import every 30 s, retention
-  hourly, admin-only plain-text status line `GET /firewall-logs/status`
-  (last hour, incomplete and missing hours, overdue).
+  hourly, also on the `fwlog/fwlog.db` of every
+  `<data_dir>.pre-restore-<time>` copy (symbolic links skipped, no store
+  created in a copy without one), admin-only plain-text status line
+  `GET /firewall-logs/status` (last hour, incomplete and missing hours,
+  overdue).
 
 Open (outside NS-13's paths):
 
@@ -244,9 +261,9 @@ Open (outside NS-13's paths):
   needs a private 0700 directory, so it is `<data_dir>/fwlog/fwlog.db`
   (as the ops notes). Not in `nebula backup` either way. `nebula restore`
   keeps the old data directory as `*.pre-restore-<time>` including its
-  `fwlog/fwlog.db`, which no retention job prunes; the admin guide tells
-  the operator to delete it. Handling it in code needs a change in
-  `internal/backup` (restore) or `cmd/nebula` (protected), outside NS-13.
+  `fwlog/fwlog.db`; the server's hourly retention job now prunes and
+  reduces it as well (previously nothing did and the admin guide asked
+  the operator to delete it by hand).
 - The log key setting (NS-12 open item) is still needed before any read
   succeeds.
 

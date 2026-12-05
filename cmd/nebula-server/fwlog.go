@@ -65,6 +65,16 @@ func openFWLogStore(dataDir string, ipamStore *ipam.Store, now func() time.Time)
 	if err != nil {
 		return nil, fmt.Errorf("firewall logs: %w", err)
 	}
+	st, err := fwlogstore.Open(abs, fwlogOptions(ipamStore, now))
+	if err != nil {
+		return nil, fmt.Errorf("firewall logs: %w", err)
+	}
+	return st, nil
+}
+
+// fwlogOptions are the store options: the injected clock and the IPAM
+// networks as internal ranges.
+func fwlogOptions(ipamStore *ipam.Store, now func() time.Time) fwlogstore.Options {
 	o := fwlogstore.Options{Now: now}
 	if ipamStore != nil {
 		o.Internal = func(ctx context.Context) ([]netip.Prefix, error) {
@@ -81,11 +91,43 @@ func openFWLogStore(dataDir string, ipamStore *ipam.Store, now func() time.Time)
 			return out, nil
 		}
 	}
-	st, err := fwlogstore.Open(abs, o)
+	return o
+}
+
+// preRestoreInfix is what `nebula restore` appends (with a time stamp) to
+// the data directory it moves aside (internal/backup).
+const preRestoreInfix = ".pre-restore-"
+
+// fwlogRestoreCopies returns the fwlog.db files inside the pre-restore
+// copies of dataDir (<dataDir>.pre-restore-<time>/fwlog/fwlog.db). Only real
+// directories and regular files count: symbolic links are skipped, and a
+// copy without a store yields nothing, so no store is ever created there.
+func fwlogRestoreCopies(dataDir string) ([]string, error) {
+	clean, err := filepath.Abs(dataDir)
 	if err != nil {
-		return nil, fmt.Errorf("firewall logs: %w", err)
+		return nil, err
 	}
-	return st, nil
+	parent, prefix := filepath.Dir(clean), filepath.Base(clean)+preRestoreInfix
+	entries, err := os.ReadDir(parent)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	for _, e := range entries {
+		if !e.IsDir() || !strings.HasPrefix(e.Name(), prefix) || len(e.Name()) == len(prefix) {
+			continue
+		}
+		dir := filepath.Join(parent, e.Name(), fwlogDir)
+		if fi, err := os.Lstat(dir); err != nil || !fi.IsDir() {
+			continue
+		}
+		db := filepath.Join(dir, fwlogFile)
+		if fi, err := os.Lstat(db); err != nil || !fi.Mode().IsRegular() {
+			continue
+		}
+		out = append(out, db)
+	}
+	return out, nil
 }
 
 // fwlogSink stores spooled hours and reports the threat episodes that
@@ -154,6 +196,10 @@ type fwlogRun struct {
 	log      *slog.Logger
 	interval time.Duration
 	now      func() time.Time
+	// dataDir and ipamStore locate the pre-restore copies the retention job also
+	// covers; empty dataDir skips them.
+	dataDir   string
+	ipamStore *ipam.Store
 	// unavailable is true while the spool is failing (logged once).
 	unavailable bool
 	lastPrune   time.Time
@@ -221,6 +267,47 @@ func (f *fwlogRun) prune(ctx context.Context) {
 		}); err != nil {
 			f.log.Error("firewall logs: audit overdue", "error", err)
 		}
+	}
+	f.pruneRestoreCopies(ctx)
+}
+
+// pruneRestoreCopies runs the same retention job on the fwlog.db of every
+// pre-restore copy of the data directory, so a copy kept for a rollback
+// holds no full external address past 7 days and nothing past 30 days.
+// Failures are logged and retried on the next hourly run.
+func (f *fwlogRun) pruneRestoreCopies(ctx context.Context) {
+	if f.dataDir == "" || ctx.Err() != nil {
+		return
+	}
+	copies, err := fwlogRestoreCopies(f.dataDir)
+	if err != nil {
+		f.log.Error("firewall log retention: list pre-restore copies", "error", err)
+		return
+	}
+	now := f.now
+	if now == nil {
+		now = time.Now
+	}
+	for _, db := range copies {
+		if ctx.Err() != nil {
+			return
+		}
+		st, err := fwlogstore.Open(db, fwlogOptions(f.ipamStore, now))
+		if err != nil {
+			f.log.Error("firewall log retention: open pre-restore copy", "path", db, "error", err)
+			continue
+		}
+		rep, err := st.Prune(ctx)
+		if cerr := st.Close(); cerr != nil && err == nil {
+			err = cerr
+		}
+		if err != nil {
+			f.log.Error("firewall log retention: pre-restore copy", "path", db, "error", err)
+			continue
+		}
+		f.log.Info("firewall log retention: pre-restore copy", "path", db, "rows_deleted", rep.RowsDeleted,
+			"hours_deleted", rep.HoursDeleted, "hours_reduced", rep.HoursReduced, "episodes_reduced", rep.EpisodesReduced,
+			"episodes_deleted", rep.EpisodesDeleted, "budget_exhausted", rep.BudgetExhausted, "overdue", rep.Overdue)
 	}
 }
 
@@ -304,11 +391,13 @@ func startFWLog(d serverDeps, mux *http.ServeMux) error {
 			Devices: fwlogDevices{store: netdevinventory.NewWithNow(d.db, time.Now)},
 			Log:     d.log,
 		},
-		gate:     gate,
-		audit:    d.audit,
-		log:      d.log,
-		interval: netdevImportInterval,
-		now:      time.Now,
+		gate:      gate,
+		audit:     d.audit,
+		log:       d.log,
+		interval:  netdevImportInterval,
+		now:       time.Now,
+		dataDir:   d.cfg.DataDir,
+		ipamStore: d.ipamStore,
 	}
 	if d.isAdmin != nil {
 		mux.Handle(fwlogStatusPath, fwlogStatusHandler(store, d.isAdmin, d.log))
