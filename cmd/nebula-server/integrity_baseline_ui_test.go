@@ -49,6 +49,11 @@ type baselineUIFake struct {
 	pending  *pb.BaselineProposal
 	commitEr error
 	reqs     []proto.Message
+	// cmpRes answers every comparison; cmp holds the comparison messages
+	// the server sent, apart from reqs: a comparison is not an approval
+	// request and must not pass the onlyNames checks.
+	cmpRes pb.BaselineDigestComparison
+	cmp    []*pb.CompareBaselineListRequest
 }
 
 func (f *baselineUIFake) GetStatus(context.Context, *pb.GetStatusRequest) (*pb.GetStatusResponse, error) {
@@ -91,6 +96,35 @@ func (f *baselineUIFake) CommitBaselineProposal(_ context.Context, in *pb.Commit
 	defer f.mu.Unlock()
 	f.pending = nil
 	return &pb.CommitBaselineProposalResponse{HostId: in.GetHostId()}, nil
+}
+
+// CompareBaselineList captures the streamed list of a comparison and
+// answers every comparison with f.cmpRes. The messages are kept apart
+// from the approval requests in reqs.
+func (f *baselineUIFake) CompareBaselineList(srv grpc.ClientStreamingServer[pb.CompareBaselineListRequest, pb.CompareBaselineListResponse]) error {
+	for {
+		m, err := srv.Recv()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return err
+		}
+		f.mu.Lock()
+		f.cmp = append(f.cmp, proto.Clone(m).(*pb.CompareBaselineListRequest))
+		f.mu.Unlock()
+	}
+	f.mu.Lock()
+	res := f.cmpRes
+	f.mu.Unlock()
+	return srv.SendAndClose(&pb.CompareBaselineListResponse{Result: res})
+}
+
+// comparisons returns the comparison messages the server sent, in order.
+func (f *baselineUIFake) comparisons() []*pb.CompareBaselineListRequest {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]*pb.CompareBaselineListRequest(nil), f.cmp...)
 }
 
 func (f *baselineUIFake) seen() []proto.Message {
@@ -328,6 +362,113 @@ func TestBaselineUIApprovalBindsExecutorDigestOverHTTP(t *testing.T) {
 	if commits != 1 {
 		t.Fatalf("commits %d, want 1", commits)
 	}
+}
+
+// TestBaselineUIApprovalFeedsTheNextComparisonOverHTTP: the list a
+// browser approval committed to fim_baselines is what the next comparison
+// sends to the executor: the header counts the stored rows and the
+// streamed entries are exactly them.
+func TestBaselineUIApprovalFeedsTheNextComparisonOverHTTP(t *testing.T) {
+	resp := approvableProposal(t, "/etc/nos-ui-test")
+	digest := resp.GetProposal().GetProposalDigest()
+	f := &baselineUIFake{resp: resp, cmpRes: pb.BaselineDigestComparison_BASELINE_DIGEST_COMPARISON_MATCH}
+	rig := newBaselineUIRig(t, baselineUILazy(t, f))
+	storeEmptyLists(t, rig.sync, fimHost)
+
+	code, body := rig.propose(t, "/etc/nos-ui-test")
+	if code != http.StatusSeeOther || !strings.Contains(body, digest) {
+		t.Fatalf("propose: %d", code)
+	}
+	code, body = rig.do(t, http.MethodPost, "/integrity/host/"+fimHost+"/approve", "application/json", assertionBody)
+	if code != http.StatusOK || strings.Contains(body, "record_error") {
+		t.Fatalf("approve: %d %s", code, body)
+	}
+	// The server holds exactly the approved list ...
+	id, err := rig.sync.hostRow(testContext(t), fimHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, err := rig.sync.store.GetApproved(testContext(t), id); err != nil || a.Digest.String() != digest {
+		t.Fatalf("stored approved list %v %v, want digest %s", a.Digest, err, digest)
+	}
+	if rows := storedRows(t, rig.sync.db); len(rows) != 1 || rows["/etc/nos-ui-test"] != 42 {
+		t.Fatalf("fim_baseline_entries %v, want the one approved row", rows)
+	}
+	// ... and the comparison the approval triggered sent exactly that list.
+	cmp := f.comparisons()
+	if len(cmp) == 0 {
+		t.Fatal("the approval triggered no comparison")
+	}
+	hdr := cmp[0].GetHeader()
+	if hdr == nil || hdr.GetHostId() != fimHost || hdr.GetEntryCount() != 1 || hdr.GetMountCount() != 0 {
+		t.Fatalf("comparison header %v, want fimhost with one entry and no mounts", hdr)
+	}
+	var paths []string
+	for _, m := range cmp {
+		for _, e := range m.GetEntries() {
+			paths = append(paths, string(e.GetPath()))
+		}
+	}
+	if len(paths) != 1 || paths[0] != "/etc/nos-ui-test" {
+		t.Fatalf("comparison entries %v, want the stored row", paths)
+	}
+	onlyNames(t, f.seen(), digest)
+}
+
+// TestBaselineUIDivergedPendingDigestStoresNothing: the executor's
+// pending proposal is no longer the one the page rendered; the approval
+// is refused before it reaches the executor's commit and the server
+// stores nothing (fail closed).
+func TestBaselineUIDivergedPendingDigestStoresNothing(t *testing.T) {
+	resp := approvableProposal(t, "/etc/nos-ui-test")
+	digest := resp.GetProposal().GetProposalDigest()
+	f := &baselineUIFake{resp: resp}
+	rig := newBaselineUIRig(t, baselineUILazy(t, f))
+	storeEmptyLists(t, rig.sync, fimHost)
+	id, err := rig.sync.hostRow(testContext(t), fimHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	was, err := rig.sync.store.GetApproved(testContext(t), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if code, _ := rig.propose(t, "/etc/nos-ui-test"); code != http.StatusSeeOther {
+		t.Fatalf("propose: %d", code)
+	}
+	// The executor now holds a different proposal than the one shown.
+	f.mu.Lock()
+	other := proto.Clone(f.pending).(*pb.BaselineProposal)
+	other.ProposalDigest = divergedDigest(digest)
+	f.pending = other
+	f.mu.Unlock()
+
+	code, body := rig.do(t, http.MethodPost, "/integrity/host/"+fimHost+"/approve", "application/json", assertionBody)
+	if code != http.StatusConflict || !strings.Contains(body, "not the one shown") {
+		t.Fatalf("approve: %d %s", code, body)
+	}
+	for _, m := range f.seen() {
+		if _, ok := m.(*pb.CommitBaselineProposalRequest); ok {
+			t.Fatal("a diverged approval reached the executor's commit")
+		}
+	}
+	if rows := storedRows(t, rig.sync.db); len(rows) != 0 {
+		t.Fatalf("the server stored %d entries after a divergence", len(rows))
+	}
+	now, err := rig.sync.store.GetApproved(testContext(t), id)
+	if err != nil || now.Digest != was.Digest {
+		t.Fatalf("approved list changed after a divergence: %v %v", now.Digest, err)
+	}
+	onlyNames(t, f.seen(), digest)
+}
+
+// divergedDigest returns a different 64-character hex digest than d.
+func divergedDigest(d string) string {
+	if strings.HasPrefix(d, "0") {
+		return "1" + d[1:]
+	}
+	return "0" + d[1:]
 }
 
 func TestBaselineUIStalePreviousDigestChangesNothing(t *testing.T) {
