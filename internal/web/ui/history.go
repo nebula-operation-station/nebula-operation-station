@@ -148,11 +148,17 @@ func (h *Handler) handleHistory(w http.ResponseWriter, r *http.Request) {
 	if h.events != nil && before == 0 {
 		resp, err := h.events.ListEvents(ctx, &pb.ListEventsRequest{Newest: true, Limit: historyPage})
 		if err != nil {
+			// This includes the executor refusing a chain with an unknown
+			// signature algorithm (DataLoss, spec 03 v32-03-01): the page
+			// never shows such a chain as verified.
 			h.log.Error("list executor events", "error", err)
 			d.EventsUnavailable = true
 		} else {
 			pub := ed25519.PublicKey(resp.GetPublicKey())
 			d.Fingerprint, d.EventsHead = events.Fingerprint(pub), resp.GetHeadSeq()
+			// The ListEvents messages carry no signature algorithm, so Alg
+			// stays empty (ed25519); the executor refuses a chain with any
+			// other identifier (DataLoss above) instead of sending it.
 			var recs []events.Record
 			for _, e := range resp.GetEvents() {
 				recs = append(recs, events.Record{Seq: e.GetSeq(), Body: e.GetBody(), PrevHash: e.GetPrevHash(), Hash: e.GetHash(), Sig: e.GetSignature()})
