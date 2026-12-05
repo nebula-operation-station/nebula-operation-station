@@ -211,7 +211,17 @@ Built:
 - **Threat episodes**: `(threat ID, internal, external)` rows opened or
   extended in the ingest transaction for allow/alert + critical, 24-h gap,
   `MaxFWLogThreatEpisodes` = 20,000 without eviction (counted), reduction
-  and merge of ended episodes after 7 days, deletion after 30 days.
+  and merge of ended episodes after 7 days, deletion after 30 days. Both
+  episode columns are classified by the same internal/external rule, so
+  when both ends of a match are external the source in `internal_addr` is
+  reduced after 7 days too, and the alert carries no internal address
+  (previously only `external_addr` was reduced).
+- **Missing hours** (`Status`): counted from the oldest stored hour inside
+  the 30 days up to the last completed UTC hour, with a 1-h pending grace
+  (`PendingGrace`), so hours after the newest stored hour (collector
+  stopped, behind, catch-up skip, log key gone) are visible (previously
+  only gaps between stored hours). A source with no hour inside the
+  30 days is not listed.
 - **Notification** (`internal/notify/netsec.go`): `NetsecGate`, the spec 13
   rule, structured fields only (no address field), 10 per hour, the rest
   and capped matches counted into an hourly digest (logged as `digest`).
@@ -234,7 +244,11 @@ Open (outside NS-13's paths):
   managed-host and IPAM labels follow with NS-16.
 - **Path**: spec 03 names `/var/lib/nebula/server/fwlog.db`; the store
   needs a private 0700 directory, so it is `<data_dir>/fwlog/fwlog.db`
-  (as the ops notes). Not in `nebula backup` either way.
+  (as the ops notes). Not in `nebula backup` either way. `nebula restore`
+  keeps the old data directory as `*.pre-restore-<time>` including its
+  `fwlog/fwlog.db`, which no retention job prunes; the admin guide tells
+  the operator to delete it. Handling it in code needs a change in
+  `internal/backup` (restore) or `cmd/nebula` (protected), outside NS-13.
 - The log key setting (NS-12 open item) is still needed before any read
   succeeds.
 
