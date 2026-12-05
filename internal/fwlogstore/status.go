@@ -19,20 +19,25 @@ import (
 type SourceStatus struct {
 	DeviceID string
 	Type     netdevcontract.FWLogType
-	// LastHour is the newest stored hour (complete or not).
+	// LastHour is the newest hour the source ever delivered (complete or
+	// not), also when it is past Retention and pruned.
 	LastHour time.Time
-	// LastComplete is the newest complete hour; zero if none.
+	// LastComplete is the newest complete hour inside the window; zero if
+	// none.
 	LastComplete time.Time
 	// Stored counts the stored hours inside the retention window.
 	Stored int
 	// Incomplete counts the stored incomplete hours inside the window.
 	Incomplete int
-	// Missing counts the hours from the oldest stored hour inside the
-	// window up to the last completed UTC hour that have no record: gaps
-	// between stored hours and hours after LastHour (collector stopped,
-	// behind, skipped by its catch-up limit, log key gone) are visible,
-	// never silent. Only an hour that ended less than PendingGrace ago is
-	// pending rather than missing.
+	// Missing counts the hours of the retention window, from the first
+	// hour the source ever delivered (or the window start, if later) up to
+	// the last completed UTC hour, that have no record: gaps between stored
+	// hours, the gap before the oldest stored hour inside the window and
+	// hours after LastHour (collector stopped, behind, skipped by its
+	// catch-up limit, log key gone) are visible, never silent. A source
+	// whose hours are all past Retention stays listed with every window hour
+	// missing. Only an hour that ended less than PendingGrace ago is pending
+	// rather than missing.
 	Missing int
 }
 
@@ -54,17 +59,24 @@ type Status struct {
 // server imports the spool every 30 seconds.
 const PendingGrace = time.Hour
 
-// Status returns the collection state per device and log type. Hours past
-// Retention are not counted, also when the pruning has not removed them.
+// Status returns the collection state per device and log type that ever
+// delivered an hour (fwlog_sources). Hours past Retention are not counted,
+// also when the pruning has not removed them.
 func (s *Store) Status(ctx context.Context) (Status, error) {
 	now := s.now()
 	cut := now.Add(-Retention).Unix()
+	// windowStart is the first hour start inside the window (hour > cut).
+	windowStart := (cut/3600 + 1) * 3600
+	if cut < 0 {
+		windowStart = 0
+	}
 	// lastDue is the start of the newest hour that ended at least
 	// PendingGrace ago: every hour up to it must have a record by now.
 	lastDue := now.Add(-PendingGrace).UTC().Truncate(time.Hour).Add(-time.Hour).Unix()
-	rows, err := s.db.QueryContext(ctx, `SELECT device_id, log_type, MIN(hour), MAX(hour), COUNT(*),
-		SUM(state = 'incomplete'), MAX(CASE WHEN state = 'complete' THEN hour END)
-		FROM fwlog_hours WHERE hour > ? GROUP BY device_id, log_type ORDER BY device_id, log_type`, cut)
+	rows, err := s.db.QueryContext(ctx, `SELECT s.device_id, s.log_type, s.first_hour, s.last_hour, COUNT(h.hour),
+		COALESCE(SUM(h.state = 'incomplete'), 0), MAX(CASE WHEN h.state = 'complete' THEN h.hour END)
+		FROM fwlog_sources s LEFT JOIN fwlog_hours h ON h.device_id = s.device_id AND h.log_type = s.log_type AND h.hour > ?
+		GROUP BY s.device_id, s.log_type ORDER BY s.device_id, s.log_type`, cut)
 	if err != nil {
 		return Status{}, fmt.Errorf("fwlogstore: status: %w", err)
 	}
@@ -73,18 +85,20 @@ func (s *Store) Status(ctx context.Context) (Status, error) {
 	for rows.Next() {
 		var src SourceStatus
 		var typ string
-		var minHour, maxHour int64
+		var firstHour, lastHour int64
 		var lastComplete sql.NullInt64
-		if err := rows.Scan(&src.DeviceID, &typ, &minHour, &maxHour, &src.Stored, &src.Incomplete, &lastComplete); err != nil {
+		if err := rows.Scan(&src.DeviceID, &typ, &firstHour, &lastHour, &src.Stored, &src.Incomplete, &lastComplete); err != nil {
 			return Status{}, fmt.Errorf("fwlogstore: status: %w", err)
 		}
 		src.Type = netdevcontract.FWLogType(typ)
-		src.LastHour = time.Unix(maxHour, 0).UTC()
+		src.LastHour = time.Unix(lastHour, 0).UTC()
 		if lastComplete.Valid {
 			src.LastComplete = time.Unix(lastComplete.Int64, 0).UTC()
 		}
-		span := int((max(maxHour, lastDue)-minHour)/3600) + 1
-		src.Missing = max(span-src.Stored, 0)
+		start, end := max(firstHour, windowStart), max(lastHour, lastDue)
+		if end >= start {
+			src.Missing = max(int((end-start)/3600)+1-src.Stored, 0)
+		}
 		st.Sources = append(st.Sources, src)
 		if src.LastHour.After(st.LastHour) {
 			st.LastHour = src.LastHour

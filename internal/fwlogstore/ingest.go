@@ -197,6 +197,11 @@ func (s *Store) Ingest(ctx context.Context, h netdevcontract.FWLogHour, observed
 	if err != nil {
 		return IngestResult{}, fmt.Errorf("fwlogstore: write hour: %w", err)
 	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO fwlog_sources (device_id, log_type, first_hour, last_hour) VALUES (?, ?, ?, ?)
+		ON CONFLICT (device_id, log_type) DO UPDATE SET first_hour = MIN(first_hour, excluded.first_hour),
+		last_hour = MAX(last_hour, excluded.last_hour)`, h.DeviceID, string(h.Type), hour, hour); err != nil {
+		return IngestResult{}, fmt.Errorf("fwlogstore: write source: %w", err)
+	}
 	if err := tx.Commit(); err != nil {
 		return IngestResult{}, fmt.Errorf("fwlogstore: commit hour: %w", err)
 	}

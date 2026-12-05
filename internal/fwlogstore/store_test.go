@@ -696,9 +696,101 @@ func TestReaderAppliesAgeBoundariesWithoutPruning(t *testing.T) {
 	if _, rows, ok, err = s.HourRows(ctx, device, netdevcontract.FWLogTraffic, base); err != nil || ok || rows != nil {
 		t.Fatalf("day 31: %+v %v %v", rows, ok, err)
 	}
+	// The expired hour is not counted as stored; the source stays listed with
+	// every window hour missing (window start base+1d+1h, last due hour
+	// base+31d-2h: 718 hours).
 	st, err := s.Status(ctx)
-	if err != nil || len(st.Sources) != 0 {
+	if err != nil || len(st.Sources) != 1 || st.Sources[0].Stored != 0 || st.Sources[0].Missing != 718 ||
+		!st.Sources[0].LastComplete.IsZero() {
 		t.Fatalf("status counts an expired hour: %+v %v", st, err)
+	}
+}
+
+// TestSourcesMigrationBackfillsStoredHours: a store created before
+// fwlog_sources gets its sources from the stored hours.
+func TestSourcesMigrationBackfillsStoredHours(t *testing.T) {
+	c := &clock{t: base.Add(3 * time.Hour)}
+	dir := filepath.Join(t.TempDir(), "fwlog")
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "fwlog.db")
+	s, err := Open(path, Options{Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustIngest(t, s, trafficHour(base), base.Add(time.Hour))
+	mustIngest(t, s, trafficHour(base.Add(time.Hour)), base.Add(2*time.Hour))
+	// Back to schema version 1.
+	if _, err := s.db.Exec(`DROP TABLE fwlog_sources; PRAGMA user_version = 1`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err = Open(path, Options{Now: c.now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var first, last int64
+	if err := s.db.QueryRow(`SELECT first_hour, last_hour FROM fwlog_sources WHERE device_id = ? AND log_type = 'traffic'`,
+		device).Scan(&first, &last); err != nil {
+		t.Fatal(err)
+	}
+	if first != base.Unix() || last != base.Add(time.Hour).Unix() {
+		t.Fatalf("backfill %d..%d", first, last)
+	}
+}
+
+// TestStatusKeepsSilentSourceAfterPruning: a source whose hours are all
+// past Retention and pruned stays in the status with every window hour
+// missing, and the gap before the oldest hour inside the window counts.
+func TestStatusKeepsSilentSourceAfterPruning(t *testing.T) {
+	c := &clock{t: base.Add(2 * time.Hour)}
+	s := openTest(t, c)
+	ctx := context.Background()
+	mustIngest(t, s, trafficHour(base), base.Add(time.Hour))
+	mustIngest(t, s, threatHour(base), base.Add(time.Hour))
+	// The threat source delivers again much later; the traffic source never
+	// does.
+	late := base.Add(Retention + 10*time.Hour)
+	c.set(late.Add(time.Hour))
+	mustIngest(t, s, threatHour(late), late.Add(time.Hour))
+	now := late.Add(2 * time.Hour)
+	c.set(now)
+	if _, err := s.Prune(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if n := count(t, s, `SELECT COUNT(*) FROM fwlog_hours WHERE hour = ?`, base.Unix()); n != 0 {
+		t.Fatalf("expired hours not pruned: %d", n)
+	}
+	st, err := s.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Sources) != 2 {
+		t.Fatalf("sources %+v", st.Sources)
+	}
+	// Window: first hour after now-Retention up to the last due hour.
+	windowStart := now.Add(-Retention).Truncate(time.Hour).Add(time.Hour)
+	lastDue := now.Add(-PendingGrace).Truncate(time.Hour).Add(-time.Hour)
+	window := int(lastDue.Sub(windowStart)/time.Hour) + 1
+	for _, src := range st.Sources {
+		switch src.Type {
+		case netdevcontract.FWLogThreat:
+			// One stored hour; the hours before it inside the window count.
+			if src.Stored != 1 || src.Missing != window-1 || !src.LastHour.Equal(late) {
+				t.Fatalf("threat source %+v, window %d", src, window)
+			}
+		case netdevcontract.FWLogTraffic:
+			if src.Stored != 0 || src.Missing != window || !src.LastHour.Equal(base) || !src.LastComplete.IsZero() {
+				t.Fatalf("traffic source %+v, window %d", src, window)
+			}
+		}
+	}
+	if st.Missing != 2*window-1 || !st.LastHour.Equal(late) {
+		t.Fatalf("totals %+v", st)
 	}
 }
 
@@ -890,16 +982,19 @@ func TestStatusCountsCatchUpSkipAsMissing(t *testing.T) {
 	if st.Missing != 57+1 || st.Sources[0].Stored != 4 {
 		t.Fatalf("status %+v", st)
 	}
-	// Long after: the window starts at the oldest stored hour inside
-	// Retention, so hours past Retention never count.
+	// Long after: the window starts at the first hour inside Retention, so
+	// hours past Retention never count, and the gap before the oldest
+	// stored hour inside the window (h60) does.
 	now := base.Add(Retention + 2*time.Hour)
 	c.set(now)
 	st, err = s.Status(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	windowStart := now.Add(-Retention).Truncate(time.Hour).Add(time.Hour)
 	lastDue := now.Add(-PendingGrace).Truncate(time.Hour).Add(-time.Hour)
-	want := int(lastDue.Sub(h60) / time.Hour)
+	// Every window hour except the stored h60.
+	want := int(lastDue.Sub(windowStart) / time.Hour)
 	if len(st.Sources) != 1 || st.Sources[0].Stored != 1 || st.Missing != want {
 		t.Fatalf("status %+v, want %d missing", st, want)
 	}
