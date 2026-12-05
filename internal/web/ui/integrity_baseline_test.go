@@ -11,7 +11,9 @@
 package ui_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/hex"
 	"io"
 	"log/slog"
 	"net/http"
@@ -160,7 +162,10 @@ func (r *ibRig) do(t *testing.T, method, path, ctype, body string) (int, http.He
 	if ctype != "" {
 		req.Header.Set("Content-Type", ctype)
 	}
-	resp, err := r.srv.Client().Do(req)
+	// Redirects are not followed: the tests check them.
+	c := *r.srv.Client()
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := c.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,11 +177,31 @@ func (r *ibRig) do(t *testing.T, method, path, ctype, body string) (int, http.He
 	return resp.StatusCode, resp.Header, string(b)
 }
 
+// postPropose posts the propose form. A successful proposal answers 303
+// to the host page (Post/Redirect/Get), which postPropose then reads, as
+// formpost.js does; the returned code is the POST's.
+func (r *ibRig) postPropose(t *testing.T, form string) (int, string) {
+	t.Helper()
+	code, hdr, body := r.do(t, http.MethodPost, "/integrity/host/"+ibHost+"/propose", "application/x-www-form-urlencoded", form)
+	if code != http.StatusSeeOther {
+		if strings.Contains(body, "<html") || !strings.HasPrefix(hdr.Get("Content-Type"), "text/plain") {
+			t.Errorf("a refused proposal is answered as %q, want plain text for formpost.js", hdr.Get("Content-Type"))
+		}
+		return code, body
+	}
+	if loc := hdr.Get("Location"); loc != "/integrity/host/"+ibHost {
+		t.Fatalf("propose redirects to %q, want the host page", loc)
+	}
+	gc, _, page := r.do(t, http.MethodGet, "/integrity/host/"+ibHost, "", "")
+	if gc != http.StatusOK {
+		t.Fatalf("host page after propose: %d", gc)
+	}
+	return code, page
+}
+
 func (r *ibRig) propose(t *testing.T, paths string) (int, string) {
 	t.Helper()
-	code, _, body := r.do(t, http.MethodPost, "/integrity/host/"+ibHost+"/propose", "application/x-www-form-urlencoded",
-		url.Values{"paths": {paths}}.Encode())
-	return code, body
+	return r.postPropose(t, url.Values{"paths": {paths}}.Encode())
 }
 
 func (r *ibRig) approve(t *testing.T) (int, string) {
@@ -234,8 +259,15 @@ func TestIntegrityBaselinePageShowsExecutorDigestAndNamesOnlyPaths(t *testing.T)
 	rig := newIBRig(t, exec)
 	code, hdr, body := rig.do(t, http.MethodPost, "/integrity/host/"+ibHost+"/propose", "application/x-www-form-urlencoded",
 		url.Values{"paths": {"/etc/hosts\r\n/etc/hosts\n\n"}}.Encode())
+	if code != http.StatusSeeOther || hdr.Get("Location") != "/integrity/host/"+ibHost {
+		t.Fatalf("propose: %d to %q, want 303 to the host page", code, hdr.Get("Location"))
+	}
+	code, hdr, body = rig.do(t, http.MethodGet, "/integrity/host/"+ibHost, "", "")
 	if code != http.StatusOK {
-		t.Fatalf("propose: %d %s", code, body)
+		t.Fatalf("host page after propose: %d", code)
+	}
+	if !strings.Contains(body, `action="/integrity/host/web01/propose" id="baseline-propose" data-fetch`) || !strings.Contains(body, `src="/static/formpost.js"`) {
+		t.Error("the propose form is not posted by formpost.js (a plain form post sends Origin: null)")
 	}
 	if !strings.Contains(body, ibDigest) {
 		t.Error("the page does not show the executor's digest")
@@ -252,13 +284,18 @@ func TestIntegrityBaselinePageShowsExecutorDigestAndNamesOnlyPaths(t *testing.T)
 	if strings.Contains(body, "<script>") {
 		t.Error("the page carries an inline script")
 	}
+	// The POST asked the executor once; the GET after the redirect only
+	// lists its pending proposal.
 	reqs := exec.seen()
-	if len(reqs) != 1 {
-		t.Fatalf("requests %d, want 1", len(reqs))
+	if len(reqs) != 2 {
+		t.Fatalf("requests %d, want 2", len(reqs))
 	}
 	p, ok := reqs[0].(*pb.ProposeBaselineRequest)
 	if !ok || p.GetHostId() != ibHost || len(p.GetPaths()) != 1 || string(p.GetPaths()[0]) != "/etc/hosts" || p.GetInitial() {
 		t.Fatalf("propose request %v", reqs[0])
+	}
+	if _, ok := reqs[1].(*pb.ListPendingBaselinesRequest); !ok {
+		t.Fatalf("second request %T, want the pending listing", reqs[1])
 	}
 
 	// The host page shows the held proposal in full with its button.
@@ -284,7 +321,7 @@ func TestIntegrityBaselineStalePreviousDigestIsShownAsRefusal(t *testing.T) {
 	exec := &ibExecutor{propose: ibProposal("/etc/hosts"),
 		commitEr: status.Error(codes.FailedPrecondition, "commit baseline proposal: the approved digest is no longer the proposal's previous digest")}
 	rig := newIBRig(t, exec)
-	if code, body := rig.propose(t, "/etc/hosts"); code != http.StatusOK {
+	if code, body := rig.propose(t, "/etc/hosts"); code != http.StatusSeeOther {
 		t.Fatalf("propose: %d %s", code, body)
 	}
 	code, body := rig.approve(t)
@@ -307,7 +344,7 @@ func TestIntegrityBaselineStalePreviousDigestIsShownAsRefusal(t *testing.T) {
 func TestIntegrityBaselineChangedPendingProposalIsNotCommitted(t *testing.T) {
 	exec := &ibExecutor{propose: ibProposal("/etc/hosts")}
 	rig := newIBRig(t, exec)
-	if code, body := rig.propose(t, "/etc/hosts"); code != http.StatusOK {
+	if code, body := rig.propose(t, "/etc/hosts"); code != http.StatusSeeOther {
 		t.Fatalf("propose: %d %s", code, body)
 	}
 	other := listing(exec.propose.GetProposal())
@@ -329,7 +366,7 @@ func TestIntegrityBaselinePathIsEscaped(t *testing.T) {
 	exec := &ibExecutor{propose: ibProposal("/etc/<script>alert(1)</script>\x1b[31m")}
 	rig := newIBRig(t, exec)
 	code, body := rig.propose(t, "/etc/x")
-	if code != http.StatusOK {
+	if code != http.StatusSeeOther {
 		t.Fatalf("propose: %d %s", code, body)
 	}
 	if strings.Contains(body, "<script>alert") {
@@ -359,30 +396,93 @@ func TestIntegrityBaselineNonAdminIsRefused(t *testing.T) {
 	}
 }
 
+// TestIntegrityBaselineCriticalClassHasNoApproveButton: each critical
+// signal of the executor's rendering on its own suppresses the approve
+// button and points to the CLI. Only the "all" case sets CliOnly, so a
+// page that trusted CliOnly alone fails the other cases.
 func TestIntegrityBaselineCriticalClassHasNoApproveButton(t *testing.T) {
-	resp := ibProposal("/etc/ssh/sshd_config")
-	resp.Proposal.CliOnly = true
-	resp.Proposal.CriticalClassEntryCount = 1
-	resp.Proposal.Entries[0].CriticalClass = true
-	exec := &ibExecutor{propose: resp}
-	rig := newIBRig(t, exec)
-	code, body := rig.propose(t, "/etc/ssh/sshd_config")
-	if code != http.StatusOK {
-		t.Fatalf("propose: %d %s", code, body)
+	for _, c := range []struct {
+		name           string
+		cliOnly, entry bool
+		count          uint32
+	}{
+		{name: "entry count only", count: 1},
+		{name: "entry flag only", entry: true},
+		{name: "all", cliOnly: true, entry: true, count: 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			resp := ibProposal("/etc/ssh/sshd_config")
+			resp.Proposal.CliOnly = c.cliOnly
+			resp.Proposal.CriticalClassEntryCount = c.count
+			resp.Proposal.Entries[0].CriticalClass = c.entry
+			exec := &ibExecutor{propose: resp}
+			rig := newIBRig(t, exec)
+			code, body := rig.propose(t, "/etc/ssh/sshd_config")
+			if code != http.StatusSeeOther {
+				t.Fatalf("propose: %d %s", code, body)
+			}
+			if strings.Contains(body, `id="baseline-approve"`) || strings.Contains(body, "data-options") {
+				t.Fatal("a critical-class proposal has an approve button")
+			}
+			if !strings.Contains(body, `id="baseline-cli-only"`) || !strings.Contains(body, "nebula integrity approve "+ibHost+" "+ibDigest) {
+				t.Error("the page does not point to nebula integrity approve")
+			}
+			if !strings.Contains(body, "/etc/ssh/sshd_config") {
+				t.Error("the host page does not show the executor's entries of the proposal")
+			}
+			if code, _ := rig.approve(t); code != http.StatusConflict {
+				t.Fatalf("approve of a critical-class proposal: %d, want 409", code)
+			}
+			for _, m := range exec.seen() {
+				if _, ok := m.(*pb.CommitBaselineProposalRequest); ok {
+					t.Fatal("a critical-class proposal was sent for browser approval")
+				}
+			}
+		})
 	}
-	if strings.Contains(body, `id="baseline-approve"`) || strings.Contains(body, "data-options") {
-		t.Fatal("a critical-class proposal has an approve button")
-	}
-	if !strings.Contains(body, "nebula integrity approve "+ibHost+" "+ibDigest) {
-		t.Error("the page does not point to nebula integrity approve")
-	}
-	if code, _ := rig.approve(t); code != http.StatusConflict {
-		t.Fatalf("approve of a critical-class proposal: %d, want 409", code)
-	}
-	for _, m := range exec.seen() {
-		if _, ok := m.(*pb.CommitBaselineProposalRequest); ok {
-			t.Fatal("a critical-class proposal was sent for browser approval")
-		}
+}
+
+// TestIntegrityBaselineSecretBearingHashIsNotShown: for a secret-bearing
+// path the page says only whether the content changed, never the hash.
+func TestIntegrityBaselineSecretBearingHashIsNotShown(t *testing.T) {
+	secret := func(b byte) []byte { return bytes.Repeat([]byte{b}, 32) }
+	for _, c := range []struct {
+		name     string
+		old, new []byte
+		want     []string
+	}{
+		{name: "changed", old: secret(0xab), new: secret(0xcd), want: []string{"content changed (secret-bearing path; hash not shown)"}},
+		{name: "unchanged", old: secret(0xab), new: secret(0xab), want: []string{"content unchanged (secret-bearing path; hash not shown)"}},
+		{name: "added", new: secret(0xcd), want: []string{"keyed content hash (secret-bearing path; not shown)"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			resp := ibProposal("/etc/shadow")
+			e := resp.Proposal.Entries[0]
+			e.NewRecord.SecretBearingPath = true
+			e.NewRecord.HashSum = c.new
+			if c.old == nil {
+				e.OldRecord = nil
+				e.Change = pb.BaselineChange_BASELINE_CHANGE_ADDED
+			} else {
+				e.OldRecord.SecretBearingPath = true
+				e.OldRecord.HashSum = c.old
+			}
+			rig := newIBRig(t, &ibExecutor{propose: resp})
+			code, body := rig.propose(t, "/etc/shadow")
+			if code != http.StatusSeeOther {
+				t.Fatalf("propose: %d %s", code, body)
+			}
+			for _, h := range [][]byte{c.old, c.new} {
+				if h != nil && strings.Contains(body, hex.EncodeToString(h)) {
+					t.Fatal("the content hash of a secret-bearing path is shown")
+				}
+			}
+			for _, w := range c.want {
+				if !strings.Contains(body, w) {
+					t.Errorf("the page does not say %q", w)
+				}
+			}
+		})
 	}
 }
 
@@ -392,8 +492,8 @@ func TestIntegrityBaselineInitialPointsToCLI(t *testing.T) {
 	resp.Proposal.Entries = nil
 	exec := &ibExecutor{propose: resp}
 	rig := newIBRig(t, exec)
-	code, _, body := rig.do(t, http.MethodPost, "/integrity/host/"+ibHost+"/propose", "application/x-www-form-urlencoded", "initial=1")
-	if code != http.StatusOK {
+	code, body := rig.postPropose(t, "initial=1")
+	if code != http.StatusSeeOther {
 		t.Fatalf("propose: %d %s", code, body)
 	}
 	if strings.Contains(body, `id="baseline-approve"`) || !strings.Contains(body, "nebula integrity approve --initial "+ibHost+" "+ibDigest) {

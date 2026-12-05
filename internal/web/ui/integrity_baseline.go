@@ -98,6 +98,10 @@ const integrityCSP = "default-src 'self'; script-src 'self'; style-src 'self'; i
 // integrityUnavailableText is shown when the executor could not be asked.
 const integrityUnavailableText = "not available: the executor could not be reached"
 
+// integrityProposeUnavailableText answers a proposal request the executor
+// could not be asked for.
+const integrityProposeUnavailableText = "Executor not available: the proposal could not be requested."
+
 // IntegrityBaselineExecutor is the executor surface of the page.
 type IntegrityBaselineExecutor interface {
 	ProposeBaseline(ctx context.Context, in *pb.ProposeBaselineRequest, opts ...grpc.CallOption) (*pb.ProposeBaselineResponse, error)
@@ -148,15 +152,16 @@ type IntegrityBaseline struct {
 	page *template.Template
 
 	mu sync.Mutex
-	// held are the proposals this page showed with a browser challenge,
-	// by host, as the executor rendered them.
+	// held are the proposals requested through this page, by host, as the
+	// executor rendered them (with entries); opts is set only for those a
+	// browser may approve.
 	held map[string]heldBaseline
 	// approved are the digests of proposals the executor accepted through
 	// this page, by host (executor data: its rendered proposal digest).
 	approved map[string]string
 }
 
-// heldBaseline is one proposal shown for browser approval.
+// heldBaseline is one proposal requested through this page.
 type heldBaseline struct {
 	p *pb.BaselineProposal
 	// opts are the executor's request options over its challenge, valid
@@ -251,7 +256,7 @@ type integrityPageData struct {
 
 func (ib *IntegrityBaseline) render(w http.ResponseWriter, r *http.Request, code int, v *integrityView) {
 	data := integrityPageData{pageData: pageData{Title: "Integrity baselines", Active: "integrity", Content: "integrity_baseline",
-		Scripts: []string{"webauthn.js"}}, Integrity: v}
+		Scripts: []string{"webauthn.js", "formpost.js"}}, Integrity: v}
 	data.Theme = themeFromRequest(r)
 	data.NavCollapsed = navStateFromRequest(r) == navCollapsed
 	data.NotificationsNav = NotificationsNavVisible(r)
@@ -399,6 +404,13 @@ func (ib *IntegrityBaseline) fillComparison(ctx context.Context, v *integrityVie
 	}
 }
 
+// handlePropose asks the executor for a proposal over the named paths
+// (Post/Redirect/Get). The form is posted by formpost.js (data-fetch): a
+// plain form navigation sends "Origin: null" under Referrer-Policy:
+// no-referrer, which the security middleware refuses. On success the page
+// holds the executor's rendering and redirects (303) to the host page,
+// which shows it; a refusal is answered as plain text, which formpost.js
+// shows as text.
 func (ib *IntegrityBaseline) handlePropose(w http.ResponseWriter, r *http.Request) {
 	if !ib.allowed(w, r, false) {
 		return
@@ -407,25 +419,22 @@ func (ib *IntegrityBaseline) handlePropose(w http.ResponseWriter, r *http.Reques
 	if !ok {
 		return
 	}
-	v := ib.hostView(host)
 	r.Body = http.MaxBytesReader(w, r.Body, maxIntegrityFormBytes)
 	if err := r.ParseForm(); err != nil {
-		v.Error = "The form could not be read."
-		ib.render(w, r, http.StatusBadRequest, v)
+		http.Error(w, "The form could not be read.", http.StatusBadRequest)
 		return
 	}
 	req := &pb.ProposeBaselineRequest{HostId: host, Initial: r.PostForm.Get("initial") != ""}
 	paths, msg := proposePaths(r.PostForm.Get("paths"))
 	switch {
 	case msg != "":
-		v.Error = msg
 	case req.Initial && len(paths) > 0:
-		v.Error = "An initial baseline names no paths: it is the executor's whole retained run."
+		msg = "An initial baseline names no paths: it is the executor's whole retained run."
 	case !req.Initial && len(paths) == 0:
-		v.Error = "Name at least one path, or request the initial baseline."
+		msg = "Name at least one path, or request the initial baseline."
 	}
-	if v.Error != "" {
-		ib.render(w, r, http.StatusBadRequest, v)
+	if msg != "" {
+		http.Error(w, msg, http.StatusBadRequest)
 		return
 	}
 	// Only path names go to the executor; it decides from its own
@@ -436,36 +445,30 @@ func (ib *IntegrityBaseline) handlePropose(w http.ResponseWriter, r *http.Reques
 	defer cancel()
 	resp, err := ib.o.Executor.ProposeBaseline(ctx, req)
 	if err != nil {
-		code := http.StatusConflict
-		if integrityUnavailable(err) {
-			v.Unavailable, code = true, http.StatusServiceUnavailable
-		} else {
-			v.Error = refusalText(err)
-			if !integrityRefusal(err) {
-				ib.o.Log.Error("integrity baselines: propose", "host", host, "error", err)
-				code = http.StatusBadGateway
-			}
+		switch {
+		case integrityUnavailable(err):
+			http.Error(w, integrityProposeUnavailableText, http.StatusServiceUnavailable)
+		case integrityRefusal(err):
+			http.Error(w, refusalText(err), http.StatusConflict)
+		default:
+			ib.o.Log.Error("integrity baselines: propose", "host", host, "error", err)
+			http.Error(w, refusalText(err), http.StatusBadGateway)
 		}
-		ib.render(w, r, code, v)
 		return
 	}
 	p := resp.GetProposal()
 	if p == nil || p.GetHostId() != host || validDigest(p.GetProposalDigest()) == "" {
-		v.Error = "The executor answered with no valid proposal for this host."
-		ib.render(w, r, http.StatusBadGateway, v)
+		http.Error(w, "The executor answered with no valid proposal for this host.", http.StatusBadGateway)
 		return
 	}
+	// The page holds the executor's full rendering (with its entries), so
+	// the host page shows it after the redirect; the request options only
+	// when a browser may approve it.
 	opts := approvalOptions(p, resp)
-	if opts != "" {
-		ib.hold(host, p, opts, time.Unix(resp.GetChallengeExpiryUnix(), 0))
-	} else {
-		ib.drop(host)
-	}
+	ib.hold(host, p, opts, time.Unix(resp.GetChallengeExpiryUnix(), 0))
 	ib.o.Log.Info("audit", "kind", "integrity_baseline_proposed", "host", host, "user", webUser(r),
 		"paths", len(paths), "initial", req.Initial, "proposal_digest", p.GetProposalDigest(), "cli_only", p.GetCliOnly())
-	v.Proposal = ib.proposalView(host, p)
-	v.Proposal.OptionsJSON = opts
-	ib.render(w, r, http.StatusOK, v)
+	http.Redirect(w, r, integrityHostPath+host, http.StatusSeeOther)
 }
 
 // proposePaths splits the form's path list, one path per line.
@@ -527,12 +530,6 @@ func (ib *IntegrityBaseline) hold(host string, p *pb.BaselineProposal, opts stri
 	ib.held[host] = heldBaseline{p: p, opts: opts, until: until, at: ib.o.Now()}
 }
 
-func (ib *IntegrityBaseline) drop(host string) {
-	ib.mu.Lock()
-	defer ib.mu.Unlock()
-	delete(ib.held, host)
-}
-
 // heldFor returns the held proposal of host with digest, if it has not
 // expired, and the executor's request options while its challenge is
 // valid.
@@ -581,7 +578,9 @@ func (ib *IntegrityBaseline) handleApprove(w http.ResponseWriter, r *http.Reques
 	ib.mu.Lock()
 	x, ok := ib.held[host]
 	ib.mu.Unlock()
-	if !ok || ib.o.Now().Unix() >= x.p.GetExpiryUnix() {
+	// Only a proposal shown with the executor's request options (not
+	// CLI-only, challenge still valid) may be approved here.
+	if now := ib.o.Now(); !ok || x.opts == "" || !now.Before(x.until) || now.Unix() >= x.p.GetExpiryUnix() {
 		writeJSONError(w, http.StatusConflict, "this page holds no proposal for the host that a browser may approve; request a new proposal")
 		return
 	}

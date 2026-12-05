@@ -70,7 +70,7 @@
   </table>
   {{if .Omitted}}<p class="hint">{{.Omitted}} more entries are not shown here; approve with the CLI, which shows every entry.</p>{{end}}
   {{else}}
-  <p class="hint">The entries are shown on the page that requested the proposal, or by <code>nebula integrity pending {{$.Integrity.HostID}}</code> on the executor host.</p>
+  <p class="hint">The entries are shown after the proposal is requested on this page, or by <code>nebula integrity pending {{$.Integrity.HostID}}</code> on the executor host.</p>
   {{end}}
   {{if .CLIOnly}}
   <p class="status" id="baseline-cli-only">This proposal is {{if .Initial}}the initial baseline{{else}}touching a critical-class entry{{end}}: it can only be approved on the executor host with
@@ -90,7 +90,7 @@
 
 <section class="panel" aria-label="Request a proposal">
   <h2>Request a proposal</h2>
-  <form method="post" action="{{.ProposePath}}">
+  <form method="post" action="{{.ProposePath}}" id="baseline-propose" data-fetch>
     <label>Paths to take into or drop from the baseline, one per line
       <textarea name="paths" rows="6" cols="60"></textarea></label>
     <label class="choice"><input type="checkbox" name="initial" value="1"> Initial baseline (the executor's whole retained run; no paths)</label>
