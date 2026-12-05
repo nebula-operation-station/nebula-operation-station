@@ -11,8 +11,10 @@ import (
 	"log/slog"
 	"net/http"
 	"slices"
+	"sync"
 	"time"
 
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -23,6 +25,7 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/fimstore"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/permit"
 	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui"
 )
 
 // I2 baseline list on the server (ADR 0015 D7 "Server compromise";
@@ -31,8 +34,8 @@ import (
 //
 // The server keeps each host's approved list in fimstore, in the server
 // database, exactly as the executor rendered the approved proposal
-// (recordApprovedProposal; it is wired to the approval path in fi13, until
-// then no list is stored and nothing is sent, see there). It
+// (recordApprovedProposal, called by the browser approval page of fi13;
+// see there). It
 // sends that list to the executor's CompareBaselineList once at start and
 // after every completed fim.scan run of the host. It sends the list, never
 // a digest: the executor recomputes the digest and compares it with the
@@ -131,6 +134,17 @@ type baselineSync struct {
 	exec  baselineSender
 	log   *slog.Logger
 	now   func() time.Time
+
+	// answers holds the executor's latest comparison answer per host
+	// (match, mismatch, none); the approval page shows it.
+	mu      sync.Mutex
+	answers map[string]baselineAnswer
+}
+
+// baselineAnswer is one comparison answer of the executor.
+type baselineAnswer struct {
+	outcome baselineOutcome
+	at      time.Time
 }
 
 func newBaselineSync(db *sql.DB, exec baselineSender, log *slog.Logger, now func() time.Time) (*baselineSync, error) {
@@ -144,12 +158,13 @@ func newBaselineSync(db *sql.DB, exec baselineSender, log *slog.Logger, now func
 	if err != nil {
 		return nil, fmt.Errorf("integrity baseline: %w", err)
 	}
-	return &baselineSync{db: db, store: st, exec: exec, log: log, now: now}, nil
+	return &baselineSync{db: db, store: st, exec: exec, log: log, now: now, answers: map[string]baselineAnswer{}}, nil
 }
 
-// wireIntegrityBaseline starts the comparison loop. Without an executor
-// there is nothing to compare with.
-func wireIntegrityBaseline(d serverDeps, _ *http.ServeMux) error {
+// wireIntegrityBaseline starts the comparison loop and mounts the
+// approval page (ui.IntegrityBaseline, admin only). Without an executor
+// there is nothing to compare with or approve.
+func wireIntegrityBaseline(d serverDeps, mux *http.ServeMux) error {
 	if d.exec == nil || d.db == nil {
 		return nil
 	}
@@ -157,10 +172,155 @@ func wireIntegrityBaseline(d serverDeps, _ *http.ServeMux) error {
 	if err != nil {
 		return err
 	}
+	if mux != nil && d.isAdmin != nil {
+		if err := mountBaselinePage(mux, b, d.exec, d.isAdmin, d.log); err != nil {
+			return err
+		}
+	}
 	if err := d.run(b.run); err != nil {
 		return fmt.Errorf("start integrity baseline comparison: %w", err)
 	}
 	return nil
+}
+
+// mountBaselinePage adds the baseline approval page (ADR 0015 D7, IG-06)
+// to mux, the session-checked page mux. isAdmin is the admin rule; the
+// page refuses (403) every other request. A browser approval the
+// executor accepted stores the list of the proposal the executor rendered
+// (recordApprovedProposal), which the comparison loop then sends.
+func mountBaselinePage(mux *http.ServeMux, b *baselineSync, exec ui.IntegrityBaselineExecutor, isAdmin func(context.Context) bool, log *slog.Logger) error {
+	page, err := ui.NewIntegrityBaseline(ui.IntegrityBaselineOptions{
+		Executor:   exec,
+		Hosts:      b.pageHosts,
+		ServerList: b.hasServerList,
+		Approved:   b.approvedThroughPage,
+		Authorize:  func(r *http.Request) bool { return isAdmin(r.Context()) },
+		Now:        b.now,
+		Log:        log,
+	})
+	if err != nil {
+		return fmt.Errorf("integrity baseline page: %w", err)
+	}
+	page.Register(mux)
+	return nil
+}
+
+// baselinePageHosts bounds the hosts the page reads; the page shows fewer.
+const baselinePageHosts = 1000
+
+// pageHosts lists the managed hosts with the executor's latest comparison
+// answer about the server's list.
+func (b *baselineSync) pageHosts(ctx context.Context) ([]ui.IntegrityBaselineHost, error) {
+	rows, err := b.db.QueryContext(ctx, `SELECT name FROM hosts ORDER BY name LIMIT ?`, baselinePageHosts)
+	if err != nil {
+		return nil, fmt.Errorf("list hosts for the baseline page: %w", err)
+	}
+	defer rows.Close()
+	var names []string
+	for rows.Next() {
+		var h string
+		if err := rows.Scan(&h); err != nil {
+			return nil, fmt.Errorf("list hosts for the baseline page: %w", err)
+		}
+		names = append(names, h)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("list hosts for the baseline page: %w", err)
+	}
+	rows.Close()
+	stored, err := b.storedHosts(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("list hosts for the baseline page: %w", err)
+	}
+	var out []ui.IntegrityBaselineHost
+	for _, h := range names {
+		if !canonical.ValidHostID(h) {
+			continue
+		}
+		x := ui.IntegrityBaselineHost{ID: h, NoServerList: !stored[h]}
+		if a, ok := b.answer(h); ok {
+			x.ComparedAt = a.at
+			switch a.outcome {
+			case baselineMatch:
+				x.Comparison = ui.IntegrityComparisonMatch
+			case baselineMismatch:
+				x.Comparison = ui.IntegrityComparisonMismatch
+			case baselineNone:
+				x.Comparison = ui.IntegrityComparisonNone
+			}
+		}
+		out = append(out, x)
+	}
+	return out, nil
+}
+
+// hasServerList reports whether the server holds an approved list for
+// host, the list a browser approval is recorded on.
+func (b *baselineSync) hasServerList(ctx context.Context, host string) (bool, error) {
+	id, err := b.hostRow(ctx, host)
+	if err != nil {
+		return false, err
+	}
+	_, err = b.store.GetApproved(ctx, id)
+	switch {
+	case errors.Is(err, fimstore.ErrNoBaseline):
+		return false, nil
+	case err != nil:
+		return false, fmt.Errorf("read approved list of %s: %w", host, err)
+	}
+	return true, nil
+}
+
+func (b *baselineSync) answer(host string) (baselineAnswer, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	a, ok := b.answers[host]
+	return a, ok
+}
+
+// baselineRecordTimeout bounds recording a browser approval and the
+// comparison after it, on a context detached from the browser request.
+const baselineRecordTimeout = 30 * time.Second
+
+// approvedThroughPage stores the list of a proposal the executor approved
+// through the page and compares it at once. The executor has already
+// committed: the work runs on a context of its own, detached from the
+// browser request's cancellation and bounded by baselineRecordTimeout,
+// so an aborted request does not leave the server's list behind. An error
+// is returned to the page, which logs it and notes it in the approval's
+// audit event.
+func (b *baselineSync) approvedThroughPage(ctx context.Context, host string, p *pb.BaselineProposal) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), baselineRecordTimeout)
+	defer cancel()
+	if _, err := b.recordApprovedProposal(ctx, host, p); err != nil {
+		return err
+	}
+	_, _ = b.compareHost(ctx, host)
+	return nil
+}
+
+// ProposeBaseline implements ui.IntegrityBaselineExecutor.
+func (l *lazyExecutor) ProposeBaseline(ctx context.Context, in *pb.ProposeBaselineRequest, opts ...grpc.CallOption) (*pb.ProposeBaselineResponse, error) {
+	if c := l.c.Load(); c != nil {
+		return c.ProposeBaseline(ctx, in, opts...)
+	}
+	return nil, errNotConnected
+}
+
+// ListPendingBaselines implements ui.IntegrityBaselineExecutor.
+func (l *lazyExecutor) ListPendingBaselines(ctx context.Context, in *pb.ListPendingBaselinesRequest, opts ...grpc.CallOption) (*pb.ListPendingBaselinesResponse, error) {
+	if c := l.c.Load(); c != nil {
+		return c.ListPendingBaselines(ctx, in, opts...)
+	}
+	return nil, errNotConnected
+}
+
+// CommitBaselineProposal implements ui.IntegrityBaselineExecutor.
+func (l *lazyExecutor) CommitBaselineProposal(ctx context.Context, in *pb.CommitBaselineProposalRequest, opts ...grpc.CallOption) (*pb.CommitBaselineProposalResponse, error) {
+	if c := l.c.Load(); c != nil {
+		return c.CommitBaselineProposal(ctx, in, opts...)
+	}
+	return nil, errNotConnected
 }
 
 // run compares every stored list once, then, every baselineWatchInterval,
@@ -319,6 +479,11 @@ func (b *baselineSync) hostRow(ctx context.Context, host string) (fimstore.HostI
 // host, a database error, a list the executor refused as malformed).
 func (b *baselineSync) compareHost(ctx context.Context, host string) (baselineOutcome, error) {
 	out, err := b.compare(ctx, host)
+	if err == nil && (out == baselineMatch || out == baselineMismatch || out == baselineNone) {
+		b.mu.Lock()
+		b.answers[host] = baselineAnswer{outcome: out, at: b.now()}
+		b.mu.Unlock()
+	}
 	switch {
 	case err != nil:
 		b.log.Error(baselineErrorMsg, "host", host, "error", err.Error())
@@ -442,14 +607,11 @@ func baselineExecutorUnavailable(err error) bool {
 // the executor rendered, or nothing is stored (errBaselineNotAsApproved).
 // The digest is only compared here; it is never sent anywhere.
 //
-// Not yet called in production: the server has no path today on which it
-// learns of a completed approval. ApproveBaselineCLI is admin-only and goes
-// from the CLI straight to the executor; the browser approval
-// (CommitBaselineProposal relayed by the server) arrives with the approval
-// page of fi13, which will call this with the proposal it rendered. Until
-// then fim_baselines stays empty in a running server, storedHosts finds
-// nothing and the comparison loop sends no list (it logs
-// baselineNoListMsg for hosts with a finished fim.scan run).
+// Called by the approval page (approvedThroughPage) after the executor
+// accepted a browser approval, with the proposal the executor rendered
+// for that page (previously: no production caller). ApproveBaselineCLI is
+// admin-only and goes from the CLI straight to the executor, so the server
+// does not learn of a CLI approval and stores no list for it.
 func (b *baselineSync) recordApprovedProposal(ctx context.Context, host string, p *pb.BaselineProposal) (fimstore.Approved, error) {
 	if p == nil || p.GetHostId() != host {
 		return fimstore.Approved{}, fmt.Errorf("record baseline of %s: %w: proposal of another host", host, errBaselineNotAsApproved)
@@ -522,7 +684,7 @@ func initialListOf(p *pb.BaselineProposal, prev *fimbaseline.Digest) (*fimscan.R
 // list it verified, which is the stored list.
 func (b *baselineSync) appliedListOf(ctx context.Context, id fimstore.HostID, cur fimstore.Approved, prev *fimbaseline.Digest, p *pb.BaselineProposal) (*fimscan.Result, error) {
 	if prev == nil {
-		return nil, fmt.Errorf("%w: the server holds no list to apply the proposal to", errBaselineNotAsApproved)
+		return nil, fmt.Errorf("%w: %w", errBaselineNotAsApproved, ui.ErrIntegrityNoServerList)
 	}
 	ms, err := b.store.ApprovedMounts(ctx, id)
 	if err != nil {

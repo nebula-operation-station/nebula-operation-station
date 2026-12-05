@@ -1,0 +1,106 @@
+{{define "content"}}
+{{with .Integrity}}
+<h1>Integrity baselines</h1>
+<p class="hint">Baseline proposals are built by the executor from its own scan data. This page shows the executor's
+   rendering; the server only names paths and never supplies record values or digests.</p>
+{{if .Error}}<p class="status status--error" role="alert">{{.Error}}</p>{{end}}
+
+{{if eq .Step "overview"}}
+<section class="panel" aria-label="Hosts">
+  {{if .HostsListError}}
+  <p class="status status--error" role="alert">The hosts could not be listed.</p>
+  {{else if not .Hosts}}
+  <p>No managed hosts.</p>
+  {{else}}
+  <table class="table">
+    <thead><tr><th>Host</th><th>Executor comparison</th><th>Approved digest</th><th>Pending proposal</th></tr></thead>
+    <tbody>
+    {{range .Hosts}}
+      <tr>
+        <td><a href="/integrity/host/{{.ID}}">{{.ID}}</a></td>
+        <td>{{.Comparison}}{{if not .ComparedAt.IsZero}} ({{.ComparedAt.UTC.Format "2006-01-02 15:04 UTC"}}){{end}}</td>
+        <td>{{if .ApprovedDigest}}<code>{{.ApprovedDigest}}</code>{{else}}not disclosed to the server{{end}}</td>
+        <td>{{if .Unavailable}}not available{{else if .Pending}}<code>{{.Pending}}</code>{{else}}none{{end}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{if .HostsOmitted}}<p class="hint">{{.HostsOmitted}} more hosts are not shown.</p>{{end}}
+  {{end}}
+</section>
+
+{{else}}
+<p><a href="/integrity">All hosts</a></p>
+<section class="panel" aria-label="Baseline of {{.HostID}}">
+  <h2>{{.HostID}}</h2>
+  <table class="kv">
+    <tr><th>Executor comparison</th><td>{{if .Comparison}}{{.Comparison}}{{else}}not compared yet{{end}}</td></tr>
+    <tr><th>Approved digest</th><td>{{if .ApprovedDigest}}<code>{{.ApprovedDigest}}</code> (approved through this page){{else}}not disclosed to the server{{end}}</td></tr>
+  </table>
+  {{if .NoServerList}}<p class="status" id="baseline-no-server-list">{{.NoServerListText}}</p>{{end}}
+</section>
+
+<section class="panel" aria-label="Pending proposal">
+  <h2>Pending proposal</h2>
+  {{if .Unavailable}}
+  <p class="status status--error" role="alert">Executor not available: the proposal could not be read.</p>
+  {{else if not .Proposal}}
+  <p>None.</p>
+  {{else}}{{with .Proposal}}
+  <table class="kv">
+    <tr><th>New digest</th><td><code id="baseline-digest">{{.Digest}}</code> (computed by the executor)</td></tr>
+    <tr><th>Previous digest</th><td>{{if .Initial}}none (initial baseline){{else}}not shown: the executor's rendering does not carry it; the executor refuses the approval if its approved baseline changed since this proposal was built{{end}}</td></tr>
+    <tr><th>Run</th><td>{{.RunID}}</td></tr>
+    <tr><th>Created</th><td>{{.Created.UTC.Format "2006-01-02 15:04 UTC"}}, expires {{.Expiry.UTC.Format "2006-01-02 15:04 UTC"}}</td></tr>
+    <tr><th>Entries</th><td>{{.EntryCount}} in the proposed list, {{.Critical}} critical-class</td></tr>
+  </table>
+  {{if .Full}}
+  <table class="table">
+    <thead><tr><th>Change</th><th>Class</th><th>Path</th><th>Old</th><th>New</th></tr></thead>
+    <tbody>
+    {{range .Entries}}
+      <tr>
+        <td>{{.Change}}</td>
+        <td>{{if .Critical}}critical{{else}}normal{{end}}</td>
+        <td><code>{{.Path}}</code></td>
+        <td>{{.Old}}</td>
+        <td>{{.New}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+  {{if .Omitted}}<p class="hint">{{.Omitted}} more entries are not shown here; approve with the CLI, which shows every entry.</p>{{end}}
+  {{else}}
+  <p class="hint">The entries are shown after the proposal is requested on this page, or by <code>nebula integrity pending {{$.Integrity.HostID}}</code> on the executor host.</p>
+  {{end}}
+  {{if .CLIOnly}}
+  <p class="status" id="baseline-cli-only">This proposal is {{if .Initial}}the initial baseline{{else if .CriticalMarked}}touching a critical-class entry{{else}}marked CLI-only by the executor{{end}}: it can only be approved on the executor host with
+     <code>{{.CLICommand}}</code>.</p>
+  {{else if .OptionsJSON}}
+  <div id="baseline-approval" data-approve="{{$.Integrity.ApprovePath}}" data-options="{{.OptionsJSON}}">
+    <div class="actions">
+      <button type="button" id="baseline-approve" class="button">Approve with security key</button>
+    </div>
+    <p id="baseline-result" aria-live="polite"></p>
+  </div>
+  {{else if $.Integrity.NoServerList}}
+  <p class="hint">No browser approval: the server holds no approved list for this host (see above).</p>
+  {{else}}
+  <p class="hint">No browser approval is open for this proposal; request it again to approve it here.</p>
+  {{end}}
+  {{end}}{{end}}
+</section>
+
+<section class="panel" aria-label="Request a proposal">
+  <h2>Request a proposal</h2>
+  <form method="post" action="{{.ProposePath}}" id="baseline-propose" data-fetch>
+    <label>Paths to take into or drop from the baseline, one per line
+      <textarea name="paths" rows="6" cols="60"></textarea></label>
+    <label class="choice"><input type="checkbox" name="initial" value="1"> Initial baseline (the executor's whole retained run; no paths)</label>
+    <div class="actions"><button type="submit" class="button">Request proposal</button></div>
+  </form>
+</section>
+<script src="/integrity/approve.js"></script>
+{{end}}
+{{end}}
+{{end}}
