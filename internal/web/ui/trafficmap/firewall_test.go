@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/fwlogstore"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/middleware"
+	"github.com/nebula-operation-station/nebula-operation-station/web/static"
 )
 
 // fakeFirewall is the firewall log store of the tests; it records every
@@ -433,7 +435,36 @@ func TestFirewallFrameFailsClosed(t *testing.T) {
 	}
 }
 
-// TestFirewallOptionsAreValidated: a layer without admin rule, store or
+// TestFirewallLimitsMatchTheRenderer: the renderer rejects a layer over
+// its limits as a whole, so the Go caps must equal them; the boot module
+// the layer frame names is served.
+func TestFirewallLimitsMatchTheRenderer(t *testing.T) {
+	src, err := fs.ReadFile(static.FS, "trafficmap/firewall.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		fmt.Sprintf("bytes: %d,", MaxFirewallBytes),
+		fmt.Sprintf("edges: %d,", MaxFirewallEdges),
+		fmt.Sprintf("rules: %d,", maxRulesPerEdge),
+		fmt.Sprintf("ruleLength: %d,", maxRuleBytes),
+		fmt.Sprintf("sources: %d,", maxSourcesPerEdge),
+		fmt.Sprintf("idLength: %d,", maxIDBytes),
+		fmt.Sprintf("FIREWALL_VERSION = %d;", layerVersion),
+		fmt.Sprintf("SOURCE_LABEL = %q;", layerSource),
+	} {
+		if !strings.Contains(string(src), want) {
+			t.Errorf("firewall.js lacks %q", want)
+		}
+	}
+	h := newFirewallHandler(t, &fakeFirewall{})
+	if code, body, hdr := getAs(t, h, ModulePrefix+firewallBoot, false); code != http.StatusOK ||
+		!strings.Contains(body, "readFirewall") || !strings.HasPrefix(hdr.Get("Content-Type"), "text/javascript") {
+		t.Errorf("boot module: %d %q", code, hdr.Get("Content-Type"))
+	}
+}
+
+// TestFirewallOptionsAreValidated:a layer without admin rule, store or
 // node source is a configuration error, never an open layer.
 func TestFirewallOptionsAreValidated(t *testing.T) {
 	src := &fakeFirewall{}

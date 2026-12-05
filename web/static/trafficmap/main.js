@@ -14,6 +14,7 @@ import { createWebGL2Backend } from "./webgl2.js";
 import { createCanvas2DBackend } from "./canvas2d.js";
 import { drawOverlay } from "./overlay.js";
 import { drawPaths } from "./paths.js";
+import { drawFirewall } from "./firewall.js";
 import { PAINTERS } from "./symbols.js";
 
 /** Upper bound of the device pixel ratio used for the backing stores. */
@@ -94,6 +95,9 @@ function cover(el) {
  * opts.preferWebGL = false forces the Canvas 2D backend.
  * opts.paths is the validated attack-path overlay (paths.js readPaths); it
  * is set only by the admin-only overlay document, never by boot.js.
+ * opts.firewall is the validated Firewall layer (firewall.js readFirewall);
+ * it is set only by the admin-only layer document (firewall-boot.js). The
+ * pointer then also hovers its edges for their tooltip.
  */
 export function startTrafficMap(root, opts = {}) {
   const win = root.ownerDocument.defaultView;
@@ -120,6 +124,10 @@ export function startTrafficMap(root, opts = {}) {
   // overlay places its beams by it, as the overlay uses sceneNodeById.
   let sceneLayout = null;
   const paths = opts.paths || null;
+  const firewall = opts.firewall || null;
+  // hover is the pointer position [x, y] in CSS pixels while it is over
+  // the map and no button is pressed; only the Firewall layer uses it.
+  let hover = null;
   let icons = new Map();
   let cam = null;
   let focus = null;
@@ -300,6 +308,11 @@ export function startTrafficMap(root, opts = {}) {
     root.focus();
   }
   function onPointerMove(ev) {
+    if (!press && firewall !== null) {
+      hover = local(ev);
+      redraw = true;
+      return;
+    }
     if (!press || ev.pointerId !== press.id || !cam) return;
     const [x, y] = local(ev);
     if (!press.drag && Math.hypot(x - press.x, y - press.y) > DRAG_THRESHOLD_PX) press.drag = true;
@@ -309,6 +322,11 @@ export function startTrafficMap(root, opts = {}) {
     }
     press.lastX = x;
     press.lastY = y;
+  }
+  function onPointerLeave() {
+    if (hover === null) return;
+    hover = null;
+    redraw = true;
   }
   function onPointerUp(ev) {
     if (!press || ev.pointerId !== press.id) return;
@@ -425,6 +443,7 @@ export function startTrafficMap(root, opts = {}) {
         if (complete) {
           drawOverlay(octx, scene, cam, dpr, time, painter, icons, sceneNodeById);
           if (paths !== null && sceneLayout !== null) drawPaths(octx, cam, paths, sceneLayout.nodes);
+          if (firewall !== null && sceneLayout !== null) drawFirewall(octx, cam, firewall, sceneLayout, sceneNodeById, press === null ? hover : null);
           redraw = false;
         } else {
           // Empty base: clear the overlay too, so no labels of an earlier
@@ -506,6 +525,7 @@ export function startTrafficMap(root, opts = {}) {
   root.addEventListener("pointermove", onPointerMove);
   root.addEventListener("pointerup", onPointerUp);
   root.addEventListener("pointercancel", onPointerUp);
+  root.addEventListener("pointerleave", onPointerLeave);
   root.addEventListener("dblclick", onDoubleClick);
   root.addEventListener("wheel", onWheel, { passive: false });
   root.addEventListener("keydown", onKey);
@@ -524,6 +544,7 @@ export function startTrafficMap(root, opts = {}) {
       root.removeEventListener("pointermove", onPointerMove);
       root.removeEventListener("pointerup", onPointerUp);
       root.removeEventListener("pointercancel", onPointerUp);
+      root.removeEventListener("pointerleave", onPointerLeave);
       root.removeEventListener("dblclick", onDoubleClick);
       root.removeEventListener("wheel", onWheel);
       root.removeEventListener("keydown", onKey);
