@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"errors"
 	"log/slog"
 	"os"
 	"strings"
@@ -748,5 +749,51 @@ func TestBaselineStreamWithoutHeaderHoldsNoLock(t *testing.T) {
 		if err != nil || resp.GetResult() != pb.BaselineDigestComparison_BASELINE_DIGEST_COMPARISON_MATCH {
 			t.Fatalf("%v while a stream waits for its header: %v, %v", roles, resp, err)
 		}
+	}
+}
+
+// TestGetApprovedBaselineDigestAdminOnly (ADR 0015 D7, Entscheidung
+// 04.12.2026 #11): the approved digest is answered over a real socket to
+// the admin role only; the server and the collectors are refused by the
+// role table before the handler runs. A host without approval answers
+// empty; the call stores and changes nothing.
+func TestGetApprovedBaselineDigestAdminOnly(t *testing.T) {
+	e := newBaselineEnv(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	call := func(role peercred.Role, host string) (*pb.GetApprovedBaselineDigestResponse, error) {
+		return pb.NewExecutorServiceClient(integrityRPCConn(t, e.svc, role)).
+			GetApprovedBaselineDigest(ctx, &pb.GetApprovedBaselineDigestRequest{HostId: host})
+	}
+	for _, r := range []peercred.Role{peercred.RoleServer, peercred.RolePVECollector, peercred.RoleNetDevCollector} {
+		resp, err := call(r, "web-1")
+		if status.Code(err) != codes.PermissionDenied || resp.GetApprovedDigest() != "" {
+			t.Errorf("%s: resp %v err %v; want PermissionDenied and no digest", r, resp, err)
+		}
+	}
+	resp, err := call(peercred.RoleAdmin, "web-1")
+	if err != nil || resp.GetHostId() != "web-1" || resp.GetApprovedDigest() != e.approved {
+		t.Fatalf("admin: resp %v err %v; want %s", resp, err, e.approved)
+	}
+	resp, err = call(peercred.RoleAdmin, "web-2")
+	if err != nil || resp.GetHostId() != "web-2" || resp.GetApprovedDigest() != "" {
+		t.Fatalf("admin, host without approval: resp %v err %v; want empty digest", resp, err)
+	}
+	if _, err := call(peercred.RoleAdmin, "web 1"); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("malformed host: err %v; want InvalidArgument", err)
+	}
+	e.requireApproved(t)
+	if _, err := e.db.ApprovedBaselineDigest("web-2"); !errors.Is(err, executordb.ErrNoBaselineDigest) {
+		t.Fatalf("web-2 approved digest after the read: %v", err)
+	}
+}
+
+// TestGetApprovedBaselineDigestUnreadableFailsClosed: without a database
+// the method answers an error, never an empty ("no approval") digest.
+func TestGetApprovedBaselineDigestUnreadableFailsClosed(t *testing.T) {
+	s := &Service{log: slog.New(&recordingHandler{})}
+	resp, err := s.GetApprovedBaselineDigest(context.Background(), &pb.GetApprovedBaselineDigestRequest{HostId: "web-1"})
+	if status.Code(err) != codes.Internal || resp != nil {
+		t.Fatalf("resp %v err %v; want Internal and no answer", resp, err)
 	}
 }
