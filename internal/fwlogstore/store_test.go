@@ -165,6 +165,63 @@ func TestIngestWritesHourAndRowsTogether(t *testing.T) {
 	}
 }
 
+// TestIngestFailurePartwayLeavesNothing: when a write inside Ingest fails
+// (an aggregate row or the hour record), neither rows nor the hour record
+// are stored, also for a re-read that would replace a stored hour.
+func TestIngestFailurePartwayLeavesNothing(t *testing.T) {
+	for _, tc := range []struct {
+		name, trigger string
+	}{
+		{"second row insert", `CREATE TRIGGER fail_row BEFORE INSERT ON fwlog_traffic_hourly
+			WHEN NEW.dst = '` + extB + `' BEGIN SELECT RAISE(ABORT, 'injected'); END`},
+		{"hour record insert", `CREATE TRIGGER fail_hour BEFORE INSERT ON fwlog_hours
+			BEGIN SELECT RAISE(ABORT, 'injected'); END`},
+		{"hour record update", `CREATE TRIGGER fail_hour BEFORE UPDATE ON fwlog_hours
+			BEGIN SELECT RAISE(ABORT, 'injected'); END`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &clock{t: base.Add(3 * time.Hour)}
+			s := openTest(t, c)
+			ctx := context.Background()
+			// A stored earlier hour and, for the update case, a stored
+			// version of the same hour that the re-read would replace.
+			prev := base.Add(-time.Hour)
+			mustIngest(t, s, trafficHour(prev, traffic(intA, extA, 1, prev)), base)
+			replace := strings.Contains(tc.name, "update")
+			if replace {
+				mustIngest(t, s, trafficHour(base, traffic(intA, extA, 5, base)), base.Add(time.Hour))
+			}
+			beforeRows := count(t, s, `SELECT COUNT(*) FROM fwlog_traffic_hourly`)
+			beforeHours := count(t, s, `SELECT COUNT(*) FROM fwlog_hours`)
+			beforeSessions := sumSessions(t, s, "fwlog_traffic_hourly")
+			if _, err := s.db.Exec(tc.trigger); err != nil {
+				t.Fatal(err)
+			}
+			_, err := s.Ingest(ctx, trafficHour(base, traffic(intA, extA, 3, base), traffic(intA, extB, 4, base)), base.Add(2*time.Hour))
+			if err == nil {
+				t.Fatal("injected failure not reported")
+			}
+			if n := count(t, s, `SELECT COUNT(*) FROM fwlog_traffic_hourly`); n != beforeRows {
+				t.Fatalf("rows %d, want %d", n, beforeRows)
+			}
+			if n := count(t, s, `SELECT COUNT(*) FROM fwlog_hours`); n != beforeHours {
+				t.Fatalf("hour records %d, want %d", n, beforeHours)
+			}
+			if got := sumSessions(t, s, "fwlog_traffic_hourly"); got != beforeSessions {
+				t.Fatalf("sessions %d, want %d", got, beforeSessions)
+			}
+			want := 0
+			if replace {
+				want = 1
+			}
+			if n := count(t, s, `SELECT COUNT(*) FROM fwlog_hours WHERE hour = ? AND observed_at = ?`, base.Unix(),
+				base.Add(time.Hour).UnixNano()); n != want {
+				t.Fatalf("hour record of the failed ingest changed: %d", n)
+			}
+		})
+	}
+}
+
 func TestReReadOfHourNeverCountsTwice(t *testing.T) {
 	c := &clock{t: base.Add(3 * time.Hour)}
 	s := openTest(t, c)
