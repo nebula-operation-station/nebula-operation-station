@@ -57,6 +57,7 @@ function valid() {
     unmatched_addresses: 2,
     not_drawn: 4,
     omitted: 0,
+    omitted_log_keys: 0,
     truncated: false,
   };
 }
@@ -222,6 +223,10 @@ test("NoticeCountsWhatIsNotDrawn", () => {
     assert.ok(text.includes(want), "notice lacks: " + want);
   }
   assert.deepEqual(noticeLines(REJECTED, 0), ["Firewall layer rejected: invalid data"]);
+  const keys = noticeLines(validateFirewall({ ...valid(), truncated: true, omitted_log_keys: 9 }), 0).join(" ");
+  assert.ok(keys.includes("9 log keys left out before drawing") && !keys.includes("edges left out"), "store cut in map-edge units: " + keys);
+  const stopped = noticeLines(validateFirewall({ ...valid(), truncated: true }), 0).join(" ");
+  assert.ok(stopped.includes("truncated: the log read stopped early"), "scan cut without a count: " + stopped);
   const empty = validateFirewall({ ...valid(), edges: [], hours: 0, incomplete_hours: 0 });
   assert.ok(noticeLines(empty, 0).join(" ").includes("no firewall log hour stored"));
 });

@@ -140,10 +140,14 @@ type firewallLayer struct {
 	// edge (unmatched end, both ends external, both ends one node).
 	UnmatchedAddresses int `json:"unmatched_addresses"`
 	NotDrawn           int `json:"not_drawn"`
-	// Omitted counts edges a cap left out; Truncated is set when any cap
-	// (here or in the store) cut the layer.
-	Omitted   int  `json:"omitted"`
-	Truncated bool `json:"truncated"`
+	// Omitted counts map edges a cap here left out; OmittedLogKeys counts
+	// the folded log keys (internal ends, action, rule) the store left out
+	// before the mapping, a different unit (previously: both added into
+	// Omitted). Truncated is set when any cap (here or in the store, also
+	// a store read stopped early) cut the layer.
+	Omitted        int  `json:"omitted"`
+	OmittedLogKeys int  `json:"omitted_log_keys"`
+	Truncated      bool `json:"truncated"`
 }
 
 // firewallEdge is one layer edge from From to To; a nil end is the
@@ -207,7 +211,7 @@ func nodeOwners(nodes []FirewallNode) map[netip.Addr]string {
 func buildFirewallLayer(window string, in fwlogstore.TrafficLayer, nodes []FirewallNode) firewallLayer {
 	l := firewallLayer{
 		Version: layerVersion, Window: window, Source: layerSource, Edges: []firewallEdge{},
-		Hours: in.Hours, IncompleteHours: in.IncompleteHours, Omitted: in.OmittedEdges, Truncated: in.Truncated(),
+		Hours: in.Hours, IncompleteHours: in.IncompleteHours, OmittedLogKeys: in.OmittedEdges, Truncated: in.Truncated(),
 	}
 	owner := nodeOwners(nodes)
 	unmatched := make(map[netip.Addr]bool)

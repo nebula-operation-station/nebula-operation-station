@@ -155,7 +155,11 @@ traffic map had no firewall-log data).
   allowed and denied are never merged. Each edge carries the logged
   actions, up to 4 rule names, up to 4 firewall device IDs, sessions,
   bytes and an `incomplete` flag. At most `MaxFirewallEdges` (1,000)
-  edges and `MaxFirewallBytes` (512 KiB); cuts are counted.
+  edges and `MaxFirewallBytes` (512 KiB); cuts are counted: `omitted`
+  counts map edges left out here, `omitted_log_keys` the folded log keys
+  the store left out before the mapping (previously, fix round 1: both
+  added into `omitted`, mixing units), and a store read stopped early is
+  shown as "the log read stopped early".
 - **Renderer.** `web/static/trafficmap/firewall.js` (booted by
   `firewall-boot.js`) validates the data like the model and draws the
   node "Internet/extern" outside the ring of zones, allowed edges solid,

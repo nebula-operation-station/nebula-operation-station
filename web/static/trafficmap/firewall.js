@@ -70,7 +70,7 @@ const RANGES = [[0x0000, 0x001f], [0x007f, 0x009f], [0x2028, 0x2029], [0x202a, 0
 const esc = (c) => String.fromCharCode(0x5c) + "u" + c.toString(16).padStart(4, "0");
 const UNPRINTABLE_RE = new RegExp("[" + RANGES.map(([lo, hi]) => esc(lo) + "-" + esc(hi)).join("") + "]");
 
-const TOP_KEYS = ["version", "window", "source", "edges", "hours", "incomplete_hours", "unmatched_addresses", "not_drawn", "omitted", "truncated"];
+const TOP_KEYS = ["version", "window", "source", "edges", "hours", "incomplete_hours", "unmatched_addresses", "not_drawn", "omitted", "omitted_log_keys", "truncated"];
 const EDGE_KEYS = ["from", "to", "denied", "actions", "rules", "rules_more", "sources", "sources_more", "sessions", "bytes", "incomplete"];
 
 /** FirewallError carries the list of problems found in the layer data. */
@@ -210,6 +210,7 @@ export function validateFirewall(raw) {
     unmatchedAddresses: count(errors, raw.unmatched_addresses, "firewall.unmatched_addresses"),
     notDrawn: count(errors, raw.not_drawn, "firewall.not_drawn"),
     omitted: count(errors, raw.omitted, "firewall.omitted"),
+    omittedLogKeys: count(errors, raw.omitted_log_keys, "firewall.omitted_log_keys"),
     truncated: bool(errors, raw.truncated, "firewall.truncated"),
   };
   if (errors.length > 0) throw new FirewallError(errors);
@@ -226,6 +227,7 @@ export const REJECTED = Object.freeze({
   unmatchedAddresses: 0,
   notDrawn: 0,
   omitted: 0,
+  omittedLogKeys: 0,
   truncated: false,
 });
 
@@ -307,7 +309,13 @@ export function noticeLines(fw, skipped) {
   if (fw.notDrawn > 0) parts.push(formatCount(fw.notDrawn) + " log aggregates not drawn");
   if (skipped > 0) parts.push(formatCount(skipped) + " edges end on nodes outside this view");
   if (fw.incompleteHours > 0) parts.push(formatCount(fw.incompleteHours) + " of " + formatCount(fw.hours) + " log hours incomplete");
-  if (fw.truncated || fw.omitted > 0) parts.push("truncated: " + formatCount(fw.omitted) + " edges left out");
+  if (fw.truncated || fw.omitted > 0 || fw.omittedLogKeys > 0) {
+    const cuts = [];
+    if (fw.omitted > 0) cuts.push(formatCount(fw.omitted) + " edges left out");
+    if (fw.omittedLogKeys > 0) cuts.push(formatCount(fw.omittedLogKeys) + " log keys left out before drawing");
+    if (cuts.length === 0) cuts.push("the log read stopped early");
+    parts.push("truncated: " + cuts.join(", "));
+  }
   if (fw.hours === 0) parts.push("no firewall log hour stored in this window");
   if (parts.length > 0) out.push(parts.join("; ") + ".");
   return out;

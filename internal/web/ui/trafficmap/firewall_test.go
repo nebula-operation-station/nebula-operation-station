@@ -413,6 +413,25 @@ func TestFirewallFrameCapsEdgesAndSaysSo(t *testing.T) {
 	}
 }
 
+// TestFirewallLayerCountsStoreAndMapCutsApart: log keys the store left out
+// are counted apart from map edges a map cap left out, so "edges left out"
+// is a count of map edges.
+func TestFirewallLayerCountsStoreAndMapCutsApart(t *testing.T) {
+	a, b := netip.MustParseAddr("10.0.0.1"), netip.MustParseAddr("10.0.0.2")
+	nodes := []FirewallNode{{ID: "host-a", Addrs: []netip.Addr{a, b}}}
+	in := fwlogstore.TrafficLayer{OmittedEdges: 3, Edges: []fwlogstore.LayerEdge{
+		{Src: a, Action: "allow", Sessions: 2}, {Src: b, Action: "allow", Sessions: 1},
+	}}
+	l := buildFirewallLayer("24h", in, nodes)
+	if len(l.Edges) != 1 || l.Omitted != 0 || l.OmittedLogKeys != 3 || !l.Truncated {
+		t.Fatalf("store cut must not count as map edges: %+v", l)
+	}
+	cut := buildFirewallLayer("24h", fwlogstore.TrafficLayer{ScanCut: true}, nodes)
+	if cut.Omitted != 0 || cut.OmittedLogKeys != 0 || !cut.Truncated {
+		t.Fatalf("a scan cut is truncated without a count: %+v", cut)
+	}
+}
+
 // TestFirewallFrameFailsClosed: a store or inventory error is a 500
 // without detail and without layer data.
 func TestFirewallFrameFailsClosed(t *testing.T) {
