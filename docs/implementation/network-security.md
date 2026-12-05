@@ -269,12 +269,18 @@ Open (outside NS-13's paths):
 
 ## Budget end of a log hour (spec revision v34-04-01, 2026-12-05)
 
-Decided (maintainer, designfragen #13 option B; spec 07 v31-07-01, spec 09
-v31-09-01): a budget that ends before the last page marks the hour
+Decided (maintainer, designfragen #13 option B; spec 07 v34-07-01, spec 09
+v34-09-01 and v34-09-02; previously linked as v31-07-01 and v31-09-01): a
+budget that ends before the last page marks the hour
 `incomplete` with its own reason `budget_exhausted` (previously
 `job_failed`); a timed-out or failed job stays `job_failed`; the collector
 never re-reads a `budget_exhausted` hour automatically, only on an admin's
 request; the reason is shown like every other reason.
+
+Derived rules (not maintainer decisions, v34-04-01): the no-re-read rule
+covers an hour whose reasons include `budget_exhausted` next to others; the
+hourly schedule, the catch-up and the retry of failed reads all count as
+automatic; an admin-requested re-read follows the rules of every re-read.
 
 Open (implementation follow-up; previously the open point of ns12gf1, which
 made a used-up lease budget end the hour with `job_failed` instead of
@@ -293,7 +299,7 @@ failing the call):
   the admin guide's reason list name `budget_exhausted`.
 - **Admin request** and the line between `budget_exhausted` and
   `job_failed` for the poll count and wall-clock budget: open questions to
-  the maintainer in spec 07 v31-07-01; nothing is built before they are
+  the maintainer in spec 07 v34-07-01; nothing is built before they are
   decided.
 
 ## Follow-up items (not phase 1, no ticket)
