@@ -88,6 +88,11 @@ const (
 	baselineUnavailableMsg = "integrity baseline: executor not available; comparison retried later"
 	baselineChangedMsg     = "integrity baseline: the approved list changed while it was sent; stream aborted, comparison retried later"
 	baselineErrorMsg       = "integrity baseline: comparison failed"
+
+	baselineReportStoredMsg      = "integrity baseline: the executor confirmed the reported CLI approval; list stored"
+	baselineReportMismatchMsg    = "integrity baseline: the executor reports a mismatch of the reported CLI approval (integrity.baseline_tamper); nothing stored"
+	baselineReportNoneMsg        = "integrity baseline: the executor holds no approved baseline for the reported CLI approval; nothing stored"
+	baselineReportUnavailableMsg = "integrity baseline: executor not available to confirm the reported CLI approval; nothing stored"
 )
 
 // baselineOutcome is the result of one comparison as the server sees it.
@@ -120,6 +125,12 @@ var (
 	// errBaselineListChanged: the stored list changed between building the
 	// header and streaming the entries; the stream is aborted.
 	errBaselineListChanged = errors.New("integrity baseline: approved list changed during the comparison")
+	// errBaselineReportNotConfirmed: the executor did not confirm a
+	// reported CLI approval's list (mismatch or none); nothing is stored.
+	errBaselineReportNotConfirmed = errors.New("integrity baseline: the executor did not confirm the reported list")
+	// errBaselineReportUnavailable: the executor could not be asked to
+	// confirm a reported CLI approval's list; nothing is stored.
+	errBaselineReportUnavailable = errors.New("integrity baseline: the executor could not confirm the reported list")
 )
 
 func init() {
@@ -616,25 +627,45 @@ func baselineExecutorUnavailable(err error) bool {
 //
 // Called by the approval page (approvedThroughPage) after the executor
 // accepted a browser approval, with the proposal the executor rendered
-// for that page (previously: no production caller). ApproveBaselineCLI is
-// admin-only and goes from the CLI straight to the executor, so the server
-// does not learn of a CLI approval and stores no list for it; how CLI
-// approvals reach the server is open as designfragen #12 and deliberately
-// not solved here.
+// for that page (previously: no production caller). A CLI approval
+// (ApproveBaselineCLI goes from the CLI straight to the executor) is
+// stored only through recordReportedApproval, which first has the executor
+// confirm the reported list (designfragen #12, fallback B).
 func (b *baselineSync) recordApprovedProposal(ctx context.Context, host string, p *pb.BaselineProposal) (fimstore.Approved, error) {
+	c, err := b.candidateOf(ctx, host, p)
+	if err != nil {
+		return fimstore.Approved{}, err
+	}
+	return b.storeCandidate(ctx, host, c)
+}
+
+// baselineCandidate is the list rebuilt from an approved proposal, not yet
+// stored: the host row, the stored digest it applies to (nil: none), the
+// list and the digest and entry count the executor rendered.
+type baselineCandidate struct {
+	id      fimstore.HostID
+	prev    *fimbaseline.Digest
+	list    *fimscan.Result
+	digest  fimbaseline.Digest
+	entries int
+}
+
+// candidateOf rebuilds the list of the approved proposal p of host (see
+// recordApprovedProposal) without storing it.
+func (b *baselineSync) candidateOf(ctx context.Context, host string, p *pb.BaselineProposal) (baselineCandidate, error) {
 	if p == nil || p.GetHostId() != host {
-		return fimstore.Approved{}, fmt.Errorf("record baseline of %s: %w: proposal of another host", host, errBaselineNotAsApproved)
+		return baselineCandidate{}, fmt.Errorf("record baseline of %s: %w: proposal of another host", host, errBaselineNotAsApproved)
 	}
 	id, err := b.hostRow(ctx, host)
 	if err != nil {
-		return fimstore.Approved{}, fmt.Errorf("record baseline of %s: %w", host, err)
+		return baselineCandidate{}, fmt.Errorf("record baseline of %s: %w", host, err)
 	}
 	cur, err := b.store.GetApproved(ctx, id)
 	var prev *fimbaseline.Digest
 	switch {
 	case errors.Is(err, fimstore.ErrNoBaseline):
 	case err != nil:
-		return fimstore.Approved{}, fmt.Errorf("record baseline of %s: %w", host, err)
+		return baselineCandidate{}, fmt.Errorf("record baseline of %s: %w", host, err)
 	default:
 		d := cur.Digest
 		prev = &d
@@ -646,14 +677,23 @@ func (b *baselineSync) recordApprovedProposal(ctx context.Context, host string, 
 		res, err = b.appliedListOf(ctx, id, cur, prev, p)
 	}
 	if err != nil {
-		return fimstore.Approved{}, fmt.Errorf("record baseline of %s: %w", host, err)
+		return baselineCandidate{}, fmt.Errorf("record baseline of %s: %w", host, err)
+	}
+	if len(res.Records) != int(p.GetEntryCount()) {
+		return baselineCandidate{}, fmt.Errorf("record baseline of %s: %w: %d entries rebuilt, %d rendered", host, errBaselineNotAsApproved, len(res.Records), p.GetEntryCount())
 	}
 	digest, err := executorDigestOf(p.GetProposalDigest())
 	if err != nil {
-		return fimstore.Approved{}, fmt.Errorf("record baseline of %s: %w", host, err)
+		return baselineCandidate{}, fmt.Errorf("record baseline of %s: %w", host, err)
 	}
-	a, err := b.store.RecordApproved(ctx, id, fimstore.ExecutorApproval{
-		Previous: prev, Digest: digest, Entries: int(p.GetEntryCount()), List: res,
+	return baselineCandidate{id: id, prev: prev, list: res, digest: digest, entries: int(p.GetEntryCount())}, nil
+}
+
+// storeCandidate stores c as the approved list of host if the stored
+// digest is still c.prev (fimstore compare-and-swap).
+func (b *baselineSync) storeCandidate(ctx context.Context, host string, c baselineCandidate) (fimstore.Approved, error) {
+	a, err := b.store.RecordApproved(ctx, c.id, fimstore.ExecutorApproval{
+		Previous: c.prev, Digest: c.digest, Entries: c.entries, List: c.list,
 	})
 	switch {
 	case errors.Is(err, fimstore.ErrInvalidInput), errors.Is(err, fimbaseline.ErrLimit),
@@ -662,6 +702,75 @@ func (b *baselineSync) recordApprovedProposal(ctx context.Context, host string, 
 	case err != nil:
 		return fimstore.Approved{}, fmt.Errorf("record baseline of %s: %w", host, err)
 	}
+	return a, nil
+}
+
+// recordReportedApproval stores the list of a CLI approval the admin
+// reported to the server (designfragen #12, fallback B), but only after the
+// executor confirmed exactly that list: the list rebuilt from the reported
+// proposal p is sent to CompareBaselineList and stored only on a match,
+// with the same compare-and-swap on the stored digest as
+// recordApprovedProposal. Anything else stores nothing:
+//
+//   - a report that does not rebuild into a well-formed list
+//     (errBaselineNotAsApproved) is refused before anything is sent;
+//   - mismatch or none (errBaselineReportNotConfirmed): the reported list
+//     is not the one the executor approved. On a mismatch the executor
+//     opens its tamper finding, which is correct here: someone reported a
+//     list that is not the approved one;
+//   - unavailable or an aborted stream (errBaselineReportUnavailable): the
+//     executor could not be asked; the report can be repeated.
+//
+// The server's own digest is never trusted for the decision; the executor
+// judges the list.
+func (b *baselineSync) recordReportedApproval(ctx context.Context, host string, p *pb.BaselineProposal) (fimstore.Approved, error) {
+	c, err := b.candidateOf(ctx, host, p)
+	if err != nil {
+		return fimstore.Approved{}, err
+	}
+	hdr := &pb.CompareBaselineListHeader{
+		HostId: host, ProfileId: c.list.ProfileID,
+		EntryCount: uint32(len(c.list.Records)), MountCount: uint32(len(c.list.Mounts)),
+	}
+	mounts := make([]*pb.BaselineListMount, 0, len(c.list.Mounts))
+	for _, m := range c.list.Mounts {
+		mounts = append(mounts, &pb.BaselineListMount{Path: m.Path, FsType: m.FSType})
+	}
+	res, err := b.exec.SendBaselineList(ctx, hdr, mounts, func(send func(*pb.BaselineListEntry) error) error {
+		for _, r := range c.list.Records {
+			if err := send(baselineEntryOf(r)); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if baselineExecutorUnavailable(err) {
+		b.log.Warn(baselineReportUnavailableMsg, "host", host)
+		return fimstore.Approved{}, fmt.Errorf("record reported baseline of %s: %w", host, errBaselineReportUnavailable)
+	}
+	if err != nil {
+		b.log.Error(baselineErrorMsg, "host", host, "error", err.Error())
+		return fimstore.Approved{}, fmt.Errorf("record reported baseline of %s: %w", host, err)
+	}
+	switch res {
+	case pb.BaselineDigestComparison_BASELINE_DIGEST_COMPARISON_MATCH:
+	case pb.BaselineDigestComparison_BASELINE_DIGEST_COMPARISON_MISMATCH:
+		b.log.Warn(baselineReportMismatchMsg, "host", host)
+		return fimstore.Approved{}, fmt.Errorf("record reported baseline of %s: %w: the executor reports a mismatch", host, errBaselineReportNotConfirmed)
+	case pb.BaselineDigestComparison_BASELINE_DIGEST_COMPARISON_NONE:
+		b.log.Warn(baselineReportNoneMsg, "host", host)
+		return fimstore.Approved{}, fmt.Errorf("record reported baseline of %s: %w: the executor holds no approved baseline", host, errBaselineReportNotConfirmed)
+	default:
+		return fimstore.Approved{}, fmt.Errorf("record reported baseline of %s: %w: %v", host, errBaselineUnexpectedResult, res)
+	}
+	a, err := b.storeCandidate(ctx, host, c)
+	if err != nil {
+		return fimstore.Approved{}, err
+	}
+	b.mu.Lock()
+	b.answers[host] = baselineAnswer{outcome: baselineMatch, at: b.now()}
+	b.mu.Unlock()
+	b.log.Info(baselineReportStoredMsg, "host", host)
 	return a, nil
 }
 
