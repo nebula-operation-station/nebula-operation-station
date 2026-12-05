@@ -182,6 +182,10 @@ type Spool struct {
 
 	mu   sync.Mutex
 	seen map[string]watermark
+
+	// takeHook, when set by a test, runs at the start of Take and fails it
+	// with its error (a transient read failure).
+	takeHook func(name string) error
 }
 
 // watermark is the last confirmed observation of one device and read.
@@ -559,6 +563,11 @@ func (s *Spool) Take(ctx context.Context, name string) (*Taken, error) {
 	if err != nil {
 		return nil, err
 	}
+	if s.takeHook != nil {
+		if err := s.takeHook(name); err != nil {
+			return nil, fmt.Errorf("netdevcollect: read %s: %w", name, err)
+		}
+	}
 	dir, err := s.openDir(false)
 	if err != nil {
 		return nil, err
@@ -667,7 +676,13 @@ func (s *Spool) checkReplay(n spoolName, name string) error {
 	if !ok {
 		return nil
 	}
-	if n.nanos < w.nanos {
+	// A log hour record versions its own hour, not the device: an older
+	// collection time of another hour is not a replay. The store versions
+	// each hour by its collection time (duplicate, superseded), so only the
+	// exact confirmed name below is one. Without this, an hour left in the
+	// spool by a transient failure would be discarded once a newer hour of
+	// the same device and read was confirmed.
+	if _, isLog := fwlogSpoolType[n.read]; !isLog && n.nanos < w.nanos {
 		return fmt.Errorf("%w: %s is older than the last confirmed record", ErrReplayed, name)
 	}
 	if _, dup := w.names[name]; dup && n.nanos == w.nanos {

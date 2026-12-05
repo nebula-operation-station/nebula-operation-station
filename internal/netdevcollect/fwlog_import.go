@@ -233,12 +233,16 @@ func (im *FWLogImporter) reject(ctx context.Context, name, reason string, rep *F
 	rep.Errors = append(rep.Errors, name+": "+reason)
 }
 
-// drop removes a replayed record.
+// drop removes a replayed record: for log hours only the exact name of a
+// confirmed record (see Spool.checkReplay). Every removal is logged with its
+// reason.
 func (im *FWLogImporter) drop(ctx context.Context, name string, rep *FWLogImportReport) {
 	if err := spoolDiscard(im.Spool, ctx, name); err != nil {
 		rep.Failed++
 		rep.Errors = append(rep.Errors, name+": remove_failed")
+		im.log().Warn("netdev log import: replayed record not removed", "file", name, "reason", "replayed")
 		return
 	}
+	im.log().Info("netdev log import: record removed", "file", name, "reason", "replayed")
 	rep.Replayed++
 }

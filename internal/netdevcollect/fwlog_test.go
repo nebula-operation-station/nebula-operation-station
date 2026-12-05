@@ -6,6 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -439,6 +442,97 @@ func TestFWLogImporterLeavesFileOnStoreFailure(t *testing.T) {
 	if !sink.hours[0].Hour.Equal(pollStart) {
 		t.Fatalf("order: %v first (%s)", sink.hours[0].Hour, name)
 	}
+}
+
+// A log hour whose Take fails once must not be lost when a newer hour of the
+// same device and read is confirmed in the same pass: the next pass stores
+// it instead of discarding it as a replay.
+func TestFWLogImporterStoresHourAfterTransientTakeFailure(t *testing.T) {
+	sp := newSpool(t)
+	sink := &fakeSink{}
+	im := &FWLogImporter{Spool: sp, Sink: sink}
+	h := spoolLogHour(t, sp, "fw-1", 5, logTraffic, pollStart)
+	spoolLogHour(t, sp, "fw-1", 5, logTraffic, pollStart.Add(time.Hour))
+	failed := false
+	sp.takeHook = func(name string) error {
+		if name == h && !failed {
+			failed = true
+			return errors.New("transient read error")
+		}
+		return nil
+	}
+	rep, err := im.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Failed != 1 || rep.Imported != 1 || len(sink.hours) != 1 || !sink.hours[0].Hour.Equal(pollStart.Add(time.Hour)) {
+		t.Fatalf("first pass %+v, stored %d", rep, len(sink.hours))
+	}
+	if files := spoolFiles(t, sp); !slices.Equal(files, []string{h}) {
+		t.Fatalf("spool after first pass %v", files)
+	}
+	rep, err = im.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Imported != 1 || rep.Replayed != 0 || len(sink.hours) != 2 || !sink.hours[1].Hour.Equal(pollStart) {
+		t.Fatalf("second pass %+v, stored %d", rep, len(sink.hours))
+	}
+	if left := spoolFiles(t, sp); len(left) != 0 {
+		t.Fatalf("spool after second pass %v", left)
+	}
+}
+
+// Only the exact name of a confirmed log hour is a replay; it is removed
+// with a log line naming the file and the reason.
+func TestFWLogImporterLogsDroppedReplay(t *testing.T) {
+	sp := newSpool(t)
+	var buf strings.Builder
+	var mu sync.Mutex
+	im := &FWLogImporter{Spool: sp, Sink: &fakeSink{}, Log: slog.New(slog.NewTextHandler(&lockedWriter{mu: &mu, w: &buf}, nil))}
+	name := spoolLogHour(t, sp, "fw-1", 5, logTraffic, pollStart)
+	tk, err := sp.Take(context.Background(), name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := os.ReadFile(filepath.Join(sp.Dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tk.Confirm(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	// The same file appears again (a replay of the confirmed record).
+	if err := os.WriteFile(filepath.Join(sp.Dir, name), raw, spoolFileMode); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(sp.Dir, name), spoolFileMode); err != nil {
+		t.Fatal(err)
+	}
+	rep, err := im.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.Replayed != 1 || len(spoolFiles(t, sp)) != 0 {
+		t.Fatalf("report %+v", rep)
+	}
+	mu.Lock()
+	out := buf.String()
+	mu.Unlock()
+	if !strings.Contains(out, name) || !strings.Contains(out, "reason=replayed") {
+		t.Fatalf("drop not logged with reason: %q", out)
+	}
+}
+
+type lockedWriter struct {
+	mu *sync.Mutex
+	w  *strings.Builder
+}
+
+func (l *lockedWriter) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.w.Write(p)
 }
 
 func TestFWLogImporterKeepsFaultyRecords(t *testing.T) {
