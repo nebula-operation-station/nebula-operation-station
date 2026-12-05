@@ -39,8 +39,10 @@ import (
 //     hour and the page number, polling each within the call's poll count
 //     (MaxFWLogPollsPerCall) and wall-clock budget (FWLogCallBudget). The
 //     read's spend pays the first job; every later job is booked against
-//     the lease's request budget before it starts (chargeFWLogJob), and a
-//     used-up budget ends the call with the budget error and no hour;
+//     the lease's request budget before it starts (chargeFWLogJob). A
+//     budget that ends before the last page starts no further job and
+//     marks the hour incomplete with job_failed, like a failed job; a lease
+//     revoked or expired meanwhile ends the call with the lease error;
 //  3. parses every page with the ND-09 limits, keeping only the allowlisted
 //     fields, and aggregates page by page (fwlogAggregator), stopping with
 //     memory_cap before the working set passes its budget;
@@ -163,8 +165,9 @@ func (o *fwlogOutcome) reason(r netdevcontract.FWLogReason) {
 // budget before the job is started (chargeFWLogJob).
 type fwlogCharge func() error
 
-// errFWLogCharge marks an error of a log job booking; it ends the call
-// with the booking's error and no hour.
+// errFWLogCharge marks an error of a log job booking. A used-up budget
+// (ErrBudget) ends the hour with job_failed; every other booking error ends
+// the call with that error and no hour.
 var errFWLogCharge = errors.New("book log job against the device read lease")
 
 // fwlogJobActionKey is the interval key the later log jobs of a call are
@@ -228,13 +231,20 @@ func (s *Service) netDevLeaseBudget(id string) (int, error) {
 	return 0, ErrGrantExpired
 }
 
+// fwlogBudgetClass is the fail class of an hour whose later jobs the
+// lease's request budget no longer covers.
+const fwlogBudgetClass = "budget"
+
 // collectFWLogHour reads every page of the hour into agg. Before every job
-// after the first it calls charge; a refused charge starts no further job
-// and ends the call with the charge's error, so the pages read are never
-// stored as an hour. Otherwise it returns an error only for a fatal
-// request error (fwlogFatal) or a cancellation by the caller (parent), and
-// only if no page was read yet for a transport error; every other failure
-// ends the loop with job_failed.
+// after the first it calls charge; a charge refused because the budget is
+// used up starts no further job and ends the loop with job_failed, keeping
+// the pages already read like every other job_failed end (spec 07
+// v31-07-01: "a budget that ends before the last page, marks the hour
+// incomplete with reason job_failed"). Any other charge error ends the call
+// with that error. Otherwise it returns an error only for a fatal request
+// error (fwlogFatal) or a cancellation by the caller (parent), and only if
+// no page was read yet for a transport error; every other failure ends the
+// loop with job_failed.
 func collectFWLogHour(parent, ctx context.Context, do fwlogDo, charge fwlogCharge, t netdevcontract.FWLogType,
 	hour time.Time, agg *fwlogAggregator) (fwlogOutcome, error) {
 	var o fwlogOutcome
@@ -263,7 +273,12 @@ func collectFWLogHour(parent, ctx context.Context, do fwlogDo, charge fwlogCharg
 				return o, fail(err)
 			}
 			if err := charge(); err != nil {
-				return o, err
+				if !errors.Is(err, ErrBudget) || parent.Err() != nil {
+					return o, err
+				}
+				o.failClass = fwlogBudgetClass
+				o.reason(netdevcontract.FWLogReasonJobFailed)
+				return o, nil
 			}
 		}
 		body, err := do(ctx, req)
@@ -436,10 +451,11 @@ func (s *Service) readPANOSLog(ctx context.Context, dev executordb.NetDevice, g 
 	agg := newFWLogAggregator(typ)
 	o, err := collectFWLogHour(ctx, callCtx, do, s.chargeFWLogJob(dev, g), typ, hour, agg)
 	if errors.Is(err, errFWLogCharge) {
-		// The lease's request budget ends before the last page: no further
-		// job, no hour (fail closed); the caller gets the budget error.
+		// The lease was revoked or expired, or its booking failed, during the
+		// call: no further job and no hour. A used-up budget never gets here;
+		// collectFWLogHour ends that hour with job_failed.
 		if s.log != nil {
-			s.log.Warn("netdev: log read stopped by the lease request budget", "device", dev.ID, "read", g.Read,
+			s.log.Warn("netdev: log read stopped by the lease booking", "device", dev.ID, "read", g.Read,
 				"grant", g.GrantID, "pages", o.pages, "polls", o.polls)
 		}
 		if st := netDeviceGrantStatus(err); status.Code(st) != codes.Internal {

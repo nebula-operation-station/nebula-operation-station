@@ -118,8 +118,10 @@ func fwlogThreatEntry(hour time.Time, extra ...string) string {
 // fwlogEnv is a PAN-OS env with a log key and a lease for both log reads.
 type fwlogEnv struct {
 	*panosEnv
-	fw   *fwlogFirewall
-	hour time.Time
+	fw *fwlogFirewall
+	// lease is the id of the log read lease.
+	lease string
+	hour  time.Time
 }
 
 func newFWLogEnv(t *testing.T) *fwlogEnv {
@@ -134,11 +136,11 @@ func newFWLogEnvBudget(t *testing.T, budget int64) *fwlogEnv {
 	noFWLogWait(t)
 	pe := newPANOSEnv(t, "", netdevcontract.PinTLSLeaf)
 	putLogKey(t, pe.netDevGrantEnv, netDevPurposeLog, panosTestLogKey)
-	pe.grant(budget, 900, permit.DefaultReadGrantLifetime,
+	lease := pe.grant(budget, 900, permit.DefaultReadGrantLifetime,
 		pe.target(panosTestDevice, schedgrant.NetDeviceReadPANOSLogTrafficHourly, schedgrant.NetDeviceReadPANOSLogThreatHourly))
 	fw := &fwlogFirewall{status: map[uint64]string{}}
 	pe.srv.setReply(fw.reply)
-	return &fwlogEnv{panosEnv: pe, fw: fw, hour: pe.clock.Now().UTC().Truncate(time.Hour).Add(-time.Hour)}
+	return &fwlogEnv{panosEnv: pe, fw: fw, lease: lease, hour: pe.clock.Now().UTC().Truncate(time.Hour).Add(-time.Hour)}
 }
 
 func (e *fwlogEnv) readLog(r pb.NetDeviceRead) (*pb.ReadNetDeviceResponse, error) {
@@ -434,27 +436,41 @@ func TestReadNetDevicePANOSLogSinglePageBooksOneUnit(t *testing.T) {
 }
 
 // TestReadNetDevicePANOSLogBudgetStopsJobs: with a lease budget of N and an
-// hour of more than N pages, exactly N jobs start; the call then ends with
-// the budget error and returns no hour (fail closed).
+// hour of more than N pages, exactly N jobs start and the call returns the
+// hour incomplete with job_failed, carrying the N pages read, and no error
+// (spec 07 v31-07-01: "a budget that ends before the last page, marks the
+// hour incomplete with reason job_failed").
 func TestReadNetDevicePANOSLogBudgetStopsJobs(t *testing.T) {
 	const budget = 3
 	e := newFWLogEnvBudget(t, budget)
 	e.fw.pages = fwlogFullPages(e.hour, budget+2)
 	got, err := e.readLog(fwlogTrafficRead)
-	if got != nil || status.Code(err) != codes.ResourceExhausted || !strings.Contains(err.Error(), "budget") {
-		t.Fatalf("reply %v, err %v", got, err)
+	if err != nil {
+		t.Fatalf("budget end is an error: %v", err)
 	}
-	if len(e.fw.enqueued) != budget {
-		t.Fatalf("%d jobs started under a budget of %d", len(e.fw.enqueued), budget)
+	h := got.GetPanosLogTrafficHourly()
+	if h == nil || !got.Incomplete || !slices.Equal(reasonsOf(h), []pb.NetDevFWLogReason{pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_JOB_FAILED}) {
+		t.Fatalf("hour %v incomplete %v", h, got.GetIncomplete())
 	}
-	if a := e.logs.find("netdev_log_read", ""); len(a) != 0 {
-		t.Fatalf("stopped call audited as served: %v", a)
+	if len(e.fw.enqueued) != budget || h.PagesRead != budget || h.RecordsRead != budget*netdevcontract.FWLogPageRecords ||
+		len(h.Traffic) == 0 {
+		t.Fatalf("%d jobs, %d pages, %d records, %d keys under a budget of %d", len(e.fw.enqueued), h.PagesRead,
+			h.RecordsRead, len(h.Traffic), budget)
+	}
+	if n := e.spent(panosTestDevice); n != budget {
+		t.Fatalf("lease charged %d units for %d jobs", n, budget)
+	}
+	a := e.logs.find("netdev_log_read", "")
+	if len(a) != 1 || fmt.Sprint(a[0].attrs["fail_class"]) != fwlogBudgetClass ||
+		fmt.Sprint(a[0].attrs["incomplete_reasons"]) != string(netdevcontract.FWLogReasonJobFailed) {
+		t.Fatalf("audit %v", a)
 	}
 	// The budget is used up: the next call is refused before any request.
 	hits := e.srv.hits.Load()
 	e.clock.Add(time.Hour - time.Minute)
 	e.hour = e.hour.Add(-time.Hour)
-	if _, err := e.readLog(fwlogTrafficRead); status.Code(err) != codes.ResourceExhausted {
+	_, err = e.readLog(fwlogTrafficRead)
+	if status.Code(err) != codes.ResourceExhausted {
 		t.Fatalf("second call: %v", err)
 	}
 	if e.srv.hits.Load() != hits {
@@ -464,22 +480,31 @@ func TestReadNetDevicePANOSLogBudgetStopsJobs(t *testing.T) {
 }
 
 // TestCollectFWLogHourChargesBeforeEveryLaterJob: the call's own spend pays
-// the first job; every later job is charged before it is enqueued, and a
-// refused charge starts no further job and ends the call with its error.
+// the first job; every later job is charged before it is enqueued. A charge
+// refused by a used-up budget starts no further job and ends the hour with
+// job_failed, keeping the pages read; any other charge error ends the call
+// with that error.
 func TestCollectFWLogHourChargesBeforeEveryLaterJob(t *testing.T) {
 	noFWLogWait(t)
 	full := fwlogFullPages(fwlogTestHour, 1)[0]
-	errRefused := errors.New("refused")
+	errBudget := fmt.Errorf("%w: %w", errFWLogCharge, ErrBudget)
+	errInactive := fmt.Errorf("%w: %w", errFWLogCharge, ErrGrantExpired)
+	jobFailed := []netdevcontract.FWLogReason{netdevcontract.FWLogReasonJobFailed}
 	for _, tc := range []struct {
 		name        string
-		allow       int // charges granted before refusing
+		allow       int   // charges granted before refusing
+		refuse      error // error of a refused charge
 		wantJobs    int
 		wantCharges int
 		wantErr     error
+		wantReasons []netdevcontract.FWLogReason
 	}{
-		{"enough", netdevcontract.MaxFWLogPagesPerHour, netdevcontract.MaxFWLogPagesPerHour, netdevcontract.MaxFWLogPagesPerHour - 1, nil},
-		{"refused after two", 2, 3, 3, errRefused},
-		{"refused at once", 0, 1, 1, errRefused},
+		{"enough", netdevcontract.MaxFWLogPagesPerHour, errBudget, netdevcontract.MaxFWLogPagesPerHour,
+			netdevcontract.MaxFWLogPagesPerHour - 1, nil, []netdevcontract.FWLogReason{netdevcontract.FWLogReasonNlogsCap}},
+		{"budget after two", 2, errBudget, 3, 3, nil, jobFailed},
+		{"budget at once", 0, errBudget, 1, 1, nil, jobFailed},
+		{"lease inactive after two", 2, errInactive, 3, 3, ErrGrantExpired, nil},
+		{"lease inactive at once", 0, errInactive, 1, 1, ErrGrantExpired, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			calls, charges := 0, 0
@@ -490,16 +515,135 @@ func TestCollectFWLogHourChargesBeforeEveryLaterJob(t *testing.T) {
 					t.Fatal("charged while a job is open")
 				}
 				if charges > tc.allow {
-					return errRefused
+					return tc.refuse
 				}
 				return nil
 			}
+			agg := newFWLogAggregator(netdevcontract.FWLogTraffic)
 			o, err := collectFWLogHour(context.Background(), context.Background(), do, charge,
-				netdevcontract.FWLogTraffic, fwlogTestHour, newFWLogAggregator(netdevcontract.FWLogTraffic))
-			if !errors.Is(err, tc.wantErr) || calls/2 != tc.wantJobs || charges != tc.wantCharges {
+				netdevcontract.FWLogTraffic, fwlogTestHour, agg)
+			if (tc.wantErr == nil) != (err == nil) || !errors.Is(err, tc.wantErr) || calls/2 != tc.wantJobs ||
+				charges != tc.wantCharges {
 				t.Fatalf("err %v jobs %d charges %d (%+v)", err, calls/2, charges, o)
 			}
+			if err != nil {
+				return
+			}
+			if !slices.Equal(o.reasons, tc.wantReasons) || o.pages != tc.wantJobs {
+				t.Fatalf("reasons %v pages %d, want %v %d", o.reasons, o.pages, tc.wantReasons, tc.wantJobs)
+			}
+			if wantClass := slices.Equal(tc.wantReasons, jobFailed); wantClass != (o.failClass == fwlogBudgetClass) {
+				t.Fatalf("fail class %q", o.failClass)
+			}
 		})
+	}
+	// A budget refusal after the caller cancelled is the cancellation, not
+	// a job_failed hour.
+	parent, cancel := context.WithCancel(context.Background())
+	calls := 0
+	do := fakeFWLogDo(t, func(int) []string { return full }, &calls)
+	_, err := collectFWLogHour(parent, context.Background(), do, func() error { cancel(); return errBudget },
+		netdevcontract.FWLogTraffic, fwlogTestHour, newFWLogAggregator(netdevcontract.FWLogTraffic))
+	if !errors.Is(err, ErrBudget) {
+		t.Fatalf("cancelled call: %v", err)
+	}
+}
+
+// TestReadNetDevicePANOSLogLeaseEndsDuringCall: a lease revoked or expired
+// between two jobs refuses the next job's booking: no further job starts
+// and the call ends with PermissionDenied and no hour.
+func TestReadNetDevicePANOSLogLeaseEndsDuringCall(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		end  func(e *fwlogEnv, id string)
+	}{
+		{"revoked", func(e *fwlogEnv, id string) {
+			if err := e.svc.auth.RevokeReadGrant(id, "test"); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"expired", func(e *fwlogEnv, _ string) { e.clock.Add(permit.DefaultReadGrantLifetime + time.Minute) }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newFWLogEnv(t)
+			id := e.lease
+			e.fw.pages = fwlogFullPages(e.hour, 3)
+			ended := false
+			e.srv.setReply(func(w http.ResponseWriter, r panosRequest) {
+				if r.form.Get("action") == "get" && !ended {
+					ended = true
+					tc.end(e, id)
+				}
+				e.fw.reply(w, r)
+			})
+			got, err := e.readLog(fwlogTrafficRead)
+			if got != nil || status.Code(err) != codes.PermissionDenied {
+				t.Fatalf("reply %v, err %v", got, err)
+			}
+			if len(e.fw.enqueued) != 1 {
+				t.Fatalf("%d jobs started after the lease ended", len(e.fw.enqueued))
+			}
+			if a := e.logs.find("netdev_log_read", ""); len(a) != 0 {
+				t.Fatalf("stopped call audited as served: %v", a)
+			}
+			e.assertNoLogSecret(tc.name, err.Error())
+		})
+	}
+}
+
+// TestChargeFWLogJobLeaseErrors: a booking for a lease that is no longer
+// stored is ErrGrantExpired; a store error is neither a budget nor a lease
+// error and maps to Internal.
+func TestChargeFWLogJobLeaseErrors(t *testing.T) {
+	e := newFWLogEnv(t)
+	dev := e.device(panosTestDevice)
+	g := netDeviceGrant{GrantID: "00000000-0000-4000-8000-00000000dead", Read: schedgrant.NetDeviceReadPANOSLogTrafficHourly}
+	err := e.svc.chargeFWLogJob(dev, g)()
+	if !errors.Is(err, errFWLogCharge) || !errors.Is(err, ErrGrantExpired) || status.Code(netDeviceGrantStatus(err)) != codes.PermissionDenied {
+		t.Fatalf("missing lease: %v", err)
+	}
+	g.GrantID = e.lease
+	if err := e.db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	err = e.svc.chargeFWLogJob(dev, g)()
+	if !errors.Is(err, errFWLogCharge) || errors.Is(err, ErrBudget) || errors.Is(err, ErrGrantExpired) ||
+		status.Code(netDeviceGrantStatus(err)) != codes.Internal {
+		t.Fatalf("store error: %v", err)
+	}
+}
+
+// TestReadNetDevicePANOSLogJobBookingsKeepReadInterval: the later jobs of a
+// call are booked under fwlogJobActionKey, never under the read's own
+// interval key, so the read's minimum interval runs from the call's spend.
+func TestReadNetDevicePANOSLogJobBookingsKeepReadInterval(t *testing.T) {
+	e := newFWLogEnv(t)
+	e.fw.pages = append(fwlogFullPages(e.hour, 2), []string{fwlogEntry(e.hour, 1, 1)})
+	start := e.clock.Now()
+	advanced := false
+	e.srv.setReply(func(w http.ResponseWriter, r panosRequest) {
+		if r.form.Get("action") == "" && !advanced {
+			advanced = true
+			e.clock.Add(10 * time.Minute) // the later jobs are booked 10 minutes after the spend
+		}
+		e.fw.reply(w, r)
+	})
+	if _, err := e.readLog(fwlogTrafficRead); err != nil {
+		t.Fatal(err)
+	}
+	read, budgetKey := schedgrant.NetDeviceReadPANOSLogTrafficHourly, netDevBudgetKey(panosTestDevice)
+	last, ok, err := e.db.ReadActionLastRun(netDevActionKey(read), budgetKey)
+	if err != nil || !ok || last.Unix() != start.Unix() {
+		t.Fatalf("read interval key last run %v %v %v, want the spend at %v", last, ok, err, start)
+	}
+	last, ok, err = e.db.ReadActionLastRun(fwlogJobActionKey(read), budgetKey)
+	if err != nil || !ok || last.Unix() != start.Add(10*time.Minute).Unix() {
+		t.Fatalf("job key last run %v %v %v", last, ok, err)
+	}
+	// The lease's 15-minute interval counts from the spend, not the jobs.
+	e.clock.Set(start.Add(15*time.Minute + time.Second))
+	if _, err := e.readLog(fwlogTrafficRead); err != nil {
+		t.Fatalf("read after its interval: %v", err)
 	}
 }
 
