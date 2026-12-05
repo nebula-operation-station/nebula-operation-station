@@ -367,7 +367,7 @@ func TestFirewallFrameIsSandboxedAndOffline(t *testing.T) {
 			t.Errorf("CSP %s = %q, want %q", k, d[k], want)
 		}
 	}
-	if !strings.Contains(body, `<script type="module" src="/static/trafficmap/firewall-boot.js"></script>`) {
+	if !strings.Contains(body, `<script type="module" src="`+firewallBootPath+`"></script>`) {
 		t.Error("frame does not boot the firewall renderer")
 	}
 	if strings.Count(body, "<script") != 1 {
@@ -458,7 +458,7 @@ func TestFirewallLimitsMatchTheRenderer(t *testing.T) {
 		}
 	}
 	h := newFirewallHandler(t, &fakeFirewall{})
-	if code, body, hdr := getAs(t, h, ModulePrefix+firewallBoot, false); code != http.StatusOK ||
+	if code, body, hdr := getAs(t, h, firewallBootPath, false); code != http.StatusOK ||
 		!strings.Contains(body, "readFirewall") || !strings.HasPrefix(hdr.Get("Content-Type"), "text/javascript") {
 		t.Errorf("boot module: %d %q", code, hdr.Get("Content-Type"))
 	}

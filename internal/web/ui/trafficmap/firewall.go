@@ -72,8 +72,10 @@ const FirewallParam = "firewall"
 // restrictive)".
 const firewallDefaultOn = false
 
-// firewallBoot is the boot module of the layer frame.
-const firewallBoot = "firewall-boot.js"
+// firewallBootPath is the boot module of the layer frame
+// (web/templates/trafficmap/firewall_frame.html). It is a renderer module
+// under ModulePrefix, not a page script under /static/.
+const firewallBootPath = "/static/trafficmap/firewall-boot.js"
 
 // layerVersion is the schema version of the layer data (renderer
 // FIREWALL_VERSION).
