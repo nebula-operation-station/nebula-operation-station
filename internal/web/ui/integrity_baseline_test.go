@@ -14,6 +14,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -124,6 +126,32 @@ type ibRig struct {
 	admin    bool
 	mu       sync.Mutex
 	approved []*pb.BaselineProposal
+	// noList makes the server hold no approved list for the host;
+	// approveEr is what the Approved callback returns.
+	noList    bool
+	approveEr error
+	logs      bytes.Buffer
+}
+
+func (r *ibRig) setNoList(v bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.noList = v
+}
+
+func (r *ibRig) logText() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.logs.String()
+}
+
+// ibLogWriter writes into the rig's log buffer under its lock.
+type ibLogWriter struct{ r *ibRig }
+
+func (w ibLogWriter) Write(p []byte) (int, error) {
+	w.r.mu.Lock()
+	defer w.r.mu.Unlock()
+	return w.r.logs.Write(p)
 }
 
 func newIBRig(t *testing.T, exec *ibExecutor) *ibRig {
@@ -132,16 +160,26 @@ func newIBRig(t *testing.T, exec *ibExecutor) *ibRig {
 	page, err := ui.NewIntegrityBaseline(ui.IntegrityBaselineOptions{
 		Executor: exec,
 		Hosts: func(context.Context) ([]ui.IntegrityBaselineHost, error) {
+			rig.mu.Lock()
+			defer rig.mu.Unlock()
+			if rig.noList {
+				return []ui.IntegrityBaselineHost{{ID: ibHost, NoServerList: true}}, nil
+			}
 			return []ui.IntegrityBaselineHost{{ID: ibHost, Comparison: ui.IntegrityComparisonMatch, ComparedAt: time.Now()}}, nil
+		},
+		ServerList: func(_ context.Context, host string) (bool, error) {
+			rig.mu.Lock()
+			defer rig.mu.Unlock()
+			return !rig.noList, nil
 		},
 		Approved: func(_ context.Context, host string, p *pb.BaselineProposal) error {
 			rig.mu.Lock()
 			defer rig.mu.Unlock()
 			rig.approved = append(rig.approved, p)
-			return nil
+			return rig.approveEr
 		},
 		Authorize: func(*http.Request) bool { return rig.admin },
-		Log:       slog.New(slog.DiscardHandler),
+		Log:       slog.New(slog.NewTextHandler(ibLogWriter{rig}, nil)),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -550,5 +588,128 @@ func TestIntegrityBaselineApproveScriptIsServedAsScript(t *testing.T) {
 	code, hdr, body := rig.do(t, http.MethodGet, "/integrity/approve.js", "", "")
 	if code != http.StatusOK || !strings.Contains(hdr.Get("Content-Type"), "javascript") || !strings.Contains(body, "nebulaWebAuthn") {
 		t.Fatalf("script: %d %q", code, hdr.Get("Content-Type"))
+	}
+}
+
+// TestIntegrityBaselineWithoutServerListOffersNoBrowserApproval: when the
+// server holds no approved list for the host (the initial baseline and CLI
+// approvals are not recorded on the server; designfragen #12), the page
+// says so, offers no approve button and refuses an approval before it
+// reaches the executor: no approval past the server's list.
+func TestIntegrityBaselineWithoutServerListOffersNoBrowserApproval(t *testing.T) {
+	exec := &ibExecutor{propose: ibProposal("/etc/hosts")}
+	rig := newIBRig(t, exec)
+	rig.setNoList(true)
+	code, body := rig.propose(t, "/etc/hosts")
+	if code != http.StatusSeeOther {
+		t.Fatalf("propose: %d %s", code, body)
+	}
+	if !strings.Contains(body, ibDigest) {
+		t.Error("the page does not show the executor's proposal")
+	}
+	if strings.Contains(body, `id="baseline-approve"`) || strings.Contains(body, "data-options") {
+		t.Fatal("an approve button is offered although the server holds no list")
+	}
+	if !strings.Contains(body, `id="baseline-no-server-list"`) || !strings.Contains(body, "designfragen #12") {
+		t.Error("the host page does not say that the server holds no approved list")
+	}
+	code, body = rig.approve(t)
+	if code != http.StatusConflict || !strings.Contains(body, "holds no approved list") || strings.Contains(body, "record_error") {
+		t.Fatalf("approve without a server list: %d %s", code, body)
+	}
+	for _, m := range exec.seen() {
+		if _, ok := m.(*pb.CommitBaselineProposalRequest); ok {
+			t.Fatal("an approval without a server list reached the executor")
+		}
+	}
+	if rig.approvedCount() != 0 {
+		t.Fatal("the Approved callback ran without an approval")
+	}
+	_, _, body = rig.do(t, http.MethodGet, "/integrity", "", "")
+	if !strings.Contains(body, "server holds no approved list") {
+		t.Error("the overview does not say that the server holds no approved list")
+	}
+	assertRequestsNameOnly(t, exec.seen())
+}
+
+// TestIntegrityBaselineApprovedWithoutServerListIsNotARecordError: if the
+// server's list is missing when the approval is recorded, the answer names
+// that state honestly, not as a failure to store the list.
+func TestIntegrityBaselineApprovedWithoutServerListIsNotARecordError(t *testing.T) {
+	exec := &ibExecutor{propose: ibProposal("/etc/hosts")}
+	rig := newIBRig(t, exec)
+	rig.approveEr = fmt.Errorf("record baseline of %s: %w", ibHost, ui.ErrIntegrityNoServerList)
+	if code, body := rig.propose(t, "/etc/hosts"); code != http.StatusSeeOther {
+		t.Fatalf("propose: %d %s", code, body)
+	}
+	code, body := rig.approve(t)
+	if code != http.StatusOK || strings.Contains(body, "record_error") || !strings.Contains(body, "server_list") || !strings.Contains(body, "designfragen #12") {
+		t.Fatalf("approve: %d %s", code, body)
+	}
+	if l := rig.logText(); !strings.Contains(l, "kind=integrity_baseline_approved") || !strings.Contains(l, "server_list=none") {
+		t.Errorf("the approval is not audited with the server list state: %s", l)
+	}
+}
+
+// TestIntegrityBaselineRecordFailureIsAudited: a failure to store the
+// approved list is logged, and the approval's audit event says that the
+// list was not stored.
+func TestIntegrityBaselineRecordFailureIsAudited(t *testing.T) {
+	exec := &ibExecutor{propose: ibProposal("/etc/hosts")}
+	rig := newIBRig(t, exec)
+	rig.approveEr = errors.New("database is locked")
+	if code, body := rig.propose(t, "/etc/hosts"); code != http.StatusSeeOther {
+		t.Fatalf("propose: %d %s", code, body)
+	}
+	code, body := rig.approve(t)
+	if code != http.StatusOK || !strings.Contains(body, "record_error") {
+		t.Fatalf("approve: %d %s", code, body)
+	}
+	l := rig.logText()
+	if !strings.Contains(l, "record approved list") || !strings.Contains(l, "kind=integrity_baseline_approved") || !strings.Contains(l, "server_list=not_stored") {
+		t.Errorf("the record failure is not logged and audited: %s", l)
+	}
+}
+
+// TestIntegrityBaselineHostPageLogsExecutorFailure: an executor error that
+// is neither "unavailable" nor a refusal is logged, as on the other routes.
+func TestIntegrityBaselineHostPageLogsExecutorFailure(t *testing.T) {
+	exec := &ibExecutor{pendingEr: status.Error(codes.Internal, "boom")}
+	rig := newIBRig(t, exec)
+	code, _, body := rig.do(t, http.MethodGet, "/integrity/host/"+ibHost, "", "")
+	if code != http.StatusOK || !strings.Contains(body, "The executor failed.") {
+		t.Fatalf("host page: %d", code)
+	}
+	if !strings.Contains(rig.logText(), "integrity baselines: list pending") {
+		t.Error("the executor failure is not logged")
+	}
+}
+
+// TestIntegrityBaselineCLIOnlyReasonFollowsTheExecutor: a proposal the
+// executor marks CLI-only without a critical-class entry is not described
+// as touching one; one with a critical-class entry is.
+func TestIntegrityBaselineCLIOnlyReasonFollowsTheExecutor(t *testing.T) {
+	for _, c := range []struct {
+		name     string
+		critical bool
+		want     string
+		not      string
+	}{
+		{name: "cli only", want: "marked CLI-only by the executor", not: "touching a critical-class entry"},
+		{name: "critical", critical: true, want: "touching a critical-class entry", not: "marked CLI-only by the executor"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			resp := ibProposal("/etc/hosts")
+			resp.Proposal.CliOnly = true
+			resp.Proposal.Entries[0].CriticalClass = c.critical
+			rig := newIBRig(t, &ibExecutor{propose: resp})
+			code, body := rig.propose(t, "/etc/hosts")
+			if code != http.StatusSeeOther {
+				t.Fatalf("propose: %d %s", code, body)
+			}
+			if !strings.Contains(body, `id="baseline-cli-only"`) || !strings.Contains(body, c.want) || strings.Contains(body, c.not) {
+				t.Error("the CLI-only notice gives the wrong reason")
+			}
+		})
 	}
 }

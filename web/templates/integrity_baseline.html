@@ -37,6 +37,7 @@
     <tr><th>Executor comparison</th><td>{{if .Comparison}}{{.Comparison}}{{else}}not compared yet{{end}}</td></tr>
     <tr><th>Approved digest</th><td>{{if .ApprovedDigest}}<code>{{.ApprovedDigest}}</code> (approved through this page){{else}}not disclosed to the server{{end}}</td></tr>
   </table>
+  {{if .NoServerList}}<p class="status" id="baseline-no-server-list">{{.NoServerListText}}</p>{{end}}
 </section>
 
 <section class="panel" aria-label="Pending proposal">
@@ -73,7 +74,7 @@
   <p class="hint">The entries are shown after the proposal is requested on this page, or by <code>nebula integrity pending {{$.Integrity.HostID}}</code> on the executor host.</p>
   {{end}}
   {{if .CLIOnly}}
-  <p class="status" id="baseline-cli-only">This proposal is {{if .Initial}}the initial baseline{{else}}touching a critical-class entry{{end}}: it can only be approved on the executor host with
+  <p class="status" id="baseline-cli-only">This proposal is {{if .Initial}}the initial baseline{{else if .CriticalMarked}}touching a critical-class entry{{else}}marked CLI-only by the executor{{end}}: it can only be approved on the executor host with
      <code>{{.CLICommand}}</code>.</p>
   {{else if .OptionsJSON}}
   <div id="baseline-approval" data-approve="{{$.Integrity.ApprovePath}}" data-options="{{.OptionsJSON}}">
@@ -82,6 +83,8 @@
     </div>
     <p id="baseline-result" aria-live="polite"></p>
   </div>
+  {{else if $.Integrity.NoServerList}}
+  <p class="hint">No browser approval: the server holds no approved list for this host (see above).</p>
   {{else}}
   <p class="hint">No browser approval is open for this proposal; request it again to approve it here.</p>
   {{end}}

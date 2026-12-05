@@ -102,6 +102,18 @@ const integrityUnavailableText = "not available: the executor could not be reach
 // could not be asked for.
 const integrityProposeUnavailableText = "Executor not available: the proposal could not be requested."
 
+// integrityNoServerListText is shown when the server holds no approved
+// list for the host. A browser approval is recorded by applying the
+// executor's difference entries to that list; without it the server could
+// not follow the executor, so the page offers no browser approval (no
+// approval past the server's list) and stores nothing another way.
+const integrityNoServerListText = "The server holds no approved list for this host: the initial baseline and CLI approvals are not recorded on the server (open maintainer question, designfragen #12). The server compares nothing for this host and this page offers no browser approval; approve on the executor host with the CLI."
+
+// ErrIntegrityNoServerList is returned (wrapped) by the Approved callback
+// when the server holds no approved list for the host to record the
+// approval on.
+var ErrIntegrityNoServerList = errors.New("ui: integrity baseline: the server holds no approved list for the host")
+
 // IntegrityBaselineExecutor is the executor surface of the page.
 type IntegrityBaselineExecutor interface {
 	ProposeBaseline(ctx context.Context, in *pb.ProposeBaselineRequest, opts ...grpc.CallOption) (*pb.ProposeBaselineResponse, error)
@@ -126,6 +138,9 @@ type IntegrityBaselineHost struct {
 	Comparison string
 	// ComparedAt is when it answered.
 	ComparedAt time.Time
+	// NoServerList is set when the server holds no approved list for the
+	// host, so there is nothing to compare.
+	NoServerList bool
 }
 
 // IntegrityBaselineOptions configure the page.
@@ -134,8 +149,16 @@ type IntegrityBaselineOptions struct {
 	Executor IntegrityBaselineExecutor
 	// Hosts lists the hosts of the overview; required.
 	Hosts func(ctx context.Context) ([]IntegrityBaselineHost, error)
+	// ServerList reports whether the server holds an approved list for the
+	// host that a browser approval can be recorded on. When it reports
+	// false, the page says so and offers no browser approval; an approval
+	// request is refused before it reaches the executor. Optional: without
+	// it every host is taken to have a list.
+	ServerList func(ctx context.Context, host string) (bool, error)
 	// Approved is called after the executor accepted a browser approval,
-	// with the proposal exactly as the executor rendered it. Optional.
+	// with the proposal exactly as the executor rendered it. It returns an
+	// error wrapping ErrIntegrityNoServerList when the server holds no
+	// list to record it on. Optional.
 	Approved func(ctx context.Context, host string, p *pb.BaselineProposal) error
 	// Authorize reports whether the request may use the page (admin);
 	// required.
@@ -208,8 +231,12 @@ type integrityHostRow struct {
 // integrityProposalView is a proposal as the page renders it; every field
 // comes from the executor's answer.
 type integrityProposalView struct {
-	Digest, RunID        string
-	Initial, CLIOnly     bool
+	Digest, RunID    string
+	Initial, CLIOnly bool
+	// CriticalMarked is set when the executor marks an entry (or a count
+	// of entries) critical-class; the CLI-only notice names that reason
+	// only then.
+	CriticalMarked       bool
 	Created, Expiry      time.Time
 	EntryCount, Critical uint32
 	Entries              []integrityEntryView
@@ -246,7 +273,11 @@ type integrityView struct {
 	Comparison     string
 	ApprovedDigest string
 	Unavailable    bool
-	Proposal       *integrityProposalView
+	// NoServerList is set when the server holds no approved list for the
+	// host (integrityNoServerListText); no browser approval is offered.
+	NoServerList     bool
+	NoServerListText string
+	Proposal         *integrityProposalView
 }
 
 type integrityPageData struct {
@@ -320,7 +351,7 @@ func (ib *IntegrityBaseline) handleOverview(w http.ResponseWriter, r *http.Reque
 	defer cancel()
 	down := false
 	for _, h := range hosts {
-		row := integrityHostRow{ID: h.ID, Comparison: comparisonText(h.Comparison), ComparedAt: h.ComparedAt, ApprovedDigest: ib.approvedDigest(h.ID)}
+		row := integrityHostRow{ID: h.ID, Comparison: hostComparisonText(h), ComparedAt: h.ComparedAt, ApprovedDigest: ib.approvedDigest(h.ID)}
 		if down || ctx.Err() != nil {
 			row.Unavailable = true
 		} else if p, err := ib.pending(ctx, h.ID); err != nil {
@@ -369,11 +400,19 @@ func (ib *IntegrityBaseline) handleHost(w http.ResponseWriter, r *http.Request) 
 	}
 	v := ib.hostView(host)
 	ib.fillComparison(r.Context(), v)
+	hasList, listErr := ib.serverList(r.Context(), host)
+	if listErr != nil {
+		v.Error = "The server's approved list could not be read; no browser approval is offered."
+	} else if !hasList {
+		v.NoServerList = true
+		v.NoServerListText = integrityNoServerListText
+	}
 	p, err := ib.pending(r.Context(), host)
 	switch {
 	case err != nil:
 		v.Unavailable = true
 		if !integrityUnavailable(err) {
+			ib.o.Log.Error("integrity baselines: list pending", "host", host, "error", err)
 			v.Unavailable = false
 			v.Error = refusalText(err)
 		}
@@ -381,13 +420,30 @@ func (ib *IntegrityBaseline) handleHost(w http.ResponseWriter, r *http.Request) 
 		v.Proposal = ib.proposalView(host, p)
 		// A proposal this page holds with a challenge is shown in full,
 		// as the executor rendered it, with its approve button while the
-		// challenge is valid.
+		// challenge is valid and the server holds a list to record the
+		// approval on.
 		if hp, opts, ok := ib.heldFor(host, p.GetProposalDigest()); ok {
 			v.Proposal = ib.proposalView(host, hp)
-			v.Proposal.OptionsJSON = opts
+			if hasList && listErr == nil {
+				v.Proposal.OptionsJSON = opts
+			}
 		}
 	}
 	ib.render(w, r, http.StatusOK, v)
+}
+
+// serverList reports whether the server holds an approved list for host
+// (true without a ServerList option). An error is logged.
+func (ib *IntegrityBaseline) serverList(ctx context.Context, host string) (bool, error) {
+	if ib.o.ServerList == nil {
+		return true, nil
+	}
+	ok, err := ib.o.ServerList(ctx, host)
+	if err != nil {
+		ib.o.Log.Error("integrity baselines: read the server's approved list", "host", host, "error", err)
+		return false, err
+	}
+	return ok, nil
 }
 
 // fillComparison sets the executor's latest comparison answer for v.
@@ -398,7 +454,7 @@ func (ib *IntegrityBaseline) fillComparison(ctx context.Context, v *integrityVie
 	}
 	for _, h := range hosts {
 		if h.ID == v.HostID {
-			v.Comparison = comparisonText(h.Comparison)
+			v.Comparison = hostComparisonText(h)
 			return
 		}
 	}
@@ -586,6 +642,17 @@ func (ib *IntegrityBaseline) handleApprove(w http.ResponseWriter, r *http.Reques
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 2*integrityCallTimeout)
 	defer cancel()
+	// No approval past the server's list: without a list to record it on,
+	// the executor would hold an approval the server cannot follow.
+	if hasList, err := ib.serverList(ctx, host); err != nil {
+		writeJSONError(w, http.StatusBadGateway, "the server's approved list could not be read; nothing was approved")
+		return
+	} else if !hasList {
+		ib.o.Log.Warn("audit", "kind", "integrity_baseline_browser_refused", "host", host, "user", webUser(r),
+			"proposal_digest", x.p.GetProposalDigest(), "reason", "no_server_list")
+		writeJSONError(w, http.StatusConflict, integrityNoServerListText+" Nothing was approved.")
+		return
+	}
 	// The executor's pending proposal must still be the one the admin saw.
 	cur, err := ib.pending(ctx, host)
 	if err != nil {
@@ -609,14 +676,35 @@ func (ib *IntegrityBaseline) handleApprove(w http.ResponseWriter, r *http.Reques
 	}
 	ib.approved[host] = digest
 	ib.mu.Unlock()
-	ib.o.Log.Info("audit", "kind", "integrity_baseline_approved", "host", host, "user", webUser(r), "proposal_digest", digest)
 	out := map[string]any{"approved": true, "digest": digest}
+	// serverList is the state of the server's list after the approval; it
+	// goes into the approval's audit event (no separate event kind).
+	serverList := "stored"
 	if ib.o.Approved != nil {
-		if err := ib.o.Approved(ctx, host, x.p); err != nil {
+		// The callback records the list on a context of its own (the
+		// executor has committed; an aborted browser request must not
+		// leave the server's list behind).
+		//
+		// Open question to the maintainer (designfragen #12): if the
+		// server's list still falls behind the executor (a later CLI
+		// approval, which does not reach the server, or a record that
+		// failed after the executor committed), the next comparison
+		// answers mismatch and the page shows it as tamper
+		// (integrity.baseline_tamper), with no way to resolve it here.
+		// The tamper classification is deliberately left unchanged until
+		// the maintainer decides how CLI approvals reach the server.
+		if err := ib.o.Approved(ctx, host, x.p); errors.Is(err, ErrIntegrityNoServerList) {
+			ib.o.Log.Warn("integrity baselines: record approved list", "host", host, "error", err)
+			serverList = "none"
+			out["server_list"] = "The executor approved the proposal. " + integrityNoServerListText
+		} else if err != nil {
 			ib.o.Log.Error("integrity baselines: record approved list", "host", host, "error", err)
+			serverList = "not_stored"
 			out["record_error"] = "The executor approved the proposal, but the server could not store the approved list; the next comparison reports it."
 		}
 	}
+	ib.o.Log.Info("audit", "kind", "integrity_baseline_approved", "host", host, "user", webUser(r), "proposal_digest", digest,
+		"server_list", serverList)
 	writeJSON(w, http.StatusOK, out)
 }
 
@@ -653,7 +741,7 @@ document.addEventListener('DOMContentLoaded', () => {
       result.textContent = 'Touch your security key…';
       const cred = await navigator.credentials.get(w.requestOptions(options));
       const r = await w.post(box.dataset.approve, { assertion: w.assertionJSON(cred) });
-      result.textContent = 'Approved: the executor now holds digest ' + r.digest + '.' + (r.record_error ? ' ' + r.record_error : '');
+      result.textContent = 'Approved: the executor now holds digest ' + r.digest + '.' + (r.record_error ? ' ' + r.record_error : '') + (r.server_list ? ' ' + r.server_list : '');
     } catch (err) {
       result.textContent = err.name === 'NotAllowedError' ? 'Cancelled or timed out.' : (err.message || 'Approval failed.');
       button.disabled = false;
@@ -677,6 +765,7 @@ func (ib *IntegrityBaseline) proposalView(host string, p *pb.BaselineProposal) *
 		CLIOnly: p.GetCliOnly() || p.GetInitial() || p.GetCriticalClassEntryCount() > 0,
 		Created: time.Unix(p.GetCreatedUnix(), 0), Expiry: time.Unix(p.GetExpiryUnix(), 0),
 		EntryCount: p.GetEntryCount(), Critical: p.GetCriticalClassEntryCount(), Full: len(p.GetEntries()) > 0,
+		CriticalMarked: p.GetCriticalClassEntryCount() > 0,
 	}
 	if v.Digest == "" {
 		v.Digest = "(malformed digest from the executor)"
@@ -684,6 +773,7 @@ func (ib *IntegrityBaseline) proposalView(host string, p *pb.BaselineProposal) *
 	for i, e := range p.GetEntries() {
 		if e.GetCriticalClass() {
 			v.CLIOnly = true
+			v.CriticalMarked = true
 		}
 		if i >= maxIntegrityEntries {
 			v.Omitted = len(p.GetEntries()) - maxIntegrityEntries
@@ -783,6 +873,15 @@ func displayHostPath(raw []byte) string {
 		cut = max(0, cut-3) + i
 	}
 	return fmt.Sprintf("%s… (truncated, %d raw bytes)", s[:cut], len(raw))
+}
+
+// hostComparisonText is comparisonText, or, when the executor has not
+// answered and the server holds no list, that state.
+func hostComparisonText(h IntegrityBaselineHost) string {
+	if h.Comparison == "" && h.NoServerList {
+		return "not compared: the server holds no approved list for this host (initial or CLI approval; designfragen #12)"
+	}
+	return comparisonText(h.Comparison)
 }
 
 func comparisonText(c string) string {
