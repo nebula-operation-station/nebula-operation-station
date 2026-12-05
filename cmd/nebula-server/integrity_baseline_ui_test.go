@@ -28,6 +28,7 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/fimbaseline"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/fimscan"
 	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/auth"
 )
 
 // The baseline approval page over real HTTP (ADR 0015 D7, IG-06;
@@ -126,10 +127,15 @@ func baselineUILazy(t *testing.T, f *baselineUIFake) *lazyExecutor {
 	return l
 }
 
-// baselineUIRig is the page mounted by wireIntegrityBaseline's own helper.
+// baselineUIRig is the page mounted by wireIntegrityBaseline's own helper
+// behind the server's real HTTP chain (webServer: security middleware with
+// the origin check and headers, the real session check, then the pages),
+// served over real HTTP. A request carries the admin's session cookie and,
+// when state-changing, the Origin formpost.js sends (swOrigin).
 type baselineUIRig struct {
 	srv   *httptest.Server
 	sync  *baselineSync
+	token string
 	admin bool
 }
 
@@ -142,16 +148,45 @@ func newBaselineUIRig(t *testing.T, lazy *lazyExecutor) *baselineUIRig {
 		t.Fatal(err)
 	}
 	rig := &baselineUIRig{sync: b, admin: true}
-	mux := http.NewServeMux()
-	if err := mountBaselinePage(mux, b, lazy, func(context.Context) bool { return rig.admin }, quiet); err != nil {
+	pages := http.NewServeMux()
+	pages.Handle("/", http.NotFoundHandler())
+	if err := mountBaselinePage(pages, b, lazy, func(context.Context) bool { return rig.admin }, quiet); err != nil {
 		t.Fatal(err)
 	}
-	rig.srv = httptest.NewServer(mux)
+	// The real login with an executor that is not connected: the session
+	// check keeps a session it cannot verify, as in newSWFixture.
+	sessions := auth.NewStore(sdb, nil)
+	login, err := auth.New(auth.Options{Executor: &lazyExecutor{}, Sessions: sessions, Log: quiet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rig.token, _, err = sessions.Create(testContext(t), "cred-1", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	ws, err := webServer(swOrigin, login, pages, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rig.srv = httptest.NewServer(ws.Handler)
 	t.Cleanup(rig.srv.Close)
 	return rig
 }
 
+// do sends a request as the signed-in admin's browser through the full
+// chain; a state-changing request carries the server's Origin.
 func (r *baselineUIRig) do(t *testing.T, method, path, ctype, body string) (int, string) {
+	t.Helper()
+	origin := ""
+	if method != http.MethodGet {
+		origin = swOrigin
+	}
+	code, _, b := r.send(t, method, path, ctype, origin, body)
+	return code, b
+}
+
+// send is do with an explicit Origin ("" sends none). Redirects are not
+// followed: the tests check them.
+func (r *baselineUIRig) send(t *testing.T, method, path, ctype, origin, body string) (int, http.Header, string) {
 	t.Helper()
 	req, err := http.NewRequest(method, r.srv.URL+path, strings.NewReader(body))
 	if err != nil {
@@ -160,7 +195,13 @@ func (r *baselineUIRig) do(t *testing.T, method, path, ctype, body string) (int,
 	if ctype != "" {
 		req.Header.Set("Content-Type", ctype)
 	}
-	resp, err := r.srv.Client().Do(req)
+	if origin != "" {
+		req.Header.Set("Origin", origin)
+	}
+	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: r.token})
+	c := *r.srv.Client()
+	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := c.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +210,32 @@ func (r *baselineUIRig) do(t *testing.T, method, path, ctype, body string) (int,
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.StatusCode, string(b)
+	return resp.StatusCode, resp.Header, string(b)
+}
+
+// propose posts the propose form as formpost.js does (with the server's
+// Origin) and, on the 303 to the host page, reads that page. The returned
+// code is the POST's.
+func (r *baselineUIRig) propose(t *testing.T, paths string) (int, string) {
+	t.Helper()
+	code, hdr, body := r.send(t, http.MethodPost, "/integrity/host/"+fimHost+"/propose", "application/x-www-form-urlencoded", swOrigin, proposeForm(paths))
+	if code != http.StatusSeeOther {
+		return code, body
+	}
+	if loc := hdr.Get("Location"); loc != "/integrity/host/"+fimHost {
+		t.Fatalf("propose redirects to %q, want the host page", loc)
+	}
+	gc, ghdr, page := r.send(t, http.MethodGet, "/integrity/host/"+fimHost, "", "", "")
+	if gc != http.StatusOK {
+		t.Fatalf("host page after propose: %d", gc)
+	}
+	if csp := ghdr.Get("Content-Security-Policy"); csp != swStrictCSP {
+		t.Errorf("host page CSP %q, want %q", csp, swStrictCSP)
+	}
+	if ghdr.Get("Referrer-Policy") != "no-referrer" || ghdr.Get("X-Content-Type-Options") != "nosniff" {
+		t.Errorf("host page headers: Referrer-Policy %q, X-Content-Type-Options %q", ghdr.Get("Referrer-Policy"), ghdr.Get("X-Content-Type-Options"))
+	}
+	return code, page
 }
 
 // approvableProposal is a non-initial proposal that adds one record to
@@ -226,9 +292,12 @@ func TestBaselineUIApprovalBindsExecutorDigestOverHTTP(t *testing.T) {
 	rig := newBaselineUIRig(t, baselineUILazy(t, f))
 	storeEmptyLists(t, rig.sync, fimHost)
 
-	code, body := rig.do(t, http.MethodPost, "/integrity/host/"+fimHost+"/propose", "application/x-www-form-urlencoded", proposeForm("/etc/nos-ui-test"))
-	if code != http.StatusOK || !strings.Contains(body, digest) || !strings.Contains(body, `id="baseline-approve"`) {
+	code, body := rig.propose(t, "/etc/nos-ui-test")
+	if code != http.StatusSeeOther || !strings.Contains(body, digest) || !strings.Contains(body, `id="baseline-approve"`) {
 		t.Fatalf("propose: %d, digest shown %v", code, strings.Contains(body, digest))
+	}
+	if !strings.Contains(body, `id="baseline-propose" data-fetch`) || !strings.Contains(body, `src="/static/formpost.js"`) {
+		t.Error("the propose form is not posted by formpost.js")
 	}
 	code, body = rig.do(t, http.MethodPost, "/integrity/host/"+fimHost+"/approve", "application/json", assertionBody)
 	if code != http.StatusOK || !strings.Contains(body, digest) || strings.Contains(body, "record_error") {
@@ -274,7 +343,7 @@ func TestBaselineUIStalePreviousDigestChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if code, _ := rig.do(t, http.MethodPost, "/integrity/host/"+fimHost+"/propose", "application/x-www-form-urlencoded", proposeForm("/etc/nos-ui-test")); code != http.StatusOK {
+	if code, _ := rig.propose(t, "/etc/nos-ui-test"); code != http.StatusSeeOther {
 		t.Fatalf("propose: %d", code)
 	}
 	code, body := rig.do(t, http.MethodPost, "/integrity/host/"+fimHost+"/approve", "application/json", assertionBody)
@@ -301,8 +370,8 @@ func TestBaselineUICriticalClassPointsToCLIOverHTTP(t *testing.T) {
 	resp.Proposal.Entries[0].CriticalClass = true
 	f := &baselineUIFake{resp: resp}
 	rig := newBaselineUIRig(t, baselineUILazy(t, f))
-	code, body := rig.do(t, http.MethodPost, "/integrity/host/"+fimHost+"/propose", "application/x-www-form-urlencoded", proposeForm("/etc/ssh/sshd_config"))
-	if code != http.StatusOK {
+	code, body := rig.propose(t, "/etc/ssh/sshd_config")
+	if code != http.StatusSeeOther {
 		t.Fatalf("propose: %d", code)
 	}
 	if strings.Contains(body, `id="baseline-approve"`) || !strings.Contains(body, "nebula integrity approve "+fimHost+" "+resp.GetProposal().GetProposalDigest()) {
@@ -314,12 +383,45 @@ func TestBaselineUIEscapesHostPathsOverHTTP(t *testing.T) {
 	resp := approvableProposal(t, "/srv/<script>alert(1)</script>")
 	f := &baselineUIFake{resp: resp}
 	rig := newBaselineUIRig(t, baselineUILazy(t, f))
-	code, body := rig.do(t, http.MethodPost, "/integrity/host/"+fimHost+"/propose", "application/x-www-form-urlencoded", proposeForm("/srv/x"))
-	if code != http.StatusOK {
+	code, body := rig.propose(t, "/srv/x")
+	if code != http.StatusSeeOther {
 		t.Fatalf("propose: %d", code)
 	}
 	if strings.Contains(body, "<script>alert") || !strings.Contains(body, "&lt;script&gt;alert(1)&lt;/script&gt;") {
 		t.Fatal("a host path is not rendered as escaped text")
+	}
+}
+
+// TestBaselineUIProposeChecksOriginOverHTTP: through the real security
+// middleware a propose with the server's Origin (formpost.js) is answered
+// with a redirect to the host page; with "Origin: null" (what a plain form
+// navigation sends under Referrer-Policy: no-referrer), a foreign Origin
+// or none it is refused (403) before it reaches the executor. The same
+// holds for the approve POST.
+func TestBaselineUIProposeChecksOriginOverHTTP(t *testing.T) {
+	f := &baselineUIFake{resp: approvableProposal(t, "/etc/nos-ui-test")}
+	rig := newBaselineUIRig(t, baselineUILazy(t, f))
+	storeEmptyLists(t, rig.sync, fimHost)
+	for _, origin := range []string{"null", "https://evil.example", ""} {
+		for _, c := range []struct{ path, ctype, body string }{
+			{"/integrity/host/" + fimHost + "/propose", "application/x-www-form-urlencoded", proposeForm("/etc/nos-ui-test")},
+			{"/integrity/host/" + fimHost + "/approve", "application/json", assertionBody},
+		} {
+			code, hdr, _ := rig.send(t, http.MethodPost, c.path, c.ctype, origin, c.body)
+			if code != http.StatusForbidden {
+				t.Errorf("POST %s with Origin %q: %d, want 403", c.path, origin, code)
+			}
+			if hdr.Get("Content-Security-Policy") != swStrictCSP {
+				t.Errorf("POST %s with Origin %q: refusal without the strict CSP", c.path, origin)
+			}
+		}
+	}
+	if n := len(f.seen()); n != 0 {
+		t.Fatalf("a refused request reached the executor (%d calls)", n)
+	}
+	code, hdr, _ := rig.send(t, http.MethodPost, "/integrity/host/"+fimHost+"/propose", "application/x-www-form-urlencoded", swOrigin, proposeForm("/etc/nos-ui-test"))
+	if code != http.StatusSeeOther || hdr.Get("Location") != "/integrity/host/"+fimHost {
+		t.Fatalf("propose with the server's Origin: %d to %q, want 303 to the host page", code, hdr.Get("Location"))
 	}
 }
 
