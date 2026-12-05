@@ -293,6 +293,10 @@ func (im *Importer) Run(ctx context.Context) (ImportReport, error) {
 	if err != nil {
 		return ImportReport{}, fmt.Errorf("netdevcollect: import: %w", err)
 	}
+	// Firewall log hours are not datasets: each file is a different hour,
+	// so the superseded rule below would delete hours. FWLogImporter owns
+	// them; this importer never touches them.
+	names = slices.DeleteFunc(names, IsFWLogSpoolName)
 	listed := make(map[string]struct{}, len(names))
 	devices := map[string]struct{}{}
 	for _, name := range names {

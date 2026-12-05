@@ -174,6 +174,99 @@ schedules the reads, NS-13):
   hour is read up to 20 × 1,250 = 25,000 records (spec 09 allows up to
   100,000); a busier hour is incomplete with `nlogs_cap`.
 
+## NS-13 state (2026-12-05, branch `agent/ns13-fwlog-collector-store`)
+
+Built:
+
+- **Collector** (`internal/netdevcollect/fwlog_poll.go`,
+  `cmd/nebula-netdev-collector -fwlog`, off by default): both log reads of
+  every PAN-OS device with a log key, once per completed UTC hour,
+  `FWLogReadDelay` = 10 min plus up to `FWLogReadJitter` = 10 min after the
+  hour; inside the device worker, so one request per device; catch-up hour
+  by hour no sooner than the 15-min floor; failures retry the same hour
+  with the ADR 0010 backoff; `FWLogMaxCatchUp` = 48 h, older pending hours
+  are skipped and logged. No state across restarts (starts with the last
+  completed hour); gaps show on the server. Payloads are converted to the
+  contract form and validated before they are spooled
+  (`panos_log_traffic_hourly`, `panos_log_threat_hourly`,
+  `MaxFWLogSpoolBytes` = 96 MiB).
+- **Spool take-over** (`internal/netdevcollect/fwlog_import.go`): take,
+  strict decode and revalidation, device and trust-generation check, store
+  in one transaction, then confirm; a redelivery after a crash between
+  commit and confirm is a duplicate (same collection time). The dataset
+  importer ignores log files (its "superseded" rule would delete hours).
+  The spool's per-device replay watermark does not apply to log hours: a
+  log record versions its own hour, and the store versions each hour by
+  collection time, so only the exact name of a confirmed record is a
+  replay. Previously an hour left in the spool by a transient read failure
+  was discarded as a replay once a newer hour of the same device and read
+  was confirmed. Every discarded log record is logged with its reason.
+- **Store** (`internal/fwlogstore/`, own file `<data_dir>/fwlog/fwlog.db`,
+  0700/0600, embedded migration): tables of spec 03 v31-03-02 except
+  `fwlog_endpoints` (NS-16 creates its rows); an hour and its
+  `fwlog_hours` row in one transaction; a re-read replaces the hour only
+  with a newer collection time, and an incomplete re-read never replaces a
+  complete hour (*implementation choice*); evidence re-pointed or deleted;
+  reduction at ingest for hours older than 7 days (no episode, no
+  notification); hourly `Prune` (30-day deletion in transactions of
+  5,000 rows, one transaction per device hour for the reduction, 10-min
+  budget, overdue count and age, one audit entry per overdue episode);
+  readers apply the 7/30-day rules by age (`HourRows`, `Status`).
+- **Threat episodes**: `(threat ID, internal, external)` rows opened or
+  extended in the ingest transaction for allow/alert + critical, 24-h gap,
+  `MaxFWLogThreatEpisodes` = 20,000 without eviction (counted), reduction
+  and merge of ended episodes after 7 days, deletion after 30 days. Both
+  episode columns are classified by the same internal/external rule, so
+  when both ends of a match are external the source in `internal_addr` is
+  reduced after 7 days too, and the alert carries no internal address
+  (previously only `external_addr` was reduced).
+- **Missing hours** (`Status`): counted over the 30 days from the first
+  hour the source ever delivered (or the window start, if later) up to the
+  last completed UTC hour, with a 1-h pending grace (`PendingGrace`), so
+  gaps before, between and after stored hours (collector stopped, behind,
+  catch-up skip, log key gone) are visible. Sources come from
+  `fwlog_sources` (migration 0002: device, log type, first and newest
+  hour, no address, not pruned), so a source silent for more than 30 days
+  stays listed with every hour missing (previously it vanished, and the
+  gap before the oldest in-window hour was not counted). A source that
+  never delivered an hour is not known to the store (the log key lives in
+  the executor) and is not listed. A removed device's source stays listed.
+- **Overdue count** uses the run's start time, as deletion and reduction
+  do (previously a fresh clock read, so an hour crossing a boundary during
+  the run could start a spurious overdue episode).
+- **Notification** (`internal/notify/netsec.go`): `NetsecGate`, the spec 13
+  rule, structured fields only (no address field), 10 per hour, the rest
+  and capped matches counted into an hourly digest (logged as `digest`).
+- **Server** (`cmd/nebula-server/fwlog.go`): import every 30 s, retention
+  hourly, also on the `fwlog/fwlog.db` of every
+  `<data_dir>.pre-restore-<time>` copy (symbolic links skipped, no store
+  created in a copy without one), admin-only plain-text status line
+  `GET /firewall-logs/status` (last hour, incomplete and missing hours,
+  overdue).
+
+Open (outside NS-13's paths):
+
+- **Notification log code** for `netsec.threat_critical`
+  (`internal/notifylog` KindCode and the server.db CHECK migration). Until
+  it exists the gate does not send the per-threat message (it would be
+  unlogged, against spec 13) and counts it in the digest instead.
+- **Job state in `nebula.db`**: spec 03 names `netsec_job_runs` in
+  `nebula.db`; NS-13 keeps only the overdue episode start in
+  `fwlog_job_state` inside `fwlog.db` (counts only) and writes the summary
+  to the log; the table follows with NS-16 (server migration outside the
+  paths of this ticket).
+- **Endpoint labels**: messages name the internal endpoint by zone only;
+  managed-host and IPAM labels follow with NS-16.
+- **Path**: spec 03 names `/var/lib/nebula/server/fwlog.db`; the store
+  needs a private 0700 directory, so it is `<data_dir>/fwlog/fwlog.db`
+  (as the ops notes). Not in `nebula backup` either way. `nebula restore`
+  keeps the old data directory as `*.pre-restore-<time>` including its
+  `fwlog/fwlog.db`; the server's hourly retention job now prunes and
+  reduces it as well (previously nothing did and the admin guide asked
+  the operator to delete it by hand).
+- The log key setting (NS-12 open item) is still needed before any read
+  succeeds.
+
 ## Follow-up items (not phase 1, no ticket)
 
 - **NetBird VPS auth-failure logs (open).** Fail2Ban and Caddy
