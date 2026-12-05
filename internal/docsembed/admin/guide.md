@@ -1768,6 +1768,102 @@ work; nothing runs without the usual review and approval.
 | Weekly | Look at the dashboard and *History*; copy `nebula events list --json` offsite |
 | Monthly | Test a restore of the latest backup on a spare VM |
 
+### 9.12 Firewall logs (PAN-OS)
+
+Nebula can keep hourly summaries of a PAN-OS firewall's traffic and threat
+logs. The feature is off until you set it up. It only reads and reports:
+it never changes the firewall, blocks anything or adds an EDL entry.
+
+**What is stored.** For each firewall, log type and UTC hour, Nebula stores
+one row per key and a record of the hour:
+
+- traffic: source, destination, protocol, destination port, action, rule
+  UUID, sessions, bytes, first and last seen, up to 8 rule names,
+  applications and zones each (more are only counted);
+- threats: source, destination, threat ID, action, sessions, bytes, first
+  and last seen, up to 8 threat names, rule names, applications and zones,
+  severities and directions;
+- the hour record: `complete` or `incomplete` with its reasons (`key_cap`,
+  `nlogs_cap`, `invalid_records`, `job_failed`, `memory_cap`), the dropped
+  keys and records and the pages read.
+
+Nothing else is kept: no user names or User-ID, URLs, file names or hashes,
+packet captures, host names, session IDs or NAT ports. Addresses are
+personal data: inform the people who use your network (household members,
+guests).
+
+**Retention.** External addresses (outside your IPAM networks and the
+private and special ranges) are kept in full for 7 days, then shortened to
+their /24 (IPv4) or /48 (IPv6) network; rows that become equal are merged.
+Everything is deleted 30 days after its hour. An hour that is read when it
+is already older than 7 days is stored shortened right away. A retention
+job runs every hour; when it cannot finish within 10 minutes it continues in
+the next run, and the status line shows "retention overdue" (audited once,
+kind `fwlog.retention_overdue`). Pages that show the data apply the 7- and
+30-day rules by age even before the job has run.
+
+**Where, and the backup.** The data lives in
+`<data_dir>/fwlog/fwlog.db` (directory 0700, file 0600), never in
+`server.db`. `nebula backup` copies only `server.db`, so firewall logs are
+**not in any backup**; after a restore collection starts again with the next
+hour.
+
+**Who can see it.** Admins only. There is no API scope and no export for
+firewall logs. The status line is at `/firewall-logs/status` (plain text):
+
+```
+Firewall logs: last hour 2026-12-05 13:00 UTC, 1 incomplete, 2 missing (last 30 days)
+fw1 threat: last hour 2026-12-05 13:00 UTC, last complete 2026-12-05 13:00 UTC, 312 stored, 1 incomplete, 2 missing
+```
+
+*Missing* counts hours between the oldest and the newest stored hour that
+have no record (the collector was stopped, or fell more than 48 hours
+behind). Gaps are never filled silently; they stay visible here.
+
+**Set it up.**
+
+1. On the firewall, create a separate admin role for Nebula's log reads
+   that allows only the XML API log queries (no configuration, no
+   operational commands, no commit), and a user with that role. Generate
+   an API key for that user. Do not reuse the read key of the device
+   registration: Nebula keeps the two keys apart and uses the log key for
+   nothing else.
+2. Store the log key in the executor for the device. **Not available in
+   this build:** there is no command yet that stores or rotates the log key
+   (follow-up of NS-12). Until it exists every log read fails closed with
+   "log credential unavailable", and the collector retries with backoff.
+3. Give the device's read lease the two log reads
+   (`panos_log_traffic_hourly`, `panos_log_threat_hourly`).
+4. Turn the log reads on in the collector with a drop-in, then restart it:
+
+   ```sh
+   sudo systemctl edit nebula-netdev-collector
+   # [Service]
+   # ExecStart=
+   # ExecStart=/usr/bin/nebula-netdev-collector -socket /run/nebula/executor.sock \
+   #   -executor-user nebula-executor -spool /var/lib/nebula/netdev -interval 1m -fwlog
+   sudo systemctl restart nebula-netdev-collector
+   ```
+
+**How the collector reads.** Each completed hour is read once per firewall
+and log type, 10 to 20 minutes after it ends, through the executor (the
+collector holds no key and talks to no firewall). A firewall never has more
+than one request in flight; a read may take up to 12 minutes. After an
+outage the collector catches up hour by hour, at most one read per log
+type every 15 minutes, up to 48 hours back; older hours are skipped and
+show as missing. After a restart it starts with the last completed hour.
+
+**Notifications.** A threat with action `allow` or `alert` and severity
+`critical` is meant to send `netsec.threat_critical` once per (threat,
+internal endpoint, external address) episode; an episode ends 24 hours
+after its last hour. Messages carry the threat ID and name, severity,
+action, direction, firewall and "internal endpoint in zone X", **never the
+external address**. At most 10 such messages per hour; the rest, and
+threats that found no room in the 20,000-episode store, are counted in an
+hourly digest. In this build the per-threat message is **held back** and
+only counted in the digest, because the notification log cannot record it
+yet (follow-up); the digest itself is sent and logged.
+
 ## 10. Notifications, API and history
 
 ### 10.1 Notifications
