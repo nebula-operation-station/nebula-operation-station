@@ -49,7 +49,15 @@ const (
 	// would cut every device read short of the executor's connect plus
 	// request budget, so slow reads would always fail and back off.
 	callTimeout = readTimeout
+	// logCallTimeout replaces callTimeout when the firewall log reads are
+	// on: one log read may use the executor's whole 12-minute call budget.
+	// The poller still bounds every ordinary read by readTimeout.
+	logCallTimeout = netdevcollect.FWLogReadTimeout
 )
+
+// errNoLogClient means -fwlog was set but the executor client cannot carry
+// a log read.
+var errNoLogClient = errors.New("nebula-netdev-collector: executor client has no log read call")
 
 // errRunAsRoot means the collector was started as root; it must run as
 // its own unprivileged user.
@@ -61,6 +69,10 @@ type options struct {
 	executorUser string
 	spoolDir     string
 	interval     time.Duration
+	// fwlog turns on the hourly PAN-OS firewall log reads (ADR 0012 D5,
+	// NS-13). Off by default: the admin enables it after creating the
+	// read-only log role and storing its key.
+	fwlog bool
 }
 
 // collectorClient is the executor client the collector uses.
@@ -122,6 +134,7 @@ func parseFlags(args []string) (options, error) {
 	fs.StringVar(&o.executorUser, "executor-user", defaultExecutorUser, "OS user the executor runs as (peercred check)")
 	fs.StringVar(&o.spoolDir, "spool", defaultSpool, "spool directory for read results")
 	fs.DurationVar(&o.interval, "interval", defaultInterval, "how often to look for due reads (1s to 15m)")
+	fs.BoolVar(&o.fwlog, "fwlog", false, "read the hourly PAN-OS firewall log aggregates of devices with a log key")
 	if err := fs.Parse(args); err != nil {
 		return options{}, err
 	}
@@ -146,10 +159,14 @@ func run(ctx context.Context, o options, log *slog.Logger, d deps) error {
 	if d.geteuid() == 0 {
 		return errRunAsRoot
 	}
+	timeout := callTimeout
+	if o.fwlog {
+		timeout = logCallTimeout
+	}
 	client, err := d.newClient(ctx, executorclient.Options{
 		SocketPath:     o.socket,
 		ExecutorUser:   o.executorUser,
-		DefaultTimeout: callTimeout,
+		DefaultTimeout: timeout,
 	})
 	if err != nil {
 		return fmt.Errorf("connect to executor: %w", err)
@@ -165,7 +182,16 @@ func run(ctx context.Context, o options, log *slog.Logger, d deps) error {
 		Interval:    o.interval,
 		ReadTimeout: readTimeout,
 	}
-	log.Info("nebula-netdev-collector: starting", "socket", o.socket, "spool", o.spoolDir, "interval", o.interval.String())
+	if o.fwlog {
+		logs, ok := client.(netdevcollect.FWLogClient)
+		if !ok {
+			return errNoLogClient
+		}
+		p.Logs = logs
+		p.LogReadTimeout = netdevcollect.FWLogReadTimeout
+	}
+	log.Info("nebula-netdev-collector: starting", "socket", o.socket, "spool", o.spoolDir, "interval", o.interval.String(),
+		"fwlog", o.fwlog)
 	if err := p.Run(ctx); err != nil {
 		return err
 	}

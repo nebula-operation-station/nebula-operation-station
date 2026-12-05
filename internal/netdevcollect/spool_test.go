@@ -202,6 +202,8 @@ func TestReadLimitsComeFromContract(t *testing.T) {
 		ReadPANOSNATRules:      netdevcontract.MaxPANOSResponseBytes,
 		ReadPANOSRuleHitCounts: netdevcontract.MaxPANOSResponseBytes,
 		ReadDeviceMetadata:     MaxDeviceMetadataBytes,
+		ReadPANOSLogTraffic:    MaxFWLogSpoolBytes,
+		ReadPANOSLogThreat:     MaxFWLogSpoolBytes,
 	}
 	for read, want := range cases {
 		if got, ok := ReadLimit(read); !ok || got != want {
