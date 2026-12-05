@@ -50,7 +50,28 @@ type Record struct {
 	Body     []byte // canonical JSON of Body
 	PrevHash []byte // 32 bytes; zeros for the first event
 	Hash     []byte // SHA-256(PrevHash || Body)
-	Sig      []byte // Ed25519 over Hash
+	Sig      []byte // signature over Hash, by Alg
+	// Alg names the algorithm of Sig (spec 03 v32-03-01). It is stored
+	// with the record, not in Body, so it is not signed; empty means
+	// AlgEd25519 (every record written before the identifier).
+	Alg string
+}
+
+// AlgEd25519 is the identifier of Ed25519, the only known event signature
+// algorithm: 32-byte public keys, 64-byte signatures over Hash.
+const AlgEd25519 = "ed25519"
+
+// KnownAlg reports whether alg is a known event signature algorithm.
+// Empty is AlgEd25519; the comparison is byte for byte, with no case
+// folding or trimming.
+func KnownAlg(alg string) bool { return normAlg(alg) == AlgEd25519 }
+
+// normAlg maps the empty identifier to AlgEd25519.
+func normAlg(alg string) string {
+	if alg == "" {
+		return AlgEd25519
+	}
+	return alg
 }
 
 // Body is the signed content of an event.
@@ -161,7 +182,7 @@ func (c *Chain) Append(kind string, attrs map[string]string) (Record, error) {
 	if err != nil {
 		return Record{}, err
 	}
-	r := Record{Seq: b.Seq, Body: body, PrevHash: prev}
+	r := Record{Seq: b.Seq, Body: body, PrevHash: prev, Alg: AlgEd25519}
 	r.Hash = hashOf(prev, body)
 	r.Sig = ed25519.Sign(c.key, r.Hash)
 	if err := c.store.InsertEvent(r); err != nil {
@@ -182,6 +203,10 @@ var (
 	ErrBadHash      = errors.New("events: an event does not match its hash")
 	ErrBadSignature = errors.New("events: an event signature is not valid")
 	ErrBrokenChain  = errors.New("events: the chain is broken (an event is missing, reordered or changed)")
+	// ErrUnknownAlg is an event or key whose signature algorithm is not
+	// known, or an event whose algorithm differs from its key's. It is
+	// never a fallback to Ed25519.
+	ErrUnknownAlg = errors.New("events: an event or key names an unknown or mismatched signature algorithm")
 )
 
 // Key is an event key and the first event it signed. A chain changes its
@@ -190,39 +215,62 @@ var (
 type Key struct {
 	FirstSeq  int64
 	PublicKey []byte
+	// Alg names the key's signature algorithm; empty means AlgEd25519
+	// (every key recorded before the identifier).
+	Alg string
 }
 
 // keyFor returns the key of the range that holds seq (keys sorted by
-// FirstSeq), or nil.
-func keyFor(keys []Key, seq int64) ed25519.PublicKey {
-	var k ed25519.PublicKey
+// FirstSeq) and whether there is one.
+func keyFor(keys []Key, seq int64) (Key, bool) {
+	var k Key
+	found := false
 	for _, x := range keys {
 		if x.FirstSeq <= seq {
-			k = x.PublicKey
+			k, found = x, true
 		}
 	}
-	return k
+	return k, found
+}
+
+// checkAlg returns ErrUnknownAlg unless the key's and the record's
+// algorithms are known and equal.
+func checkAlg(k Key, r Record) error {
+	ka, ra := normAlg(k.Alg), normAlg(r.Alg)
+	if !KnownAlg(ka) || !KnownAlg(ra) || ka != ra {
+		return fmt.Errorf("%w (event %d)", ErrUnknownAlg, r.Seq)
+	}
+	return nil
+}
+
+// verifySig checks r.Sig over r.Hash with k. checkAlg has accepted the
+// algorithm before, and AlgEd25519 is the only known one.
+func verifySig(k Key, r Record) bool {
+	return len(k.PublicKey) == ed25519.PublicKeySize && len(r.Sig) == ed25519.SignatureSize &&
+		ed25519.Verify(ed25519.PublicKey(k.PublicKey), r.Hash, r.Sig)
 }
 
 // KeysOr returns keys, or current as the only key from event 1 when keys
 // is empty (an executor from before the key history).
 func KeysOr(keys []Key, current ed25519.PublicKey) []Key {
 	if len(keys) == 0 {
-		return []Key{{FirstSeq: 1, PublicKey: current}}
+		return []Key{{FirstSeq: 1, PublicKey: current, Alg: AlgEd25519}}
 	}
 	return keys
 }
 
 // Verify checks records signed by the single key pub (see VerifyKeys).
 func Verify(pub ed25519.PublicKey, records []Record, prev []byte) error {
-	return VerifyKeys([]Key{{FirstSeq: 1, PublicKey: pub}}, records, prev)
+	return VerifyKeys([]Key{{FirstSeq: 1, PublicKey: pub, Alg: AlgEd25519}}, records, prev)
 }
 
 // VerifyKeys checks consecutive records: each hash, each signature (by the
 // key whose range holds the record), each link to the record before, and
 // that the body carries the record's sequence number. prev is the hash
 // before the first record (nil: check the first record's own link only, or
-// zeros when it is event 1). keys must be sorted by FirstSeq.
+// zeros when it is event 1). keys must be sorted by FirstSeq. The key's and
+// the record's Alg must be known and equal (empty is AlgEd25519); an
+// unknown or mismatched one is ErrUnknownAlg, never a fallback.
 func VerifyKeys(keys []Key, records []Record, prev []byte) error {
 	for i := 1; i < len(keys); i++ {
 		if keys[i].FirstSeq <= keys[i-1].FirstSeq {
@@ -233,8 +281,14 @@ func VerifyKeys(keys []Key, records []Record, prev []byte) error {
 		if !bytes.Equal(hashOf(r.PrevHash, r.Body), r.Hash) {
 			return fmt.Errorf("%w (event %d)", ErrBadHash, r.Seq)
 		}
-		pub := keyFor(keys, r.Seq)
-		if len(pub) != ed25519.PublicKeySize || !ed25519.Verify(pub, r.Hash, r.Sig) {
+		k, ok := keyFor(keys, r.Seq)
+		if !ok {
+			return fmt.Errorf("%w (event %d)", ErrBadSignature, r.Seq)
+		}
+		if err := checkAlg(k, r); err != nil {
+			return err
+		}
+		if !verifySig(k, r) {
 			return fmt.Errorf("%w (event %d)", ErrBadSignature, r.Seq)
 		}
 		var b Body
