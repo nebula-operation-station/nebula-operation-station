@@ -257,12 +257,12 @@ func mustMarshal(t *testing.T, m proto.Message) []byte {
 func TestIntegrityBaselinePageShowsExecutorDigestAndNamesOnlyPaths(t *testing.T) {
 	exec := &ibExecutor{propose: ibProposal("/etc/hosts")}
 	rig := newIBRig(t, exec)
-	code, hdr, body := rig.do(t, http.MethodPost, "/integrity/host/"+ibHost+"/propose", "application/x-www-form-urlencoded",
+	code, hdr, _ := rig.do(t, http.MethodPost, "/integrity/host/"+ibHost+"/propose", "application/x-www-form-urlencoded",
 		url.Values{"paths": {"/etc/hosts\r\n/etc/hosts\n\n"}}.Encode())
 	if code != http.StatusSeeOther || hdr.Get("Location") != "/integrity/host/"+ibHost {
 		t.Fatalf("propose: %d to %q, want 303 to the host page", code, hdr.Get("Location"))
 	}
-	code, hdr, body = rig.do(t, http.MethodGet, "/integrity/host/"+ibHost, "", "")
+	code, hdr, body := rig.do(t, http.MethodGet, "/integrity/host/"+ibHost, "", "")
 	if code != http.StatusOK {
 		t.Fatalf("host page after propose: %d", code)
 	}
