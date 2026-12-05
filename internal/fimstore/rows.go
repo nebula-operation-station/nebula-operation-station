@@ -11,27 +11,17 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/fimscan"
 )
 
-// Table names of the two entry tables. Both have the same columns; the
-// names are constants, never input.
+// Table names of the approved entries and mounts; the names are constants,
+// never input. The proposal tables of migration 0044
+// (fim_baseline_proposal*) are no longer written: proposals live on the
+// executor (previously: Propose wrote them and Approve copied them here).
 const (
-	proposalEntries  = "fim_baseline_proposal_entries"
-	proposalMounts   = "fim_baseline_proposal_mounts"
+	approvedEntries  = "fim_baseline_entries"
 	approvedMounts   = "fim_baseline_mounts"
 	entryColumns     = "host_id, path, type, size, mode, uid, gid, inode, mtime, ctime, hash_kind, hash_secret, hash_sum, link"
 	entryReadColumns = "path, type, size, mode, uid, gid, inode, mtime, ctime, hash_kind, hash_secret, hash_sum, link"
 	entryPlaceholder = "?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?"
 )
-
-// copyEntriesSQL copies the proposal entries of one host to the approved
-// entries inside the database, so the record list never passes through
-// memory. It takes the host ID once.
-const copyEntriesSQL = `INSERT INTO fim_baseline_entries (` + entryColumns + `)
-	SELECT ` + entryColumns + ` FROM fim_baseline_proposal_entries WHERE host_id = ?`
-
-// copyMountsSQL copies the proposal mounts of one host to the approved mounts.
-// It takes the host ID once.
-const copyMountsSQL = `INSERT INTO fim_baseline_mounts (host_id, path, fstype)
-	SELECT host_id, path, fstype FROM fim_baseline_proposal_mounts WHERE host_id = ?`
 
 // insertMounts writes the mount entries of host into table. It returns the
 // number of rows written.
@@ -71,30 +61,8 @@ func readMounts(ctx context.Context, q queryer, table string, host HostID) ([]fi
 	return out, nil
 }
 
-// readEntries returns every entry of host in table, sorted by raw path bytes.
-// It reads the whole list into memory; callers hold it only for one check.
-func readEntries(ctx context.Context, q queryer, table string, host HostID) ([]fimscan.Record, error) {
-	rows, err := q.QueryContext(ctx, `SELECT `+entryReadColumns+` FROM `+table+` WHERE host_id = ? ORDER BY path`, host)
-	if err != nil {
-		return nil, fmt.Errorf("query entries: %w", err)
-	}
-	defer rows.Close()
-	var out []fimscan.Record
-	for rows.Next() {
-		rec, err := scanEntry(rows)
-		if err != nil {
-			return nil, fmt.Errorf("read entries: %w", err)
-		}
-		out = append(out, rec)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, fmt.Errorf("read entries: %w", err)
-	}
-	return out, nil
-}
-
-// insertEntries writes entries, already sorted by raw path bytes, into table
-// for host. It returns the number of rows written.
+// insertEntries writes entries, already validated, into table for host. It
+// returns the number of rows written.
 func insertEntries(ctx context.Context, tx *sql.Tx, table string, host HostID, entries []fimscan.Record) (int64, error) {
 	stmt, err := tx.PrepareContext(ctx, `INSERT INTO `+table+` (`+entryColumns+`) VALUES (`+entryPlaceholder+`)`)
 	if err != nil {

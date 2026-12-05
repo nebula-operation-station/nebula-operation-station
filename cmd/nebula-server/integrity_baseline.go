@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"database/sql"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -54,9 +55,11 @@ import (
 //     is aborted before the executor judges it and the host is asked again
 //     on the next tick.
 //
-// The server-side digest of fimstore (Propose/Approve) stays until step 2
-// of option 1 removes it; it is used here only to check that the stored
-// list is the one the executor approved, and it is never sent.
+// The server computes no baseline digest (step 2 of option 1; previously
+// fimstore's Propose/Approve computed one and recordApprovedProposal
+// compared it with the executor's). fimstore stores the list with the
+// digest the executor named; whether the list hashes to it is decided by
+// the executor at every comparison.
 
 const (
 	// baselineWatchInterval is how often the server looks for completed
@@ -107,7 +110,9 @@ var (
 	// errBaselineUnknownHost: the canonical host ID has no host row.
 	errBaselineUnknownHost = errors.New("integrity baseline: unknown host")
 	// errBaselineNotAsApproved: the list rebuilt from an approved proposal
-	// is not the list the executor approved; nothing is stored.
+	// is not the list the executor rendered (another host, a malformed
+	// entry or digest, another entry count, or a difference that does not
+	// apply to the stored list); nothing is stored.
 	errBaselineNotAsApproved = errors.New("integrity baseline: rebuilt list differs from the approved proposal")
 	// errBaselineUnexpectedResult: the executor answered with no known
 	// result.
@@ -603,9 +608,11 @@ func baselineExecutorUnavailable(err error) bool {
 // host's approved list, exactly as the executor rendered it (p from
 // ListPendingBaselines with the proposal digest, read before the
 // approval): an initial proposal is the whole list, any other one is the
-// difference to the stored list. The rebuilt list must hash to the digest
-// the executor rendered, or nothing is stored (errBaselineNotAsApproved).
-// The digest is only compared here; it is never sent anywhere.
+// difference to the stored list. The rebuilt list is stored with the
+// digest and entry count the executor rendered; the server does not hash
+// it (the executor compares it with its digest whenever the list is sent).
+// A malformed rendering or another entry count stores nothing
+// (errBaselineNotAsApproved). The digest is never sent anywhere.
 //
 // Called by the approval page (approvedThroughPage) after the executor
 // accepted a browser approval, with the proposal the executor rendered
@@ -639,21 +646,35 @@ func (b *baselineSync) recordApprovedProposal(ctx context.Context, host string, 
 	if err != nil {
 		return fimstore.Approved{}, fmt.Errorf("record baseline of %s: %w", host, err)
 	}
-	prop, err := b.store.Propose(ctx, id, res)
+	digest, err := executorDigestOf(p.GetProposalDigest())
 	if err != nil {
 		return fimstore.Approved{}, fmt.Errorf("record baseline of %s: %w", host, err)
 	}
-	if prop.Digest.String() != p.GetProposalDigest() || prop.Entries != int(p.GetEntryCount()) {
-		if derr := b.store.Discard(ctx, id, prop.Digest); derr != nil {
-			b.log.Error(baselineErrorMsg, "host", host, "error", derr.Error())
-		}
-		return fimstore.Approved{}, fmt.Errorf("record baseline of %s: %w", host, errBaselineNotAsApproved)
-	}
-	a, err := b.store.Approve(ctx, id, fimstore.Approval{Previous: prev, Digest: prop.Digest})
-	if err != nil {
+	a, err := b.store.RecordApproved(ctx, id, fimstore.ExecutorApproval{
+		Previous: prev, Digest: digest, Entries: int(p.GetEntryCount()), List: res,
+	})
+	switch {
+	case errors.Is(err, fimstore.ErrInvalidInput), errors.Is(err, fimbaseline.ErrLimit),
+		errors.Is(err, fimbaseline.ErrPartialScan), errors.Is(err, fimbaseline.ErrUnhashedFile):
+		return fimstore.Approved{}, fmt.Errorf("record baseline of %s: %w: %w", host, errBaselineNotAsApproved, err)
+	case err != nil:
 		return fimstore.Approved{}, fmt.Errorf("record baseline of %s: %w", host, err)
 	}
 	return a, nil
+}
+
+// executorDigestOf parses the proposal digest the executor rendered: 64
+// lower-case hex characters (fimbaseline.Digest.String). It is stored as it
+// is; the server does not recompute it.
+func executorDigestOf(s string) (fimbaseline.Digest, error) {
+	var d fimbaseline.Digest
+	if len(s) != hex.EncodedLen(len(d)) {
+		return d, fmt.Errorf("%w: malformed proposal digest", errBaselineNotAsApproved)
+	}
+	if _, err := hex.Decode(d[:], []byte(s)); err != nil || d.String() != s {
+		return fimbaseline.Digest{}, fmt.Errorf("%w: malformed proposal digest", errBaselineNotAsApproved)
+	}
+	return d, nil
 }
 
 // initialListOf is the list of an initial proposal: every entry, added.
