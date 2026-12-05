@@ -618,7 +618,9 @@ func baselineExecutorUnavailable(err error) bool {
 // accepted a browser approval, with the proposal the executor rendered
 // for that page (previously: no production caller). ApproveBaselineCLI is
 // admin-only and goes from the CLI straight to the executor, so the server
-// does not learn of a CLI approval and stores no list for it.
+// does not learn of a CLI approval and stores no list for it; how CLI
+// approvals reach the server is open as designfragen #12 and deliberately
+// not solved here.
 func (b *baselineSync) recordApprovedProposal(ctx context.Context, host string, p *pb.BaselineProposal) (fimstore.Approved, error) {
 	if p == nil || p.GetHostId() != host {
 		return fimstore.Approved{}, fmt.Errorf("record baseline of %s: %w: proposal of another host", host, errBaselineNotAsApproved)
