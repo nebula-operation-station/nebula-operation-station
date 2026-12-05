@@ -586,3 +586,14 @@ func (l *lazyExecutor) GetSSHPublicKey(ctx context.Context, in *pb.GetSSHPublicK
 	}
 	return nil, errNotConnected
 }
+
+// SendBaselineList streams a host's approved I2 baseline list to the
+// executor for its digest comparison (integrity_baseline.go). Without a
+// connection it fails with errNotConnected, which the caller treats as
+// "not available", never as a mismatch.
+func (l *lazyExecutor) SendBaselineList(ctx context.Context, h *pb.CompareBaselineListHeader, mounts []*pb.BaselineListMount, entries executorclient.BaselineListEntries) (pb.BaselineDigestComparison, error) {
+	if c := l.c.Load(); c != nil {
+		return c.SendBaselineList(ctx, h, mounts, entries)
+	}
+	return pb.BaselineDigestComparison_BASELINE_DIGEST_COMPARISON_UNSPECIFIED, errNotConnected
+}

@@ -9,6 +9,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
+	"github.com/nebula-operation-station/nebula-operation-station/internal/events"
 	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
 )
 
@@ -55,6 +56,22 @@ func (s *Service) ListEvents(_ context.Context, req *pb.ListEventsRequest) (*pb.
 	if err != nil {
 		s.log.Error("list events", "error", err)
 		return nil, status.Error(codes.Internal, "events unavailable")
+	}
+	// The ListEvents messages carry no signature algorithm identifier yet
+	// (spec 03 v32-03-01), so every verifier reads them as ed25519. A key
+	// or event stored with another identifier must not be served as
+	// ed25519: that would be the fallback the spec forbids.
+	for _, k := range keys {
+		if !events.KnownAlg(k.Alg) {
+			s.log.Error("list events: event key names an unknown signature algorithm", "first_seq", k.FirstSeq)
+			return nil, status.Errorf(codes.DataLoss, "the event key from event %d names an unknown signature algorithm", k.FirstSeq)
+		}
+	}
+	for _, r := range recs {
+		if !events.KnownAlg(r.Alg) {
+			s.log.Error("list events: event names an unknown signature algorithm", "seq", r.Seq)
+			return nil, status.Errorf(codes.DataLoss, "event %d names an unknown signature algorithm", r.Seq)
+		}
 	}
 	resp := &pb.ListEventsResponse{PublicKey: append([]byte(nil), s.eventKey...), HeadSeq: head}
 	for _, k := range keys {
