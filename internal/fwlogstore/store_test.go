@@ -862,6 +862,32 @@ func TestHourRowsRecordMatchesRows(t *testing.T) {
 	}
 }
 
+// TestPruneCountsOverdueAtRunStart: an hour that crosses the 7-day boundary
+// while the job runs is not overdue; the count uses the same time as the
+// reduction, so no spurious "retention overdue" episode starts.
+func TestPruneCountsOverdueAtRunStart(t *testing.T) {
+	c := &clock{t: base.Add(2 * time.Hour)}
+	s := openTest(t, c)
+	mustIngest(t, s, trafficHour(base, traffic(intA, extA, 1, base)), base.Add(time.Hour))
+	mustIngest(t, s, threatHour(base, threat(extA, intA, 9, "alert", "critical", base)), base.Add(time.Hour))
+	// The run starts one second before the hour is due for reduction and
+	// every clock read advances one second.
+	c.set(base.Add(FullAddressAge - time.Second))
+	c.mu.Lock()
+	c.step = time.Second
+	c.mu.Unlock()
+	rep, err := s.Prune(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rep.HoursReduced != 0 || rep.EpisodesReduced != 0 || rep.Overdue != 0 || rep.OverdueStarted || rep.OldestOverdue != 0 {
+		t.Fatalf("report %+v", rep)
+	}
+	if n := count(t, s, `SELECT COUNT(*) FROM fwlog_job_state`); n != 0 {
+		t.Fatalf("overdue state written: %d", n)
+	}
+}
+
 // TestOldestOverdueCountsEpisodes: an overdue threat episode alone sets
 // OldestOverdue.
 func TestOldestOverdueCountsEpisodes(t *testing.T) {
@@ -875,7 +901,7 @@ func TestOldestOverdueCountsEpisodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.set(now)
-	rep, err := s.finishPrune(ctx, PruneReport{})
+	rep, err := s.finishPrune(ctx, now, PruneReport{})
 	if err != nil || rep.Overdue != 1 || rep.OldestOverdue != 3*24*time.Hour {
 		t.Fatalf("report %+v %v", rep, err)
 	}
@@ -884,7 +910,7 @@ func TestOldestOverdueCountsEpisodes(t *testing.T) {
 	if _, err := s.db.Exec(`INSERT INTO fwlog_threat_episodes VALUES (2, ?, ?, 1, ?, ?, 0)`, intA, "8.8.8.0/24", exp.Unix(), exp.Unix()); err != nil {
 		t.Fatal(err)
 	}
-	rep, err = s.finishPrune(ctx, PruneReport{})
+	rep, err = s.finishPrune(ctx, now, PruneReport{})
 	if err != nil || rep.Overdue != 2 || rep.OldestOverdue != 5*24*time.Hour {
 		t.Fatalf("report %+v %v", rep, err)
 	}

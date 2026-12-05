@@ -72,7 +72,7 @@ func (s *Store) Prune(ctx context.Context) (PruneReport, error) {
 		return rep, err
 	}
 	if !done {
-		return s.finishPrune(ctx, rep)
+		return s.finishPrune(ctx, start, rep)
 	}
 	done, err = s.reduceHours(ctx, c, start, &rep, over)
 	if err != nil {
@@ -83,7 +83,7 @@ func (s *Store) Prune(ctx context.Context) (PruneReport, error) {
 			return rep, err
 		}
 	}
-	return s.finishPrune(ctx, rep)
+	return s.finishPrune(ctx, start, rep)
 }
 
 // pruneExpired deletes everything past Retention at now, in batches. It
@@ -319,10 +319,11 @@ func (s *Store) reduceEpisodes(ctx context.Context, c classifier, now time.Time,
 	}
 }
 
-// finishPrune counts what is still past a deadline and keeps the overdue
-// episode state, so the caller audits an overdue episode once.
-func (s *Store) finishPrune(ctx context.Context, rep PruneReport) (PruneReport, error) {
-	now := s.now()
+// finishPrune counts what is still past a deadline at now, the start time
+// the run's deletion and reduction used, and keeps the overdue episode
+// state, so the caller audits an overdue episode once. A deadline that
+// passes while the run is in progress is the next run's work, not overdue.
+func (s *Store) finishPrune(ctx context.Context, now time.Time, rep PruneReport) (PruneReport, error) {
 	expiredCut := now.Add(-Retention).Unix()
 	reduceCut := now.Add(-FullAddressAge).Unix()
 	var n1, n2, n3 int
