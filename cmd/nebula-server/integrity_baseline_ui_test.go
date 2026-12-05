@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
@@ -27,8 +28,10 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executorclient"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/fimbaseline"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/fimscan"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/fimstore"
 	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/auth"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui"
 )
 
 // The baseline approval page over real HTTP (ADR 0015 D7, IG-06;
@@ -440,6 +443,86 @@ func TestBaselineUINonAdminIsRefusedOverHTTP(t *testing.T) {
 	}
 	if n := len(f.seen()); n != 0 {
 		t.Fatalf("a non-admin request reached the executor (%d calls)", n)
+	}
+}
+
+// TestBaselineUIWithoutServerListOverHTTP: without a pre-seeded list (as
+// in production after an initial or CLI approval, which the server does
+// not learn of; designfragen #12) the page says that the server holds no
+// approved list, offers no approve button, and an approval is refused
+// before it reaches the executor; the server stores nothing.
+func TestBaselineUIWithoutServerListOverHTTP(t *testing.T) {
+	resp := approvableProposal(t, "/etc/nos-ui-test")
+	f := &baselineUIFake{resp: resp}
+	rig := newBaselineUIRig(t, baselineUILazy(t, f))
+
+	code, body := rig.do(t, http.MethodGet, "/integrity", "", "")
+	if code != http.StatusOK || !strings.Contains(body, "server holds no approved list") {
+		t.Fatalf("overview: %d, no-list state shown %v", code, strings.Contains(body, "server holds no approved list"))
+	}
+	code, body = rig.propose(t, "/etc/nos-ui-test")
+	if code != http.StatusSeeOther || !strings.Contains(body, resp.GetProposal().GetProposalDigest()) {
+		t.Fatalf("propose: %d", code)
+	}
+	if strings.Contains(body, `id="baseline-approve"`) || !strings.Contains(body, `id="baseline-no-server-list"`) || !strings.Contains(body, "designfragen #12") {
+		t.Fatal("without a server list the page must say so and offer no approve button")
+	}
+	code, body = rig.do(t, http.MethodPost, "/integrity/host/"+fimHost+"/approve", "application/json", assertionBody)
+	if code != http.StatusConflict || !strings.Contains(body, "holds no approved list") || strings.Contains(body, "record_error") {
+		t.Fatalf("approve: %d %s", code, body)
+	}
+	for _, m := range f.seen() {
+		if _, ok := m.(*pb.CommitBaselineProposalRequest); ok {
+			t.Fatal("an approval without a server list reached the executor")
+		}
+	}
+	if rows := storedRows(t, rig.sync.db); len(rows) != 0 {
+		t.Fatalf("the server stored %d entries without an approval", len(rows))
+	}
+	id, err := rig.sync.hostRow(testContext(t), fimHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rig.sync.store.GetApproved(testContext(t), id); !errors.Is(err, fimstore.ErrNoBaseline) {
+		t.Fatalf("approved list after a refused approval: %v, want none", err)
+	}
+	onlyNames(t, f.seen(), resp.GetProposal().GetProposalDigest())
+}
+
+// TestBaselineRecordSurvivesCancelledRequest: the executor has committed
+// and the browser request is aborted (its context cancelled) before the
+// server recorded the list; the list is still stored, on a context of its
+// own.
+func TestBaselineRecordSurvivesCancelledRequest(t *testing.T) {
+	resp := approvableProposal(t, "/etc/nos-ui-test")
+	f := &baselineUIFake{resp: resp}
+	rig := newBaselineUIRig(t, baselineUILazy(t, f))
+	storeEmptyLists(t, rig.sync, fimHost)
+
+	ctx, cancel := context.WithCancel(testContext(t))
+	cancel()
+	if err := rig.sync.approvedThroughPage(ctx, fimHost, resp.GetProposal()); err != nil {
+		t.Fatalf("record after the request was cancelled: %v", err)
+	}
+	id, err := rig.sync.hostRow(testContext(t), fimHost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := rig.sync.store.GetApproved(testContext(t), id)
+	if err != nil || a.Digest.String() != resp.GetProposal().GetProposalDigest() {
+		t.Fatalf("stored approved list %v %v, want digest %s", a.Digest, err, resp.GetProposal().GetProposalDigest())
+	}
+}
+
+// TestBaselineRecordWithoutServerListIsNamed: recording a difference
+// proposal without a stored list answers ui.ErrIntegrityNoServerList, so
+// the page names that state instead of a record error.
+func TestBaselineRecordWithoutServerListIsNamed(t *testing.T) {
+	resp := approvableProposal(t, "/etc/nos-ui-test")
+	rig := newBaselineUIRig(t, baselineUILazy(t, &baselineUIFake{resp: resp}))
+	err := rig.sync.approvedThroughPage(testContext(t), fimHost, resp.GetProposal())
+	if !errors.Is(err, ui.ErrIntegrityNoServerList) {
+		t.Fatalf("record without a server list: %v, want ui.ErrIntegrityNoServerList", err)
 	}
 }
 
