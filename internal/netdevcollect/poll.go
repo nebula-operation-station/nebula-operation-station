@@ -176,6 +176,12 @@ type Poller struct {
 	// MaxConcurrentDevices bounds devices read at once (default
 	// DefaultMaxConcurrentDevices).
 	MaxConcurrentDevices int
+	// Logs enables the hourly firewall log reads (fwlog_poll.go) of PAN-OS
+	// devices with a log key; nil reads no logs. It is normally the same
+	// executor client as Client.
+	Logs FWLogClient
+	// LogReadTimeout bounds one log read (default FWLogReadTimeout).
+	LogReadTimeout time.Duration
 
 	// metaMu guards the metadata state below. metaWritten maps each device
 	// to the time the spool last accepted a metadata record for it; a device
@@ -189,6 +195,8 @@ type Poller struct {
 
 	mu    sync.Mutex
 	sched map[schedKey]*schedState
+	// logSched holds the firewall log schedule per device and log read.
+	logSched map[schedKey]*logState
 	// absent records since when a device with schedule state has been
 	// missing from the device list.
 	absent map[string]time.Time
@@ -294,7 +302,11 @@ func (p *Poller) Cycle(ctx context.Context) (CycleReport, error) {
 	if err := ctx.Err(); err != nil {
 		return CycleReport{}, err
 	}
-	infos, err := p.Client.ListNetDeviceInfos(ctx)
+	// The executor client's per-call timeout covers the long log reads;
+	// the device list keeps the short bound of an ordinary read.
+	lctx, cancel := context.WithTimeout(ctx, DefaultReadTimeout)
+	infos, err := p.Client.ListNetDeviceInfos(lctx)
+	cancel()
 	if err != nil {
 		return CycleReport{}, fmt.Errorf("netdevcollect: list devices: %w", err)
 	}
@@ -326,7 +338,11 @@ func (p *Poller) Cycle(ctx context.Context) (CycleReport, error) {
 			rep.Skipped++
 			continue
 		}
-		due := p.dueReads(dev, now)
+		var due []readJob
+		for _, r := range p.dueReads(dev, now) {
+			due = append(due, readJob{read: r})
+		}
+		due = append(due, p.dueLogReads(info, dev, now)...)
 		if len(due) == 0 {
 			continue
 		}
@@ -549,6 +565,12 @@ func (p *Poller) prune(listed map[string]bool, now time.Time) {
 			}
 		}
 	}
+	// A log schedule lives as long as its device's read schedule.
+	for k := range p.logSched {
+		if _, waiting := p.absent[k.device]; !listed[k.device] && !waiting {
+			delete(p.logSched, k)
+		}
+	}
 	for id, slot := range p.slots {
 		if !listed[id] && slot.TryLock() {
 			delete(p.slots, id)
@@ -558,8 +580,9 @@ func (p *Poller) prune(listed map[string]bool, now time.Time) {
 }
 
 // runDevice reads one device's due reads one after another while holding
-// the device slot. After ctx is done it starts no further read.
-func (p *Poller) runDevice(ctx context.Context, slot *sync.Mutex, dev device, reads []pb.NetDeviceRead) {
+// the device slot, so a device never has two requests in flight. After ctx
+// is done it starts no further read.
+func (p *Poller) runDevice(ctx context.Context, slot *sync.Mutex, dev device, jobs []readJob) {
 	defer p.wg.Done()
 	defer slot.Unlock()
 	select {
@@ -568,11 +591,15 @@ func (p *Poller) runDevice(ctx context.Context, slot *sync.Mutex, dev device, re
 		return
 	}
 	defer func() { <-p.sem }()
-	for _, r := range reads {
+	for _, j := range jobs {
 		if ctx.Err() != nil {
 			return
 		}
-		p.readOne(ctx, dev, r)
+		if j.hour.IsZero() {
+			p.readOne(ctx, dev, j.read)
+		} else {
+			p.readLog(ctx, dev, j)
+		}
 	}
 }
 

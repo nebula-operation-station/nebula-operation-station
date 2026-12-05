@@ -93,6 +93,8 @@ var readLimits = map[string]int{
 	ReadPANOSNATRules:      netdevcontract.MaxPANOSResponseBytes,
 	ReadPANOSRuleHitCounts: netdevcontract.MaxPANOSResponseBytes,
 	ReadDeviceMetadata:     MaxDeviceMetadataBytes,
+	ReadPANOSLogTraffic:    MaxFWLogSpoolBytes,
+	ReadPANOSLogThreat:     MaxFWLogSpoolBytes,
 }
 
 // ReadLimit returns the payload byte limit of a read and false for a name
