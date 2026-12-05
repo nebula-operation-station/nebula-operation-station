@@ -221,7 +221,11 @@ func TestIngestRejections(t *testing.T) {
 		{"older than retention", trafficHour(now.Add(-31 * 24 * time.Hour)), now, ErrHourTooOld},
 		{"hour not ended", trafficHour(now.Truncate(time.Hour)), now, ErrHourInFuture},
 		{"not an hour start", trafficHour(now.Add(-90 * time.Minute)), now, ErrInvalidHour},
-		{"bad device", func() netdevcontract.FWLogHour { h := trafficHour(now.Add(-2 * time.Hour)); h.DeviceID = "FW 1"; return h }(), now, ErrInvalidHour},
+		{"bad device", func() netdevcontract.FWLogHour {
+			h := trafficHour(now.Add(-2 * time.Hour))
+			h.DeviceID = "FW 1"
+			return h
+		}(), now, ErrInvalidHour},
 		{"no collection time", trafficHour(now.Add(-2 * time.Hour)), time.Time{}, ErrInvalidHour},
 		{"threat in traffic hour", func() netdevcontract.FWLogHour {
 			h := trafficHour(now.Add(-2 * time.Hour))
