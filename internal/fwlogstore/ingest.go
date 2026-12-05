@@ -40,6 +40,7 @@ const (
 // ThreatAlert is one netsec.threat_critical episode that opened in an
 // ingest. It carries the internal address only so the caller can look up a
 // managed-host or IPAM label; the external address is never part of it.
+// Internal is the zero Addr when both ends of the match are external.
 type ThreatAlert struct {
 	DeviceID     string
 	Hour         time.Time
@@ -310,7 +311,9 @@ func notifiesCritical(a netdevcontract.FWThreatAggregate) bool {
 
 // threatEpisodes opens or extends the dedupe episodes of the critical
 // matches of an unreduced threat hour, inside the ingest transaction. An
-// episode is keyed (threat ID, internal address, external address); it is
+// episode is keyed (threat ID, internal address, external address); when
+// both ends are external (or both internal) the source is in the
+// internal_addr column, and reduceEpisodes classifies both columns. It is
 // extended by a match within EpisodeGap of its range and a match after it
 // ended opens a new episode, which notifies. At MaxThreatEpisodes no row is
 // created and the match is counted in res.EpisodesCapped.
@@ -370,10 +373,17 @@ func (s *Store) threatEpisodes(ctx context.Context, tx *sql.Tx, c classifier, h 
 			// key that was already notified: no new message, no change.
 		}
 		if open {
+			// Both ends external: the internal_addr column holds an external
+			// address (reduced by the job like any other), and the alert
+			// gets no internal address at all.
+			alertAddr := internal
+			if c.external(internal) {
+				alertAddr = netip.Addr{}
+			}
 			res.Alerts = append(res.Alerts, ThreatAlert{
 				DeviceID: h.DeviceID, Hour: h.Hour, ThreatID: a.ThreatID, ThreatName: firstValue(a.ThreatNames),
 				Severity: "critical", Action: a.Action, Direction: firstOf(a.Directions),
-				Internal: internal, InternalZone: firstValue(zone),
+				Internal: alertAddr, InternalZone: firstValue(zone),
 			})
 		}
 	}

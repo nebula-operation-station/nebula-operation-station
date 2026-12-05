@@ -591,7 +591,10 @@ func TestEpisodeReductionMergesEndedEpisodes(t *testing.T) {
 }
 
 func TestStatusShowsGapsAndIncompleteHours(t *testing.T) {
-	c := &clock{t: base.Add(10 * time.Hour)}
+	// At 05:00 no hour after the newest stored one (04:00) is due yet, so
+	// only the gaps between stored hours count; trailing gaps are in
+	// TestStatusCountsTrailingGapAsMissing.
+	c := &clock{t: base.Add(5 * time.Hour)}
 	s := openTest(t, c)
 	ctx := context.Background()
 	mustIngest(t, s, trafficHour(base), base.Add(time.Hour))
@@ -703,5 +706,186 @@ func TestFWLogDBIsNotInAnyBackup(t *testing.T) {
 		if backup.ValidPath(p) {
 			t.Fatalf("backup accepts %s", p)
 		}
+	}
+}
+
+// TestExternalToExternalEpisodeIsReducedAfterSevenDays: when both ends of a
+// critical match are external, the address in the internal_addr column is
+// external too. It is classified by the same rule as every other address
+// and reduced after FullAddressAge; before that both stay full. The alert
+// carries no internal address.
+func TestExternalToExternalEpisodeIsReducedAfterSevenDays(t *testing.T) {
+	c := &clock{t: base.Add(2 * time.Hour)}
+	s := openTest(t, c)
+	ctx := context.Background()
+	res := mustIngest(t, s, threatHour(base, threat(extA, ext6, 7, "alert", "critical", base)), base.Add(time.Hour))
+	if len(res.Alerts) != 1 {
+		t.Fatalf("alerts %+v", res.Alerts)
+	}
+	if a := res.Alerts[0]; a.Internal.IsValid() {
+		t.Fatalf("alert carries an external address as internal: %+v", a)
+	}
+	// Before 7 days: both full.
+	c.set(base.Add(FullAddressAge - time.Second))
+	if rep, err := s.Prune(ctx); err != nil || rep.EpisodesReduced != 0 {
+		t.Fatalf("early prune %+v %v", rep, err)
+	}
+	var in, ex string
+	if err := s.db.QueryRow(`SELECT internal_addr, external_addr FROM fwlog_threat_episodes`).Scan(&in, &ex); err != nil {
+		t.Fatal(err)
+	}
+	if in != extA || ex != ext6 {
+		t.Fatalf("before 7 days: %q %q", in, ex)
+	}
+	// After 7 days: both reduced, in whichever column they are.
+	c.set(base.Add(FullAddressAge))
+	rep, err := s.Prune(ctx)
+	if err != nil || rep.EpisodesReduced != 1 || rep.Overdue != 0 {
+		t.Fatalf("prune %+v %v", rep, err)
+	}
+	if err := s.db.QueryRow(`SELECT internal_addr, external_addr FROM fwlog_threat_episodes WHERE reduced = 1`).Scan(&in, &ex); err != nil {
+		t.Fatal(err)
+	}
+	if in != "8.8.8.0/24" || ex != "2a00:1450:4001::/48" {
+		t.Fatalf("after 7 days: %q %q", in, ex)
+	}
+	text := dbText(t, s)
+	for _, full := range []string{extA, ext6} {
+		if strings.Contains(text, full) {
+			t.Fatalf("full external address %s left:\n%s", full, text)
+		}
+	}
+}
+
+// TestEpisodeReductionKeepsInternalAddressFull: an internal address in
+// either column stays full after FullAddressAge.
+func TestEpisodeReductionKeepsInternalAddressFull(t *testing.T) {
+	c := &clock{t: base.Add(2 * time.Hour)}
+	s := openTest(t, c)
+	mustIngest(t, s, threatHour(base, threat(intA, "10.0.0.5", 8, "alert", "critical", base)), base.Add(time.Hour))
+	c.set(base.Add(FullAddressAge))
+	if _, err := s.Prune(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	var in, ex string
+	if err := s.db.QueryRow(`SELECT internal_addr, external_addr FROM fwlog_threat_episodes WHERE reduced = 1`).Scan(&in, &ex); err != nil {
+		t.Fatal(err)
+	}
+	if in != intA || ex != "10.0.0.5" {
+		t.Fatalf("internal addresses changed: %q %q", in, ex)
+	}
+}
+
+// TestStatusCountsTrailingGapAsMissing: hours after the newest stored hour
+// up to the last completed UTC hour are missing (collector stopped, behind
+// or without its log key); only an hour that ended less than PendingGrace
+// ago is still pending.
+func TestStatusCountsTrailingGapAsMissing(t *testing.T) {
+	c := &clock{t: base.Add(2 * time.Hour)}
+	s := openTest(t, c)
+	ctx := context.Background()
+	mustIngest(t, s, trafficHour(base), base.Add(time.Hour))
+	mustIngest(t, s, trafficHour(base.Add(time.Hour)), base.Add(2*time.Hour))
+	for _, tc := range []struct {
+		now     time.Time
+		missing int
+	}{
+		// Hour 1 just ended: nothing missing.
+		{base.Add(2 * time.Hour), 0},
+		// Hour 2 ended less than PendingGrace ago: pending, not missing.
+		{base.Add(3*time.Hour + PendingGrace - time.Second), 0},
+		{base.Add(3*time.Hour + PendingGrace), 1},
+		// Collector stopped: hours 2..8 missing at 10:00 (9 is pending).
+		{base.Add(10 * time.Hour), 7},
+	} {
+		c.set(tc.now)
+		st, err := s.Status(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(st.Sources) != 1 || st.Sources[0].Missing != tc.missing || st.Missing != tc.missing || st.Sources[0].Stored != 2 {
+			t.Fatalf("at %s: %+v", tc.now, st)
+		}
+	}
+}
+
+// TestStatusCountsCatchUpSkipAsMissing: hours the collector skipped
+// (FWLogMaxCatchUp, a restart) are missing whether they lie between stored
+// hours or after the last one; the count is bounded by Retention.
+func TestStatusCountsCatchUpSkipAsMissing(t *testing.T) {
+	c := &clock{t: base.Add(3 * time.Hour)}
+	s := openTest(t, c)
+	ctx := context.Background()
+	for i := range 3 {
+		h := base.Add(time.Duration(i) * time.Hour)
+		mustIngest(t, s, trafficHour(h), h.Add(time.Hour))
+	}
+	// The collector fell behind and jumped to hour 60.
+	h60 := base.Add(60 * time.Hour)
+	c.set(h60.Add(time.Hour))
+	mustIngest(t, s, trafficHour(h60), h60.Add(time.Hour))
+	// At 63:00 hours 3..59 and 61 are missing; 62 is pending.
+	c.set(base.Add(63 * time.Hour))
+	st, err := s.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if st.Missing != 57+1 || st.Sources[0].Stored != 4 {
+		t.Fatalf("status %+v", st)
+	}
+	// Long after: the window starts at the oldest stored hour inside
+	// Retention, so hours past Retention never count.
+	now := base.Add(Retention + 2*time.Hour)
+	c.set(now)
+	st, err = s.Status(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastDue := now.Add(-PendingGrace).Truncate(time.Hour).Add(-time.Hour)
+	want := int(lastDue.Sub(h60) / time.Hour)
+	if len(st.Sources) != 1 || st.Sources[0].Stored != 1 || st.Missing != want {
+		t.Fatalf("status %+v, want %d missing", st, want)
+	}
+}
+
+// TestHourRowsRecordMatchesRows: the hour record and its rows come from
+// one read transaction, so the row count matches the rows returned.
+func TestHourRowsRecordMatchesRows(t *testing.T) {
+	c := &clock{t: base.Add(2 * time.Hour)}
+	s := openTest(t, c)
+	ctx := context.Background()
+	mustIngest(t, s, trafficHour(base, traffic(intA, extA, 1, base), traffic(intA, extB, 1, base)), base.Add(time.Hour))
+	mustIngest(t, s, trafficHour(base, traffic(intA, extA, 1, base)), base.Add(time.Hour+time.Minute))
+	info, rows, ok, err := s.HourRows(ctx, device, netdevcontract.FWLogTraffic, base)
+	if err != nil || !ok || info.Rows != len(rows) || len(rows) != 1 {
+		t.Fatalf("info %+v rows %+v ok %v err %v", info, rows, ok, err)
+	}
+}
+
+// TestOldestOverdueCountsEpisodes: an overdue threat episode alone sets
+// OldestOverdue.
+func TestOldestOverdueCountsEpisodes(t *testing.T) {
+	c := &clock{t: base.Add(2 * time.Hour)}
+	s := openTest(t, c)
+	ctx := context.Background()
+	now := base.Add(20 * 24 * time.Hour)
+	// An unreduced episode 3 days past FullAddressAge and no hour record.
+	last := now.Add(-FullAddressAge - 3*24*time.Hour)
+	if _, err := s.db.Exec(`INSERT INTO fwlog_threat_episodes VALUES (1, ?, ?, 0, ?, ?, 0)`, intA, extA, last.Unix(), last.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	c.set(now)
+	rep, err := s.finishPrune(ctx, PruneReport{})
+	if err != nil || rep.Overdue != 1 || rep.OldestOverdue != 3*24*time.Hour {
+		t.Fatalf("report %+v %v", rep, err)
+	}
+	// An expired episode: overdue since its last hour plus Retention.
+	exp := now.Add(-Retention - 5*24*time.Hour)
+	if _, err := s.db.Exec(`INSERT INTO fwlog_threat_episodes VALUES (2, ?, ?, 1, ?, ?, 0)`, intA, "8.8.8.0/24", exp.Unix(), exp.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	rep, err = s.finishPrune(ctx, PruneReport{})
+	if err != nil || rep.Overdue != 2 || rep.OldestOverdue != 5*24*time.Hour {
+		t.Fatalf("report %+v %v", rep, err)
 	}
 }

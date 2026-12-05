@@ -249,7 +249,7 @@ func reduceHour(ctx context.Context, tx *sql.Tx, c classifier, t netdevcontract.
 	return 0, 0, fmt.Errorf("fwlogstore: unknown log type")
 }
 
-// reduceEpisodes reduces the external address of every unreduced episode
+// reduceEpisodes reduces the external addresses of every unreduced episode
 // whose last hour is FullAddressAge old (an ended episode, since EpisodeGap
 // is shorter) and merges it into a reduced row of the same key: earliest
 // first hour, latest last hour and latest notification time. At most
@@ -283,6 +283,11 @@ func (s *Store) reduceEpisodes(ctx context.Context, c classifier, now time.Time,
 				return fmt.Errorf("fwlogstore: load episodes: %w", err)
 			}
 			for _, e := range eps {
+				// Both columns are classified by the same rule as every
+				// other address: an external address is reduced whichever
+				// column it is in (both ends of a match can be external),
+				// an internal one stays full.
+				redInt := c.reduceStored(storedAddr{text: e.internal})
 				red := c.reduceStored(storedAddr{text: e.external})
 				if _, err := tx.ExecContext(ctx, `DELETE FROM fwlog_threat_episodes
 					WHERE threat_id = ? AND internal_addr = ? AND external_addr = ? AND reduced = 0`,
@@ -294,7 +299,7 @@ func (s *Store) reduceEpisodes(ctx context.Context, c classifier, now time.Time,
 					ON CONFLICT (threat_id, internal_addr, external_addr, reduced) DO UPDATE SET
 					first_hour = MIN(first_hour, excluded.first_hour), last_hour = MAX(last_hour, excluded.last_hour),
 					last_notified = MAX(last_notified, excluded.last_notified)`,
-					e.threat, e.internal, red.text, e.first, e.last, e.notified); err != nil {
+					e.threat, redInt.text, red.text, e.first, e.last, e.notified); err != nil {
 					return fmt.Errorf("fwlogstore: merge episode: %w", err)
 				}
 			}
@@ -330,16 +335,24 @@ func (s *Store) finishPrune(ctx context.Context, rep PruneReport) (PruneReport, 
 		reduceCut, expiredCut).Scan(&n2, &oldestReduce); err != nil {
 		return rep, fmt.Errorf("fwlogstore: count overdue: %w", err)
 	}
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM fwlog_threat_episodes
-		WHERE last_hour <= ? OR (reduced = 0 AND last_hour <= ?)`, expiredCut, reduceCut).Scan(&n3); err != nil {
+	// Episodes are overdue for deletion after Retention and, unreduced, for
+	// reduction after FullAddressAge; both count towards OldestOverdue.
+	var epExpired, epReduce sql.NullInt64
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*),
+		MIN(CASE WHEN last_hour <= ? THEN last_hour END),
+		MIN(CASE WHEN reduced = 0 AND last_hour <= ? AND last_hour > ? THEN last_hour END)
+		FROM fwlog_threat_episodes WHERE last_hour <= ? OR (reduced = 0 AND last_hour <= ?)`,
+		expiredCut, reduceCut, expiredCut, expiredCut, reduceCut).Scan(&n3, &epExpired, &epReduce); err != nil {
 		return rep, fmt.Errorf("fwlogstore: count overdue: %w", err)
 	}
 	rep.Overdue = n1 + n2 + n3
-	if oldestExpired.Valid {
-		rep.OldestOverdue = max(rep.OldestOverdue, now.Sub(time.Unix(oldestExpired.Int64, 0).Add(Retention)))
-	}
-	if oldestReduce.Valid {
-		rep.OldestOverdue = max(rep.OldestOverdue, now.Sub(time.Unix(oldestReduce.Int64, 0).Add(FullAddressAge)))
+	for _, o := range []struct {
+		hour sql.NullInt64
+		age  time.Duration
+	}{{oldestExpired, Retention}, {oldestReduce, FullAddressAge}, {epExpired, Retention}, {epReduce, FullAddressAge}} {
+		if o.hour.Valid {
+			rep.OldestOverdue = max(rep.OldestOverdue, now.Sub(time.Unix(o.hour.Int64, 0).Add(o.age)))
+		}
 	}
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		if rep.Overdue == 0 {

@@ -27,9 +27,12 @@ type SourceStatus struct {
 	Stored int
 	// Incomplete counts the stored incomplete hours inside the window.
 	Incomplete int
-	// Missing counts the hours between the oldest stored hour inside the
-	// window and LastHour that have no record: gaps are visible, never
-	// silent.
+	// Missing counts the hours from the oldest stored hour inside the
+	// window up to the last completed UTC hour that have no record: gaps
+	// between stored hours and hours after LastHour (collector stopped,
+	// behind, skipped by its catch-up limit, log key gone) are visible,
+	// never silent. Only an hour that ended less than PendingGrace ago is
+	// pending rather than missing.
 	Missing int
 }
 
@@ -45,11 +48,20 @@ type Status struct {
 	OverdueSince time.Time
 }
 
+// PendingGrace is how long after its end an hour still counts as pending
+// rather than missing: the collector reads an hour 10 to 20 minutes after
+// it ends (netdevcollect FWLogReadDelay plus FWLogReadJitter), and the
+// server imports the spool every 30 seconds.
+const PendingGrace = time.Hour
+
 // Status returns the collection state per device and log type. Hours past
 // Retention are not counted, also when the pruning has not removed them.
 func (s *Store) Status(ctx context.Context) (Status, error) {
 	now := s.now()
 	cut := now.Add(-Retention).Unix()
+	// lastDue is the start of the newest hour that ended at least
+	// PendingGrace ago: every hour up to it must have a record by now.
+	lastDue := now.Add(-PendingGrace).UTC().Truncate(time.Hour).Add(-time.Hour).Unix()
 	rows, err := s.db.QueryContext(ctx, `SELECT device_id, log_type, MIN(hour), MAX(hour), COUNT(*),
 		SUM(state = 'incomplete'), MAX(CASE WHEN state = 'complete' THEN hour END)
 		FROM fwlog_hours WHERE hour > ? GROUP BY device_id, log_type ORDER BY device_id, log_type`, cut)
@@ -71,7 +83,7 @@ func (s *Store) Status(ctx context.Context) (Status, error) {
 		if lastComplete.Valid {
 			src.LastComplete = time.Unix(lastComplete.Int64, 0).UTC()
 		}
-		span := int((maxHour-minHour)/3600) + 1
+		span := int((max(maxHour, lastDue)-minHour)/3600) + 1
 		src.Missing = max(span-src.Stored, 0)
 		st.Sources = append(st.Sources, src)
 		if src.LastHour.After(st.LastHour) {
@@ -134,11 +146,25 @@ func (s *Store) HourRows(ctx context.Context, deviceID string, t netdevcontract.
 	if t != netdevcontract.FWLogTraffic && t != netdevcontract.FWLogThreat {
 		return HourInfo{}, nil, false, fmt.Errorf("fwlogstore: unknown log type")
 	}
+	ipam, err := s.internalPrefixes(ctx)
+	if err != nil {
+		return HourInfo{}, nil, false, err
+	}
+	c := classifier{ipam: ipam}
+	due := reduceDue(hour, now)
+	// The hour record and its rows are read in one transaction, so a
+	// concurrent re-read of the hour never mixes its record with the rows
+	// of another read.
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return HourInfo{}, nil, false, fmt.Errorf("fwlogstore: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
 	var info HourInfo
 	var reasons string
 	var collected int64
 	var reduced int
-	err := s.db.QueryRowContext(ctx, `SELECT state, reasons, dropped_keys, invalid_records, pages_read, records_read,
+	err = tx.QueryRowContext(ctx, `SELECT state, reasons, dropped_keys, invalid_records, pages_read, records_read,
 		row_count, observed_at, reduced FROM fwlog_hours WHERE device_id = ? AND log_type = ? AND hour = ?`,
 		deviceID, string(t), hour.Unix()).Scan(&info.State, &reasons, &info.DroppedKeys, &info.InvalidRecords,
 		&info.PagesRead, &info.RecordsRead, &info.Rows, &collected, &reduced)
@@ -151,17 +177,6 @@ func (s *Store) HourRows(ctx context.Context, deviceID string, t netdevcontract.
 	info.Reasons = splitSet(reasons)
 	info.CollectedAt = time.Unix(0, collected).UTC()
 	info.ReducedAtIngest = reduced == 1
-	ipam, err := s.internalPrefixes(ctx)
-	if err != nil {
-		return HourInfo{}, nil, false, err
-	}
-	c := classifier{ipam: ipam}
-	due := reduceDue(hour, now)
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return HourInfo{}, nil, false, fmt.Errorf("fwlogstore: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
 	var out []Aggregate
 	if t == netdevcontract.FWLogTraffic {
 		rows, err := loadTraffic(ctx, tx, deviceID, hour.Unix())
