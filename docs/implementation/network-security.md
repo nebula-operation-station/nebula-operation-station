@@ -267,6 +267,35 @@ Open (outside NS-13's paths):
 - The log key setting (NS-12 open item) is still needed before any read
   succeeds.
 
+## Budget end of a log hour (spec revision v34-04-01, 2026-12-05)
+
+Decided (maintainer, designfragen #13 option B; spec 07 v31-07-01, spec 09
+v31-09-01): a budget that ends before the last page marks the hour
+`incomplete` with its own reason `budget_exhausted` (previously
+`job_failed`); a timed-out or failed job stays `job_failed`; the collector
+never re-reads a `budget_exhausted` hour automatically, only on an admin's
+request; the reason is shown like every other reason.
+
+Open (implementation follow-up; previously the open point of ns12gf1, which
+made a used-up lease budget end the hour with `job_failed` instead of
+failing the call):
+
+- **Reason value.** `netdevcontract.FWLogReasonBudgetExhausted`, the
+  `NetDevFWLogReason` enum in `proto/` (protected) and the executor's
+  budget end in `internal/executor/netdev_log.go` (protected; today
+  `FWLogReasonJobFailed` on `ErrBudget`); the store's reason set and the
+  spec 03 `fwlog_hours` row (spec 03 is outside this revision's paths and
+  still lists five reasons).
+- **No automatic re-read.** The collector (`internal/netdevcollect/fwlog_poll.go`)
+  retries only failed calls and spools an incomplete hour as is, so it does
+  not re-read such an hour today; a test must keep it so.
+- **Display.** Status line, log view, Firewall layer, advisor evidence and
+  the admin guide's reason list name `budget_exhausted`.
+- **Admin request** and the line between `budget_exhausted` and
+  `job_failed` for the poll count and wall-clock budget: open questions to
+  the maintainer in spec 07 v31-07-01; nothing is built before they are
+  decided.
+
 ## Follow-up items (not phase 1, no ticket)
 
 - **NetBird VPS auth-failure logs (open).** Fail2Ban and Caddy
