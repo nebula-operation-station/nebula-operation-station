@@ -8,12 +8,16 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/user"
@@ -23,7 +27,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/descope/virtualwebauthn"
 	"golang.org/x/crypto/ssh"
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/canonical"
@@ -38,6 +44,7 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/permit"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/riskpolicy"
 	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/serverdb"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/vault"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/auth"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/webauthnreg"
@@ -48,11 +55,22 @@ import (
 // server role, and a way to stop that socket while the server keeps
 // running. The executor is the one the server would talk to in production:
 // same policy, same gRPC server, no fake in between.
+// The executor's relying party for security keys. Keys the test enrolls are
+// virtual authenticators for this RP ID and origin.
+const (
+	integrityRPID   = "integrity.test"
+	integrityOrigin = "https://integrity.test"
+)
+
+// integrityRP is the relying party a virtual security key signs for.
+var integrityRP = virtualwebauthn.RelyingParty{Name: "Nebula", ID: integrityRPID, Origin: integrityOrigin}
+
 type integrityE2ERig struct {
 	dir      string // the executor's data directory (keys/ is its keyring)
 	db       *executordb.DB
 	verifier *webauthnverify.Verifier
-	svc      *executor.Service // in-process: what the executor-local admin does
+	reg      *webauthnreg.Registrar // enrolls security keys (admin registration)
+	svc      *executor.Service      // in-process: what the executor-local admin does
 	sock     string
 	stop     func()
 }
@@ -77,8 +95,7 @@ func newIntegrityE2ERig(t *testing.T) *integrityE2ERig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	const rpID = "integrity.test"
-	origins := []string{"https://integrity.test"}
+	rpID, origins := integrityRPID, []string{integrityOrigin}
 	verifier, err := webauthnverify.New(webauthnverify.Config{RPID: rpID, Origins: origins, Counters: db}, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -124,10 +141,13 @@ func newIntegrityE2ERig(t *testing.T) *integrityE2ERig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	policy := peercred.NewPolicy(map[uint32][]peercred.Role{uint32(os.Getuid()): {peercred.RoleServer}}, executor.MethodRoles())
+	// The test user is both roles: the server's calls (ProposeBaseline,
+	// scans) and the admin's CLI calls (ApproveBaselineCLI, revoke) come
+	// from the same process here.
+	policy := peercred.NewPolicy(map[uint32][]peercred.Role{uint32(os.Getuid()): {peercred.RoleServer, peercred.RoleAdmin}}, executor.MethodRoles())
 	srv := executor.NewGRPCServer(svc, policy, log)
 	go func() { _ = srv.Serve(lis) }()
-	r := &integrityE2ERig{dir: dir, db: db, verifier: verifier, svc: svc, sock: sock, stop: srv.Stop}
+	r := &integrityE2ERig{dir: dir, db: db, verifier: verifier, reg: reg, svc: svc, sock: sock, stop: srv.Stop}
 	t.Cleanup(srv.Stop)
 	return r
 }
@@ -189,7 +209,35 @@ func TestIntegrityStatusShowsExecutorBlockApartAndUnavailableWhenStopped(t *test
 // durable job over SSH, parses the document and keeps every record of it.
 func TestIntegrityFimScanLeaseRunsAsDurableJobAndRetainsRecords(t *testing.T) {
 	r := newIntegrityE2ERig(t)
-	const host = "fim-host-1"
+	sc := newIntegrityScan(t, r, "fim-host-1")
+	sc.proposeApprove(t, "full")
+	got := sc.recordOfTestFile(t)
+	if n := sc.fim.execs.Load(); n < 1 {
+		t.Fatalf("the host ran %d commands, want the scan", n)
+	}
+	if got.Size != int64(len("fim e2e\n")) {
+		t.Fatalf("record of %s: size %d, want the file's %d bytes", sc.hostPath, got.Size, len("fim e2e\n"))
+	}
+}
+
+// integrityScan is the fim.scan setup of one test: a loopback SSH host the
+// executor has pinned and criticality-set, and the server's lease runner
+// (executions.Service) over the real executor socket.
+type integrityScan struct {
+	r        *integrityE2ERig
+	ctx      context.Context
+	host     string
+	hostPath string // the host path of the file whose record is checked
+	fim      *integrityFimHost
+	ops      *executions.Service
+	client   *executorclient.Client
+}
+
+// newIntegrityScan provisions host on the executor and starts the lease
+// runner of the server in this process. The scan root and the test hook
+// NEBULA_FIM_TEST_ROOT are set by integrityScanRoot.
+func newIntegrityScan(t *testing.T, r *integrityE2ERig, host string) *integrityScan {
+	t.Helper()
 	_, hostPath := integrityScanRoot(t)
 	fim, endpoint := r.provisionIntegrityHost(t, host, func(u ssh.PublicKey, hk ssh.Signer) (*integrityFimHost, string) {
 		return startIntegrityFimHost(t, hk, u)
@@ -224,40 +272,51 @@ func TestIntegrityFimScanLeaseRunsAsDurableJobAndRetainsRecords(t *testing.T) {
 		}
 	})
 	ops := executions.New(ctx, lazy, openBaselineServerDB(t), hosts, slog.New(slog.NewTextHandler(opsLogs, nil)))
+	return &integrityScan{r: r, ctx: ctx, host: host, hostPath: hostPath, fim: fim, ops: ops, client: client}
+}
 
-	v, err := ops.ProposeReadGrant(ctx, "alice", executions.ReadGrantRequest{ScopeKind: executions.ScopeAll,
-		Actions: []string{permit.FimScanActionID}, Days: executions.ReadGrantShortDays, FimScanMode: "full"})
+// proposeApprove proposes a read lease for fim.scan (ScopeAll, the mode
+// given) and approves it with the executor's CLI approval. It returns the
+// grant ID.
+func (s *integrityScan) proposeApprove(t *testing.T, mode string) string {
+	t.Helper()
+	v, err := s.ops.ProposeReadGrant(s.ctx, "alice", executions.ReadGrantRequest{ScopeKind: executions.ScopeAll,
+		Actions: []string{permit.FimScanActionID}, Days: executions.ReadGrantShortDays, FimScanMode: mode})
 	if err != nil {
-		t.Fatalf("propose fim.scan lease: %v", err)
+		t.Fatalf("propose fim.scan lease (%s): %v", mode, err)
 	}
-	if _, err := r.svc.ApproveReadGrantCLI(ctx, &pb.ApproveReadGrantCLIRequest{GrantDigest: v.Digest}); err != nil {
-		t.Fatalf("approve lease: %v", err)
+	resp, err := s.r.svc.ApproveReadGrantCLI(s.ctx, &pb.ApproveReadGrantCLIRequest{GrantDigest: v.Digest})
+	if err != nil {
+		t.Fatalf("approve lease (%s): %v", mode, err)
 	}
+	if resp.GetGrant().GetGrantId() == "" {
+		t.Fatalf("approved lease (%s) has no grant ID", mode)
+	}
+	return resp.GetGrant().GetGrantId()
+}
 
-	// Each tick is the lease runner of the server; it starts the scan and
-	// collects the finished durable job on the next tick.
+// recordOfTestFile ticks the server's lease runner and the executor's durable
+// reconcile pass until the executor retains a record of the test file, and
+// returns that record.
+func (s *integrityScan) recordOfTestFile(t *testing.T) executordb.FIMRecord {
+	t.Helper()
 	var got executordb.FIMRecord
 	waitFor(t, "the scan record of the test file", func() bool {
-		ops.RunDueReadGrants(ctx)
-		r.svc.ReconcileOnce(ctx) // the executor's durable reconcile pass
-		_, recs, err := r.db.FIMRetainedRecords(host)
+		s.ops.RunDueReadGrants(s.ctx)
+		s.r.svc.ReconcileOnce(s.ctx) // the executor's durable reconcile pass
+		_, recs, err := s.r.db.FIMRetainedRecords(s.host)
 		if err != nil {
 			return false
 		}
 		for _, rec := range recs {
-			if string(rec.Path) == hostPath {
+			if string(rec.Path) == s.hostPath {
 				got = rec
 				return true
 			}
 		}
 		return false
 	})
-	if n := fim.execs.Load(); n < 1 {
-		t.Fatalf("the host ran %d commands, want the scan", n)
-	}
-	if got.Size != int64(len("fim e2e\n")) {
-		t.Fatalf("record of %s: size %d, want the file's %d bytes", hostPath, got.Size, len("fim e2e\n"))
-	}
+	return got
 }
 
 // integrityFimHost is the loopback SSH host of the scan. It accepts the
@@ -267,6 +326,17 @@ func TestIntegrityFimScanLeaseRunsAsDurableJobAndRetainsRecords(t *testing.T) {
 // sudo re-execution is skipped, and the script runs as the SSH user.
 type integrityFimHost struct {
 	execs atomic.Int32
+	// gated execs wait on release before they run; hold sets it.
+	gated       atomic.Bool
+	release     chan struct{}
+	releaseOnce sync.Once
+}
+
+// hold makes every exec wait, before it runs, until the returned function is
+// called. The function may be called more than once.
+func (h *integrityFimHost) hold() func() {
+	h.gated.Store(true)
+	return func() { h.releaseOnce.Do(func() { close(h.release) }) }
 }
 
 // startIntegrityFimHost listens on 127.0.0.1 and returns its endpoint.
@@ -283,10 +353,11 @@ func startIntegrityFimHost(t *testing.T, hostKey ssh.Signer, user ssh.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &integrityFimHost{}
+	h := &integrityFimHost{release: make(chan struct{})}
 	var mu sync.Mutex
 	var open []net.Conn
 	t.Cleanup(func() {
+		h.releaseOnce.Do(func() { close(h.release) }) // no exec stays parked
 		_ = ln.Close()
 		mu.Lock()
 		for _, c := range open {
@@ -351,7 +422,14 @@ func (h *integrityFimHost) serveSession(ch ssh.Channel, reqs <-chan *ssh.Request
 			continue
 		}
 		h.execs.Add(1)
-		cmd := exec.Command("/bin/sh", "-c", string(r.Payload[4:4+n]))
+		command := string(r.Payload[4 : 4+n])
+		// Held: the reads of a job's result, not its dispatch (the dispatch
+		// returns only after the job is handed over, so it must not wait).
+		// The job runs on the host and stays uncollected until release.
+		if h.gated.Load() && !strings.Contains(command, "setsid") {
+			<-h.release
+		}
+		cmd := exec.Command("/bin/sh", "-c", command)
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = ch, ch, ch.Stderr()
 		if err := cmd.Start(); err != nil {
 			_ = r.Reply(false, nil)
@@ -494,4 +572,382 @@ func integrityPage(t *testing.T, s *netdevServer, token string) (int, string) {
 		t.Fatal(err)
 	}
 	return resp.StatusCode, string(b)
+}
+
+// pendingDigest is the digest of the executor's one pending proposal of the
+// scan host, as the approval CLI reads it.
+func (s *integrityScan) pendingDigest(t *testing.T) string {
+	t.Helper()
+	pl, err := s.client.ListPendingBaselines(s.ctx, &pb.ListPendingBaselinesRequest{HostId: s.host})
+	if err != nil || len(pl.GetProposals()) != 1 {
+		t.Fatalf("pending proposals: %v (%d)", err, len(pl.GetProposals()))
+	}
+	return pl.GetProposals()[0].GetProposalDigest()
+}
+
+// integrityServer is one runServer process of a test. The data directory
+// outlives it, so a later start serves the same server database.
+type integrityServer struct {
+	base    string
+	log     *syncBuffer
+	cancel  context.CancelFunc
+	done    chan error
+	stopped bool
+}
+
+// startIntegrityServer runs runServer on dir with the executor socket of r.
+// A non-empty webhook is the receiver of the server's notifications.
+func startIntegrityServer(t *testing.T, r *integrityE2ERig, dir, webhook string) *integrityServer {
+	t.Helper()
+	me, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listen := freeListenAddr(t)
+	cfg := map[string]any{"public_origin": netdevE2EOrigin, "data_dir": dir, "listen": listen,
+		"executor_socket": r.sock, "executor_user": me.Username}
+	if webhook != "" {
+		cfg["notifications"] = nrNotifications(webhook, "")["notifications"]
+	}
+	path := writeConfig(t, dir, cfg)
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &integrityServer{base: "http://" + listen, log: &syncBuffer{}, cancel: cancel, done: make(chan error, 1)}
+	go func() { s.done <- runServer(ctx, []string{"-config", path}, s.log, vulnHooks{}) }()
+	t.Cleanup(func() { s.stop(t) })
+	waitFor(t, "the server to serve /login", func() bool {
+		resp, err := http.Get(s.base + "/login")
+		if err != nil {
+			return false
+		}
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	})
+	return s
+}
+
+// stop cancels the server and waits until runServer has returned, so its
+// database is closed. Calling it again does nothing.
+func (s *integrityServer) stop(t *testing.T) {
+	t.Helper()
+	if s.stopped {
+		return
+	}
+	s.stopped = true
+	s.cancel()
+	select {
+	case err := <-s.done:
+		if err != nil {
+			t.Errorf("runServer: %v; log: %s", err, s.log.String())
+		}
+	case <-time.After(15 * time.Second):
+		t.Error("runServer did not return after cancel")
+	}
+}
+
+// integrityReq sends one request over loopback HTTP with the session token.
+// A POST carries the server's own origin and a form body. Redirects are not
+// followed.
+func integrityReq(t *testing.T, base, method, path, token, form string) (int, http.Header, string) {
+	t.Helper()
+	var body io.Reader = http.NoBody
+	if method == http.MethodPost {
+		body = strings.NewReader(form)
+	}
+	req, err := http.NewRequest(method, base+path, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Accept", "text/html")
+	if method == http.MethodPost {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("Origin", netdevE2EOrigin)
+	}
+	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, resp.Header, string(b)
+}
+
+// integritySink is the webhook receiver of the notifications: a loopback
+// httptest server that keeps every body it gets.
+type integritySink struct {
+	mu     sync.Mutex
+	bodies []string
+}
+
+// newIntegritySink starts the receiver and returns it with its URL.
+func newIntegritySink(t *testing.T) (*integritySink, string) {
+	t.Helper()
+	k := &integritySink{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		b, _ := io.ReadAll(req.Body)
+		k.mu.Lock()
+		k.bodies = append(k.bodies, string(b))
+		k.mu.Unlock()
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+	return k, srv.URL + "/hook"
+}
+
+func (k *integritySink) received() []string {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	return append([]string(nil), k.bodies...)
+}
+
+// seedServerHost adds the host row the server keeps for a managed host (its
+// inventory is outside this test) to the server database in dir. The
+// baseline page and the comparisons find the host by that row.
+func seedServerHost(t *testing.T, dir, host string) {
+	t.Helper()
+	db, err := serverdb.Open(filepath.Join(dir, "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err := db.Exec(`INSERT INTO hosts (name, created_at, updated_at) VALUES (?, '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')`, host); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// tamperServerList changes the size of the entry of path in the stored
+// approved list, in the server database of a stopped server, and checks that
+// exactly one row changed.
+func tamperServerList(t *testing.T, dir, path string) {
+	t.Helper()
+	db, err := serverdb.Open(filepath.Join(dir, "server.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	res, err := db.Exec(`UPDATE fim_baseline_entries SET size = size + 1 WHERE path = ?`, []byte(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("changed %d rows for %s (%v), want 1", n, path, err)
+	}
+}
+
+// integrityAdminEnroll enrolls a security key with the executor's registrar
+// (as the admin registration does) and creates alice's web session for it.
+// It returns the session token and the key, for the privileged session.
+func integrityAdminEnroll(t *testing.T, r *integrityE2ERig, dir string) (string, dexKey) {
+	t.Helper()
+	key := newDexKey()
+	code, _, err := r.reg.CreateCode("alice", "alice key", fmt.Sprintf("admin:uid%d", os.Getuid()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := r.reg.Begin(code)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.AuthorizationOptions != nil {
+		t.Fatal("the first security key asks for an assertion of an enrolled key")
+	}
+	opts, err := virtualwebauthn.ParseAttestationOptions(string(b.CreationOptions))
+	if err != nil {
+		t.Fatal(err)
+	}
+	att := []byte(virtualwebauthn.CreateAttestationResponse(integrityRP, key.dev, key.cred, *opts))
+	if _, err := r.reg.Finish(b.ID, att, nil); err != nil {
+		t.Fatalf("enroll the security key: %v", err)
+	}
+	return createWebSession(t, dir, base64.RawURLEncoding.EncodeToString(key.cred.ID), "alice"), key
+}
+
+// integrityPrivilegedSession opens the privileged session of the web session
+// over HTTP as the dashboard does: begin, then finish with the key's assertion
+// of the options that begin returned. Only then is the session an admin's.
+func integrityPrivilegedSession(t *testing.T, base, token string, key dexKey) {
+	t.Helper()
+	code, body := integrityJSON(t, base, "/privileged/begin", token, `{}`)
+	if code != http.StatusOK {
+		t.Fatalf("privileged begin: %d %s", code, body)
+	}
+	var b struct {
+		Options json.RawMessage `json:"options"`
+	}
+	if err := json.Unmarshal([]byte(body), &b); err != nil {
+		t.Fatalf("privileged begin body %s: %v", body, err)
+	}
+	o, err := virtualwebauthn.ParseAssertionOptions(string(b.Options))
+	if err != nil {
+		t.Fatalf("assertion options: %v", err)
+	}
+	assertion := virtualwebauthn.CreateAssertionResponse(integrityRP, key.dev, key.cred, *o)
+	if code, body := integrityJSON(t, base, "/privileged/finish", token, `{"assertion":`+assertion+`}`); code != http.StatusOK {
+		t.Fatalf("privileged finish: %d %s", code, body)
+	}
+}
+
+// integrityJSON posts a JSON body with the session token and the server's
+// origin, and returns the status and the body.
+func integrityJSON(t *testing.T, base, path, token, body string) (int, string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, base+path, strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", netdevE2EOrigin)
+	req.AddCookie(&http.Cookie{Name: auth.CookieName, Value: token})
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("POST %s: %v", path, err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp.StatusCode, string(b)
+}
+
+// TestIntegrityBaselineChainFromScanToTamperFinding runs the I2 chain over
+// runServer, HTTP and the real executor. A leased full fim.scan retains the
+// records. The admin requests the initial proposal on the baseline page,
+// approves it with the executor's CLI approval (the RPCs of
+// `nebula integrity approve --initial`) and confirms it on the page; the
+// server stores the list on the executor's match. Then the server's stored
+// list is changed: the next comparison makes the executor open a baseline
+// tamper finding, which /integrity/status shows in the executor block, and
+// the webhook receives an integrity notification without any host path.
+func TestIntegrityBaselineChainFromScanToTamperFinding(t *testing.T) {
+	r := newIntegrityE2ERig(t)
+	dir := t.TempDir()
+	token, key := integrityAdminEnroll(t, r, dir)
+	sc := newIntegrityScan(t, r, "fim-host-1")
+	sc.proposeApprove(t, "full")
+	sc.recordOfTestFile(t)
+	seedServerHost(t, dir, sc.host)
+
+	page := "/integrity/host/" + sc.host
+	srv := startIntegrityServer(t, r, dir, "")
+	integrityPrivilegedSession(t, srv.base, token, key)
+	if code, hdr, body := integrityReq(t, srv.base, http.MethodPost, page+"/propose", token,
+		url.Values{"initial": {"1"}}.Encode()); code != http.StatusSeeOther {
+		t.Fatalf("propose the initial baseline on the page: %d %q %s", code, hdr.Get("Location"), body)
+	}
+	digest := sc.pendingDigest(t)
+	_, _, html := integrityReq(t, srv.base, http.MethodGet, page, token, "")
+	if !strings.Contains(html, "nebula integrity approve --initial "+sc.host+" "+digest) {
+		t.Fatalf("the host page does not show the executor's digest of the proposal:\n%s", html)
+	}
+
+	// nebula integrity approve --initial: the previous digest is read first,
+	// then the approval is stored by the executor.
+	// The admin RPCs are called on the executor's service in-process, as the
+	// CLI tests do: the server's client refuses them by design.
+	prev, err := r.svc.GetApprovedBaselineDigest(sc.ctx, &pb.GetApprovedBaselineDigestRequest{HostId: sc.host})
+	if err != nil || prev.GetApprovedDigest() != "" {
+		t.Fatalf("previous approved digest: %q, %v; want none", prev.GetApprovedDigest(), err)
+	}
+	if _, err := r.svc.ApproveBaselineCLI(sc.ctx, &pb.ApproveBaselineCLIRequest{HostId: sc.host,
+		ProposalDigest: digest, Initial: true}); err != nil {
+		t.Fatalf("CLI approval: %v", err)
+	}
+
+	// The page shows the executor's digest of that approval and offers its
+	// confirmation; the confirmation makes the server take the list over.
+	_, _, html = integrityReq(t, srv.base, http.MethodGet, page, token, "")
+	if !strings.Contains(html, `id="baseline-cli-confirm"`) || !strings.Contains(html, `value="`+digest+`"`) {
+		t.Fatalf("no confirmation of the CLI approval on the host page:\n%s", html)
+	}
+	if code, hdr, body := integrityReq(t, srv.base, http.MethodPost, page+"/confirm-cli", token,
+		url.Values{"digest": {digest}}.Encode()); code != http.StatusSeeOther {
+		t.Fatalf("confirm on the page: %d %q %s", code, hdr.Get("Location"), body)
+	}
+	_, _, html = integrityReq(t, srv.base, http.MethodGet, page, token, "")
+	if !strings.Contains(html, `id="baseline-cli-confirmed"`) {
+		t.Fatalf("the host page does not show the confirmed list:\n%s", html)
+	}
+	if !strings.Contains(srv.log.String(), baselineReportStoredMsg) {
+		t.Fatalf("the server did not store the list on the executor's match; log:\n%s", srv.log.String())
+	}
+	_, _, status := integrityReq(t, srv.base, http.MethodGet, integrityStatusPath, token, "")
+	if strings.Contains(status, "Offene Baseline-Abweichungen") {
+		t.Fatalf("a tamper finding before any change:\n%s", status)
+	}
+
+	// The server's stored list changes while the server is down. Its first
+	// comparison after the start is sent to the executor: a mismatch.
+	srv.stop(t)
+	tamperServerList(t, dir, sc.hostPath)
+	srv = startIntegrityServer(t, r, dir, "")
+	waitFor(t, "the executor's tamper finding on /integrity/status", func() bool {
+		_, _, body := integrityReq(t, srv.base, http.MethodGet, integrityStatusPath, token, "")
+		return strings.Contains(body, "Offene Baseline-Abweichungen (I2)") &&
+			strings.Contains(body, "Host "+sc.host+": berechneter Digest")
+	})
+	if !strings.Contains(srv.log.String(), baselineMismatchMsg) {
+		t.Fatalf("no mismatch logged for the changed list; log:\n%s", srv.log.String())
+	}
+	srv.stop(t)
+
+	// A restart with a webhook: the first notification sync sends the open
+	// finding. The message is an integrity notification and names no path.
+	sink, hook := newIntegritySink(t)
+	srv = startIntegrityServer(t, r, dir, hook)
+	waitFor(t, "an integrity notification at the webhook", func() bool { return len(sink.received()) > 0 })
+	for _, b := range sink.received() {
+		if !strings.Contains(b, `"kind":"integrity.`) {
+			t.Errorf("webhook message is not an integrity notification: %s", b)
+		}
+		if strings.Contains(b, "/etc/") || strings.Contains(b, sc.hostPath) {
+			t.Errorf("webhook message names a host path: %s", b)
+		}
+	}
+}
+
+// TestIntegrityFimScanRevokeDuringJobAndNoRepeatRun: while a durable fim.scan
+// job runs (its SSH exec is held at the host), revoking another lease returns
+// at once. The held job finishes after release and retains its record. After
+// that the lease runner asks for no further run of the full lease.
+func TestIntegrityFimScanRevokeDuringJobAndNoRepeatRun(t *testing.T) {
+	r := newIntegrityE2ERig(t)
+	sc := newIntegrityScan(t, r, "fim-host-2")
+	release := sc.fim.hold()
+	t.Cleanup(release)
+	sc.proposeApprove(t, "full")
+	waitFor(t, "the scan to be dispatched", func() bool {
+		sc.ops.RunDueReadGrants(sc.ctx)
+		return sc.fim.execs.Load() >= 1
+	})
+	// The second lease is approved after the dispatch, so no run of it is
+	// ever started: its revoke runs while the first job is not collected.
+	other := sc.proposeApprove(t, "incremental")
+
+	start := time.Now()
+	if err := sc.ops.RevokeReadGrant(sc.ctx, "alice", other); err != nil {
+		t.Fatalf("revoke while the job runs: %v", err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("revoke took %s while a job runs", d)
+	}
+	if _, recs, err := r.db.FIMRetainedRecords(sc.host); err == nil && len(recs) != 0 {
+		t.Fatalf("%d records retained while the job is held", len(recs))
+	}
+	release()
+	sc.recordOfTestFile(t)
+
+	before := sc.fim.execs.Load()
+	for range 3 {
+		sc.ops.RunDueReadGrants(sc.ctx)
+	}
+	if n := sc.fim.execs.Load(); n != before {
+		t.Fatalf("%d more fim.scan requests after the full run, want none before the next full run is due", n-before)
+	}
 }
