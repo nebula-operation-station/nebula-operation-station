@@ -52,6 +52,9 @@ const guideNearMissDistance = 2
 // the source. An entry must name a real Config key, and it fails when the
 // key is documented after all.
 var guideConfigKeysUndocumented = map[string]string{
+	"assistant": "ADR 0014 D5 / AS-08 part 1 (ha02) adds the help assistant's LLM " +
+		"settings, off by default; the settings have no UI yet, so the guide 6.1 " +
+		"table row belongs to the AS-08 part 2 ticket that wires the page.",
 	"token": "Befund ue09, Korrektur in guide.md offen: config.go Z. 123-127 " +
 		"documents the top-level token as the server's secret (\"Token is the " +
 		"server's secret token\"), and config_test.go TestRegisterFlagsHasNoTokenFlag " +

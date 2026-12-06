@@ -134,6 +134,10 @@ type Config struct {
 	Notifications Notifications `json:"notifications"`
 	// API configures the read-only API (spec 13); disabled by default.
 	API APIConfig `json:"api"`
+	// Assistant configures the advisory help assistant's LLM (ADR 0014
+	// D5, AS-08); disabled by default and independent of the
+	// vulnerability agent's settings.
+	Assistant AssistantSettings `json:"assistant"`
 	// Token is the server's secret token. The Token type redacts the
 	// value in every formatting, logging, and serialization path.
 	Token Token `json:"token"`
@@ -243,6 +247,7 @@ func (c Config) Validate() error {
 	problems = append(problems, c.trustedProxyProblems()...)
 	problems = append(problems, c.Notifications.problems()...)
 	problems = append(problems, c.API.Problems()...)
+	problems = append(problems, c.Assistant.Problems()...)
 	if d := c.Traffic.RetentionDays; d != nil && (*d < 1 || *d > DefaultTrafficRetentionDays) {
 		problems = append(problems, fmt.Sprintf("traffic.retention_days: %d is outside 1-%d", *d, DefaultTrafficRetentionDays))
 	}
