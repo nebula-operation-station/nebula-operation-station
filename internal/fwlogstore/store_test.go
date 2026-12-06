@@ -721,8 +721,8 @@ func TestSourcesMigrationBackfillsStoredHours(t *testing.T) {
 	}
 	mustIngest(t, s, trafficHour(base), base.Add(time.Hour))
 	mustIngest(t, s, trafficHour(base.Add(time.Hour)), base.Add(2*time.Hour))
-	// Back to schema version 1.
-	if _, err := s.db.Exec(`DROP TABLE fwlog_sources; PRAGMA user_version = 1`); err != nil {
+	// Back to schema version 1 (without the objects of 0002 and 0003).
+	if _, err := s.db.Exec(`DROP TABLE fwlog_sources; DROP INDEX fwlog_traffic_layer; PRAGMA user_version = 1`); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.Close(); err != nil {

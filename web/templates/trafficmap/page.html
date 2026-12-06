@@ -6,12 +6,14 @@
 <nav class="actions" aria-label="Time window">
   {{range $v.Windows}}<a class="button button--small{{if not .Active}} button--secondary{{end}}" href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Name}}</a>{{end}}
   {{if $v.Focus}}<a class="button button--small button--secondary" href="{{$v.OverviewHref}}">Back to the overview</a>{{end}}
+  {{with $v.Firewall}}<a class="button button--small{{if not .On}} button--secondary{{end}}" href="{{.Href}}" aria-pressed="{{if .On}}true{{else}}false{{end}}" role="button" title="Admins only: edges from the hourly firewall log aggregates">Firewall layer: {{if .On}}on{{else}}off{{end}}</a>{{end}}
 </nav>
+{{with $v.Firewall}}{{if .On}}<p class="hint" id="trafficmap-firewall-note">Firewall layer (admins only): edges from the firewall log of the selected window, drawn over the map and never added to its connections. Solid lines are allowed traffic; dashed red lines marked “denied” are denied traffic. Every external address is combined in the one node “Internet/extern”. Point at an edge for its source, sessions, bytes, action and rule. The layer shows only traffic the firewall logged: a missing edge does not mean there was no traffic.</p>{{end}}{{end}}
 <p class="hint" id="trafficmap-status" role="status" aria-live="polite">Loading the traffic map …</p>
 <p class="hint" id="trafficmap-summary" hidden></p>
 <p class="hint" id="trafficmap-unmapped" hidden></p>
 <p class="message message--error" id="trafficmap-truncated" role="status" hidden></p>
-<iframe id="trafficmap-frame" src="/traffic/frame" sandbox="allow-scripts" referrerpolicy="no-referrer" title="Traffic map" width="100%" height="640"></iframe>
+<iframe id="trafficmap-frame" src="{{$v.FrameSrc}}" sandbox="allow-scripts" referrerpolicy="no-referrer" title="Traffic map" width="100%" height="640"></iframe>
 <section id="trafficmap-selection" aria-label="Selected node" aria-live="polite" hidden>
   <h2 id="trafficmap-selection-label"></h2>
   <p class="hint" id="trafficmap-selection-kind"></p>
