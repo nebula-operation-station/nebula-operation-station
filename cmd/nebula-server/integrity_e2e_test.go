@@ -1029,9 +1029,11 @@ func checkIntegrityWebhookBodies(t *testing.T, bodies []string, hostPath string)
 }
 
 // TestIntegrityFimScanRevokeDuringJobAndNoRepeatRun: while a durable fim.scan
-// job runs (its SSH exec is held at the host), revoking another lease returns
-// at once. The held job finishes after release and retains its record. After
-// that the lease runner asks for no further run of the full lease.
+// job runs (its result read is held at the host), revoking another lease
+// returns at once. The held job finishes after release and retains its record.
+// After that the lease runner starts no run of the full lease until it is due:
+// a clock step past the full interval (advanceClock) makes it due, and the
+// tick then starts exactly that run.
 func TestIntegrityFimScanRevokeDuringJobAndNoRepeatRun(t *testing.T) {
 	r := newIntegrityE2ERig(t)
 	sc := newIntegrityScan(t, r, "fim-host-2")
@@ -1079,11 +1081,52 @@ func TestIntegrityFimScanRevokeDuringJobAndNoRepeatRun(t *testing.T) {
 	release()
 	sc.recordOfTestFile(t)
 
+	// Not due yet: the full run has just happened, so ticks start nothing.
 	before := sc.fim.dispatches.Load()
 	for range 3 {
 		sc.ops.RunDueReadGrants(sc.ctx)
 	}
 	if n := sc.fim.dispatches.Load(); n != before {
 		t.Fatalf("%d more fim.scan dispatches after the full run, want none before the next full run is due", n-before)
+	}
+
+	// Positive control: move time past the full interval. The lease is now
+	// due, so a tick must start the scan. Only with that shown is "no repeat"
+	// a property of the schedule rather than of nothing being due.
+	sc.advanceClock(t, permit.FimScanFullMinInterval+time.Hour)
+	waitFor(t, "the full lease to start its run once it is due", func() bool {
+		sc.ops.RunDueReadGrants(sc.ctx)
+		return sc.fim.dispatches.Load() > before
+	})
+
+	// And again no repeat, now that the new run is the last one.
+	before = sc.fim.dispatches.Load()
+	for range 3 {
+		sc.ops.RunDueReadGrants(sc.ctx)
+	}
+	if n := sc.fim.dispatches.Load(); n != before {
+		t.Fatalf("%d fim.scan dispatches after the due run, want none before the next full run is due", n-before)
+	}
+}
+
+// advanceClock moves time forward by d for both sides of the scan's
+// schedule. The executor reads its clock from the rig (permit.Options.Now).
+// The server's scheduler reads its own clock and the run time stored in its
+// database, so the stored run time of the host is moved back by d. The step
+// must stay inside the lease's lifetime, or the lease expires instead of
+// coming due.
+func (s *integrityScan) advanceClock(t *testing.T, d time.Duration) {
+	t.Helper()
+	if life := time.Duration(executions.ReadGrantShortDays) * 24 * time.Hour; d >= life {
+		t.Fatalf("a clock step of %s reaches the end of the %s lease", d, life)
+	}
+	s.r.clock.Add(int64(d))
+	res, err := s.serverDB.Exec(`UPDATE execution_hosts SET started_at = started_at - ? WHERE host_id = ? AND started_at > 0`,
+		int64(d/time.Second), s.host)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 1 {
+		t.Fatalf("moved %d run times of %s (%v), want 1", n, s.host, err)
 	}
 }
