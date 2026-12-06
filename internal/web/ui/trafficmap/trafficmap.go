@@ -20,6 +20,11 @@
 //     modules are served with Access-Control-Allow-Origin: * (without
 //     credentials); they are public code, like everything under /static/.
 //
+// With FirewallOptions, admins also get the Firewall layer (firewall.go):
+// a switch next to the windows, and GET /traffic/frame?firewall=on&window=W,
+// the renderer document with the layer data embedded. For everyone else
+// the layer does not exist (no switch, unknown parameter, 404).
+//
 // The time windows offered are those the map API allows
 // (trafficmap.Builder.Windows, clamped to the flow retention). Pages use
 // html/template only and carry no inline script; the frame's single
@@ -40,6 +45,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/theme"
 	"github.com/nebula-operation-station/nebula-operation-station/web/static"
@@ -111,6 +117,9 @@ type Options struct {
 	Chrome func(r *http.Request) Chrome
 	// Log receives rendering errors; nil discards them.
 	Log *slog.Logger
+	// Firewall enables the admin-only Firewall layer (firewall.go); nil
+	// means the layer does not exist.
+	Firewall *FirewallOptions
 }
 
 // Handler serves the traffic map page, the renderer document and the
@@ -123,6 +132,11 @@ type Handler struct {
 	frame    []byte
 	frameCSP string
 	modules  fs.FS
+	// fw, fwFrame and fwFrameCSP serve the Firewall layer; fw is nil
+	// without it.
+	fw         *FirewallOptions
+	fwFrame    *template.Template
+	fwFrameCSP string
 }
 
 // New parses the templates and returns a Handler.
@@ -158,6 +172,23 @@ func New(o Options) (*Handler, error) {
 	h.frameCSP = frameCSP(origin, styleHash)
 	if h.modules, err = fs.Sub(static.FS, moduleDir); err != nil {
 		return nil, fmt.Errorf("trafficmap: renderer modules: %w", err)
+	}
+	if o.Firewall != nil {
+		if err := o.Firewall.check(); err != nil {
+			return nil, fmt.Errorf("trafficmap: firewall layer: %w", err)
+		}
+		fw := *o.Firewall
+		if fw.Now == nil {
+			fw.Now = time.Now
+		}
+		h.fw = &fw
+		raw, err := fs.ReadFile(tmtemplates.FS, "firewall_frame.html")
+		if err != nil {
+			return nil, fmt.Errorf("trafficmap: read firewall frame: %w", err)
+		}
+		if h.fwFrame, h.fwFrameCSP, err = parseFirewallFrame(raw, origin); err != nil {
+			return nil, fmt.Errorf("trafficmap: firewall frame: %w", err)
+		}
 	}
 	return h, nil
 }
@@ -267,6 +298,12 @@ type view struct {
 	// Windows are the window links; OverviewHref leaves the focus.
 	Windows      []windowLink
 	OverviewHref string
+	// FrameSrc is the renderer document: the plain one, or the layer
+	// frame while the Firewall layer is on.
+	FrameSrc string
+	// Firewall is the layer switch; nil when the layer does not exist for
+	// this request (not an admin, or no firewall log store).
+	Firewall *firewallToggle
 }
 
 type windowLink struct {
@@ -290,10 +327,16 @@ func (h *Handler) allowedWindows() []string {
 // pageQuery is the parsed query of the page.
 type pageQuery struct {
 	window, focus string
+	// firewall is the Firewall layer state (firewallDefaultOn unless the
+	// query names it).
+	firewall bool
 }
 
-// parseQuery accepts only window and focus, each at most once and valid.
-func parseQuery(raw string, windows []string) (pageQuery, error) {
+// parseQuery accepts only window and focus, each at most once and valid,
+// and, only when the layer exists for the request (firewall), the layer
+// switch "on" or "off". Without the layer the switch is an unknown
+// parameter like any other.
+func parseQuery(raw string, windows []string, firewall bool) (pageQuery, error) {
 	if len(raw) > maxRawQuery {
 		return pageQuery{}, errors.New("query too long")
 	}
@@ -301,7 +344,7 @@ func parseQuery(raw string, windows []string) (pageQuery, error) {
 	if err != nil {
 		return pageQuery{}, errors.New("malformed query")
 	}
-	var q pageQuery
+	q := pageQuery{firewall: firewallDefaultOn}
 	for k, vals := range v {
 		if len(vals) != 1 {
 			return pageQuery{}, errors.New("repeated parameter")
@@ -317,6 +360,16 @@ func parseQuery(raw string, windows []string) (pageQuery, error) {
 				return pageQuery{}, errors.New("focus is not a valid node id")
 			}
 			q.focus = vals[0]
+		case FirewallParam:
+			if !firewall {
+				return pageQuery{}, errors.New("unknown parameter")
+			}
+			switch vals[0] {
+			case "on", "off":
+				q.firewall = vals[0] == "on"
+			default:
+				return pageQuery{}, errors.New("firewall must be on or off")
+			}
 		default:
 			return pageQuery{}, errors.New("unknown parameter")
 		}
@@ -330,24 +383,29 @@ func parseQuery(raw string, windows []string) (pageQuery, error) {
 	return q, nil
 }
 
-func windowHref(w string) string {
-	return PagePath + "?" + url.Values{"window": {w}}.Encode()
-}
-
 func (h *Handler) handlePage(w http.ResponseWriter, r *http.Request) {
 	windows := h.allowedWindows()
 	if len(windows) == 0 {
 		http.Error(w, "traffic map unavailable: no time window is allowed", http.StatusServiceUnavailable)
 		return
 	}
-	q, err := parseQuery(r.URL.RawQuery, windows)
+	firewall := h.firewallAllowed(r)
+	q, err := parseQuery(r.URL.RawQuery, windows, firewall)
 	if err != nil {
 		http.Error(w, "query: "+err.Error(), http.StatusBadRequest)
 		return
 	}
-	v := &view{Window: q.window, Focus: q.focus, OverviewHref: windowHref(q.window)}
+	// Without the layer q.firewall is the default, which pageHref omits.
+	layer := firewall && q.firewall
+	v := &view{Window: q.window, Focus: q.focus, OverviewHref: pageHref(q.window, "", layer), FrameSrc: FramePath}
 	for _, name := range windows {
-		v.Windows = append(v.Windows, windowLink{Name: name, Href: windowHref(name), Active: name == q.window})
+		v.Windows = append(v.Windows, windowLink{Name: name, Href: pageHref(name, "", layer), Active: name == q.window})
+	}
+	if firewall {
+		v.Firewall = &firewallToggle{On: layer, Href: pageHref(q.window, q.focus, !layer)}
+		if layer {
+			v.FrameSrc = layerFrameSrc(q.window)
+		}
 	}
 	c := h.chrome(r)
 	data := page{
@@ -365,7 +423,12 @@ func (h *Handler) handlePage(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(buf.Bytes())
 }
 
-func (h *Handler) handleFrame(w http.ResponseWriter, _ *http.Request) {
+func (h *Handler) handleFrame(w http.ResponseWriter, r *http.Request) {
+	if r.URL.RawQuery != "" {
+		// Only the layer frame takes a query; it exists for admins only.
+		h.handleFirewallFrame(w, r)
+		return
+	}
 	hd := w.Header()
 	hd.Set("Content-Security-Policy", h.frameCSP)
 	hd.Set("Content-Type", "text/html; charset=utf-8")

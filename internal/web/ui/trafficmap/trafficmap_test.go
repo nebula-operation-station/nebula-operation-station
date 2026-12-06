@@ -71,6 +71,11 @@ func TestPageEmbedsRendererInSandboxWithoutSameOrigin(t *testing.T) {
 	if strings.Count(f, "sandbox=") != 1 {
 		t.Error("iframe must carry exactly one sandbox attribute")
 	}
+	// An attribute that follows a quoted value without whitespace is an
+	// HTML parse error on the element that enforces the sandbox.
+	if regexp.MustCompile(`="[^"]*"[^\s>/]`).MatchString(f) {
+		t.Errorf("iframe attributes not separated by whitespace: %s", f)
+	}
 	if !strings.Contains(body, `<script src="/static/trafficmap-bridge.js"></script>`) {
 		t.Error("page does not load the parent bridge")
 	}
