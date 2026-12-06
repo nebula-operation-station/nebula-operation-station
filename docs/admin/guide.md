@@ -1877,6 +1877,36 @@ hourly digest. In this build the per-threat message is **held back** and
 only counted in the digest, because the notification log cannot record it
 yet (follow-up); the digest itself is sent and logged.
 
+### 9.13 Integrity baselines: confirm a CLI approval once on the page
+
+The executor keeps the approved file baseline of each host; the server
+keeps a copy of the approved list and sends it to the executor for
+comparison after every scan. Initial baselines and critical-class changes
+are approved only on the executor host with
+`nebula integrity approve [--initial] HOST DIGEST`. The CLI talks only to
+the executor; the server does not learn of that approval by itself.
+
+So after every CLI approval, confirm it **once** on the baseline page
+(admins only: open `/integrity` and select the host):
+
+1. Request the proposal on the host page (or open the host page while the
+   proposal is pending), so the page holds the executor's rendering of it.
+2. Approve it on the executor host with the command the page shows.
+3. Reload the host page and press **Take over the server list** under
+   "Approved with the CLI".
+
+The server sends the list of that proposal to the executor and stores it
+only if the executor confirms it (match); the page then shows
+"CLI approval taken over" and the comparison shows "approved". Otherwise
+nothing is taken over and the page says why: the executor holds no
+approved baseline (approve with the CLI first), the executor could not be
+reached (try again), or the executor approved another list, which it
+reports as tamper (`integrity.baseline_tamper`). Until you confirm, the
+host shows "the server holds no approved list" (after an initial
+approval) or a tamper mismatch (after a change). Confirm soon after the
+approval: the page keeps one proposal per host, and requesting a new one
+replaces it.
+
 ## 10. Notifications, API and history
 
 ### 10.1 Notifications

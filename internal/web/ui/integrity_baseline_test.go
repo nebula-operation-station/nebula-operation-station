@@ -713,3 +713,26 @@ func TestIntegrityBaselineCLIOnlyReasonFollowsTheExecutor(t *testing.T) {
 		})
 	}
 }
+
+// TestIntegrityBaselineWithoutConfirmCLIOffersNoConfirmation: without the
+// ConfirmCLI option the page reads no pending proposal by digest, offers no
+// confirmation of a CLI approval and serves no confirmation route.
+func TestIntegrityBaselineWithoutConfirmCLIOffersNoConfirmation(t *testing.T) {
+	resp := ibProposal("/etc/hosts")
+	resp.Proposal.CliOnly = true
+	exec := &ibExecutor{pending: []*pb.BaselineProposal{listing(resp.GetProposal())}}
+	rig := newIBRig(t, exec)
+	code, _, body := rig.do(t, http.MethodGet, "/integrity/host/"+ibHost, "", "")
+	if code != http.StatusOK || !strings.Contains(body, `id="baseline-cli-only"`) || strings.Contains(body, `id="baseline-cli-confirm"`) {
+		t.Fatalf("host page: %d, CLI-only notice or a confirmation wrong", code)
+	}
+	for _, m := range exec.seen() {
+		if l, ok := m.(*pb.ListPendingBaselinesRequest); ok && l.GetProposalDigest() != "" {
+			t.Fatal("the page read a pending proposal by digest without ConfirmCLI")
+		}
+	}
+	code, _, _ = rig.do(t, http.MethodPost, "/integrity/host/"+ibHost+"/confirm-cli", "application/x-www-form-urlencoded", "digest="+ibDigest)
+	if code != http.StatusNotFound {
+		t.Fatalf("confirm without ConfirmCLI: %d, want 404", code)
+	}
+}
