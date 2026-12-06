@@ -325,7 +325,8 @@ func (s *integrityScan) recordOfTestFile(t *testing.T) executordb.FIMRecord {
 // (the script's test hook): the paths are read below a temporary root, the
 // sudo re-execution is skipped, and the script runs as the SSH user.
 type integrityFimHost struct {
-	execs atomic.Int32
+	execs      atomic.Int32
+	dispatches atomic.Int32
 	// gated execs wait on release before they run; hold sets it.
 	gated       atomic.Bool
 	release     chan struct{}
@@ -423,6 +424,9 @@ func (h *integrityFimHost) serveSession(ch ssh.Channel, reqs <-chan *ssh.Request
 		}
 		h.execs.Add(1)
 		command := string(r.Payload[4 : 4+n])
+		if strings.Contains(command, "setsid") {
+			h.dispatches.Add(1) // a durable scan dispatch; result reads are not counted
+		}
 		// Held: the reads of a job's result, not its dispatch (the dispatch
 		// returns only after the job is handed over, so it must not wait).
 		// The job runs on the host and stays uncollected until release.
@@ -943,11 +947,11 @@ func TestIntegrityFimScanRevokeDuringJobAndNoRepeatRun(t *testing.T) {
 	release()
 	sc.recordOfTestFile(t)
 
-	before := sc.fim.execs.Load()
+	before := sc.fim.dispatches.Load()
 	for range 3 {
 		sc.ops.RunDueReadGrants(sc.ctx)
 	}
-	if n := sc.fim.execs.Load(); n != before {
-		t.Fatalf("%d more fim.scan requests after the full run, want none before the next full run is due", n-before)
+	if n := sc.fim.dispatches.Load(); n != before {
+		t.Fatalf("%d more fim.scan dispatches after the full run, want none before the next full run is due", n-before)
 	}
 }
