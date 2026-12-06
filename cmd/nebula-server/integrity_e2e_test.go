@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
@@ -273,6 +274,20 @@ type integrityScan struct {
 	fim      *integrityFimHost
 	ops      *executions.Service
 	client   *executorclient.Client
+	serverDB *sql.DB // the server database of ops (its run rows)
+}
+
+// jobState returns the server's state of the newest fim.scan run of the host:
+// "running" until collectLeaseJobs stores the job's outcome.
+func (s *integrityScan) jobState(t *testing.T) string {
+	t.Helper()
+	var state string
+	err := s.serverDB.QueryRow(`SELECT h.state FROM execution_hosts h JOIN executions e ON e.id = h.execution_id
+		WHERE e.action_id = ? AND h.host_id = ? ORDER BY h.started_at DESC LIMIT 1`, permit.FimScanActionID, s.host).Scan(&state)
+	if err != nil {
+		t.Fatalf("state of the fim.scan run of %s: %v", s.host, err)
+	}
+	return state
 }
 
 // newIntegrityScan provisions host on the executor and starts the lease
@@ -313,8 +328,9 @@ func newIntegrityScan(t *testing.T, r *integrityE2ERig, host string) *integrityS
 			t.Logf("server log:\n%s", opsLogs.String())
 		}
 	})
-	ops := executions.New(ctx, lazy, openBaselineServerDB(t), hosts, slog.New(slog.NewTextHandler(opsLogs, nil)))
-	return &integrityScan{r: r, ctx: ctx, host: host, hostPath: hostPath, fim: fim, ops: ops, client: client}
+	sdb := openBaselineServerDB(t)
+	ops := executions.New(ctx, lazy, sdb, hosts, slog.New(slog.NewTextHandler(opsLogs, nil)))
+	return &integrityScan{r: r, ctx: ctx, host: host, hostPath: hostPath, fim: fim, ops: ops, client: client, serverDB: sdb}
 }
 
 // proposeApprove proposes a read lease for fim.scan (ScopeAll, the mode
@@ -1026,20 +1042,40 @@ func TestIntegrityFimScanRevokeDuringJobAndNoRepeatRun(t *testing.T) {
 		sc.ops.RunDueReadGrants(sc.ctx)
 		return sc.fim.execs.Load() >= 1
 	})
-	// The second lease is approved after the dispatch, so no run of it is
-	// ever started: its revoke runs while the first job is not collected.
-	other := sc.proposeApprove(t, "incremental")
-
-	start := time.Now()
-	if err := sc.ops.RevokeReadGrant(sc.ctx, "alice", other); err != nil {
-		t.Fatalf("revoke while the job runs: %v", err)
+	// The job must be running before the revoke, or the revoke would not
+	// wait on anything. The executor's reconcile pass reads the job's result
+	// and that read is held at the host, so the read has started (parked) and
+	// the job is not collected: the server still shows it as running. The pass
+	// blocks on the held read, so it runs in its own goroutine.
+	go r.svc.ReconcileOnce(sc.ctx)
+	waitFor(t, "the held result read of the running job", func() bool { return sc.fim.parked.Load() >= 1 })
+	if st := sc.jobState(t); st != "running" {
+		t.Fatalf("the job is %q before the revoke, want running", st)
 	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Fatalf("revoke took %s while a job runs", d)
+
+	// The second lease is approved after the dispatch, so no run of it is
+	// ever started. Its revoke must return while the first job is held.
+	other := sc.proposeApprove(t, "incremental")
+	revoked := make(chan error, 1)
+	start := time.Now()
+	go func() { revoked <- sc.ops.RevokeReadGrant(sc.ctx, "alice", other) }()
+	select {
+	case err := <-revoked:
+		if err != nil {
+			t.Fatalf("revoke while the job runs: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatalf("revoke still waiting after %s while the job is held", time.Since(start))
+	}
+	if st := sc.jobState(t); st != "running" {
+		t.Fatalf("the job is %q after the revoke of another lease, want still running", st)
 	}
 	if _, recs, err := r.db.FIMRetainedRecords(sc.host); err == nil && len(recs) != 0 {
 		t.Fatalf("%d records retained while the job is held", len(recs))
 	}
+
+	// Released, the job's result is accepted: the revoked lease was not its
+	// lease, so its record is retained.
 	release()
 	sc.recordOfTestFile(t)
 
