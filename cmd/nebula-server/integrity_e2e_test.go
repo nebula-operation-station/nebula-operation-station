@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -51,10 +52,6 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/webauthnverify"
 )
 
-// integrityE2ERig is a real executor Service on one Unix socket for the
-// server role, and a way to stop that socket while the server keeps
-// running. The executor is the one the server would talk to in production:
-// same policy, same gRPC server, no fake in between.
 // The executor's relying party for security keys. Keys the test enrolls are
 // virtual authenticators for this RP ID and origin.
 const (
@@ -65,6 +62,15 @@ const (
 // integrityRP is the relying party a virtual security key signs for.
 var integrityRP = virtualwebauthn.RelyingParty{Name: "Nebula", ID: integrityRPID, Origin: integrityOrigin}
 
+// integrityHoldLimit bounds how long a held exec (see integrityFimHost.hold)
+// waits for its release, so a test with a wrong cleanup order fails instead of
+// hanging until the go test timeout.
+const integrityHoldLimit = 30 * time.Second
+
+// integrityE2ERig is a real executor Service on one Unix socket for the
+// server role, and a way to stop that socket while the server keeps
+// running. The executor is the one the server would talk to in production:
+// same policy, same gRPC server, no fake in between.
 type integrityE2ERig struct {
 	dir      string // the executor's data directory (keys/ is its keyring)
 	db       *executordb.DB
@@ -73,6 +79,10 @@ type integrityE2ERig struct {
 	svc      *executor.Service      // in-process: what the executor-local admin does
 	sock     string
 	stop     func()
+	// clock is the executor's clock offset from the real time. The executor's
+	// read-lease intervals are checked against it, so a test moves time
+	// forward by raising it (see integrityScan.advanceClock).
+	clock *atomic.Int64
 }
 
 // newIntegrityE2ERig starts the executor. Like newNetDevE2ERig it runs in
@@ -104,7 +114,9 @@ func newIntegrityE2ERig(t *testing.T) *integrityE2ERig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	auth, err := permit.New(permit.Options{Mode: permit.ModeHardened, Verifier: verifier, Store: db, RiskPolicy: risk, Leases: db, Schedules: db})
+	clock := new(atomic.Int64)
+	now := func() time.Time { return time.Now().Add(time.Duration(clock.Load())) }
+	auth, err := permit.New(permit.Options{Mode: permit.ModeHardened, Verifier: verifier, Store: db, RiskPolicy: risk, Leases: db, Schedules: db, Now: now})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +134,13 @@ func newIntegrityE2ERig(t *testing.T) *integrityE2ERig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.RemoveAll(jobsDir) })
+	// Cleanups run in reverse registration order: the executor stops first
+	// (registered below), then the durable jobs are killed, and only then is
+	// their directory removed.
+	t.Cleanup(func() {
+		killIntegrityDurableJobs(jobsDir)
+		_ = os.RemoveAll(jobsDir)
+	})
 	bootID := filepath.Join(jobsDir, "bootid")
 	if err := os.WriteFile(bootID, []byte("00000000-0000-4000-8000-000000000001\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -147,9 +165,33 @@ func newIntegrityE2ERig(t *testing.T) *integrityE2ERig {
 	policy := peercred.NewPolicy(map[uint32][]peercred.Role{uint32(os.Getuid()): {peercred.RoleServer, peercred.RoleAdmin}}, executor.MethodRoles())
 	srv := executor.NewGRPCServer(svc, policy, log)
 	go func() { _ = srv.Serve(lis) }()
-	r := &integrityE2ERig{dir: dir, db: db, verifier: verifier, reg: reg, svc: svc, sock: sock, stop: srv.Stop}
+	r := &integrityE2ERig{dir: dir, db: db, verifier: verifier, reg: reg, svc: svc, sock: sock, stop: srv.Stop, clock: clock}
 	t.Cleanup(srv.Stop)
 	return r
+}
+
+// killIntegrityDurableJobs kills the process groups of the durable jobs that
+// the executor started under jobsDir. A job writes its shell's pid into its
+// state.json; setsid makes that process a group leader, so the group is the
+// job and everything it started. A job that already ended is skipped by the
+// kill error.
+func killIntegrityDurableJobs(jobsDir string) {
+	_ = filepath.WalkDir(jobsDir, func(p string, d os.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() != "state.json" {
+			return nil
+		}
+		b, err := os.ReadFile(p)
+		if err != nil {
+			return nil
+		}
+		var st struct {
+			PID int `json:"pid"`
+		}
+		if json.Unmarshal(b, &st) == nil && st.PID > 0 {
+			_ = syscall.Kill(-st.PID, syscall.SIGKILL)
+		}
+		return nil
+	})
 }
 
 // TestIntegrityStatusShowsExecutorBlockApartAndUnavailableWhenStopped: the
@@ -171,15 +213,15 @@ func TestIntegrityStatusShowsExecutorBlockApartAndUnavailableWhenStopped(t *test
 		t.Fatalf("GET /integrity/status: status %d", code)
 	}
 	server := pageSection(t, body, "server-self-check", "executor-status")
-	exec := pageSection(t, body, "executor-status", "")
+	execBlock := pageSection(t, body, "executor-status", "")
 	if !strings.Contains(server, "Quelle: Selbstprüfung von nebula-server") {
 		t.Errorf("server block lacks its source label:\n%s", server)
 	}
-	if !strings.Contains(exec, "Quelle: nebula-executor (GetIntegrityStatus)") {
-		t.Errorf("executor block lacks its source label:\n%s", exec)
+	if !strings.Contains(execBlock, "Quelle: nebula-executor (GetIntegrityStatus)") {
+		t.Errorf("executor block lacks its source label:\n%s", execBlock)
 	}
-	if !strings.Contains(exec, "Stand der Abfrage") || strings.Contains(exec, "nicht verfügbar") {
-		t.Fatalf("a running executor must answer its block:\n%s", exec)
+	if !strings.Contains(execBlock, "Stand der Abfrage") || strings.Contains(execBlock, "nicht verfügbar") {
+		t.Fatalf("a running executor must answer its block:\n%s", execBlock)
 	}
 	if strings.Contains(server, "Stand der Abfrage") {
 		t.Errorf("executor reply shown in the server block")
@@ -191,12 +233,12 @@ func TestIntegrityStatusShowsExecutorBlockApartAndUnavailableWhenStopped(t *test
 	if code != 200 {
 		t.Fatalf("GET /integrity/status after stop: status %d", code)
 	}
-	exec = pageSection(t, body, "executor-status", "")
-	if !strings.Contains(exec, "nicht verfügbar") {
-		t.Fatalf("stopped executor not shown as unavailable:\n%s", exec)
+	execBlock = pageSection(t, body, "executor-status", "")
+	if !strings.Contains(execBlock, "nicht verfügbar") {
+		t.Fatalf("stopped executor not shown as unavailable:\n%s", execBlock)
 	}
-	if strings.Contains(exec, "Stand der Abfrage") {
-		t.Errorf("stopped executor still shows an executor reply:\n%s", exec)
+	if strings.Contains(execBlock, "Stand der Abfrage") {
+		t.Errorf("stopped executor still shows an executor reply:\n%s", execBlock)
 	}
 	if server2 := pageSection(t, body, "server-self-check", "executor-status"); !strings.Contains(server2, "Quelle: Selbstprüfung von nebula-server") {
 		t.Errorf("server block lost after executor stop")
@@ -327,10 +369,17 @@ func (s *integrityScan) recordOfTestFile(t *testing.T) executordb.FIMRecord {
 type integrityFimHost struct {
 	execs      atomic.Int32
 	dispatches atomic.Int32
+	// parked counts the gated execs that are waiting on release right now
+	// (they wait, not run, so a test can see that a read has started).
+	parked atomic.Int32
 	// gated execs wait on release before they run; hold sets it.
 	gated       atomic.Bool
 	release     chan struct{}
 	releaseOnce sync.Once
+	// procs are the exec commands still running, each in its own process
+	// group, so the test cleanup can kill what a test left behind.
+	procsMu sync.Mutex
+	procs   map[int]bool
 }
 
 // hold makes every exec wait, before it runs, until the returned function is
@@ -354,7 +403,7 @@ func startIntegrityFimHost(t *testing.T, hostKey ssh.Signer, user ssh.PublicKey)
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &integrityFimHost{release: make(chan struct{})}
+	h := &integrityFimHost{release: make(chan struct{}), procs: map[int]bool{}}
 	var mu sync.Mutex
 	var open []net.Conn
 	t.Cleanup(func() {
@@ -365,6 +414,7 @@ func startIntegrityFimHost(t *testing.T, hostKey ssh.Signer, user ssh.PublicKey)
 			_ = c.Close()
 		}
 		mu.Unlock()
+		h.killProcs()
 	})
 	go func() {
 		for {
@@ -429,25 +479,49 @@ func (h *integrityFimHost) serveSession(ch ssh.Channel, reqs <-chan *ssh.Request
 		}
 		// Held: the reads of a job's result, not its dispatch (the dispatch
 		// returns only after the job is handed over, so it must not wait).
-		// The job runs on the host and stays uncollected until release.
+		// The job runs on the host and stays uncollected until release. The
+		// hold is bounded, so a wrong cleanup order fails the test.
 		if h.gated.Load() && !strings.Contains(command, "setsid") {
-			<-h.release
+			h.parked.Add(1)
+			select {
+			case <-h.release:
+			case <-time.After(integrityHoldLimit):
+			}
+			h.parked.Add(-1)
 		}
 		cmd := exec.Command("/bin/sh", "-c", command)
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // own group: killProcs reaches its children
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = ch, ch, ch.Stderr()
 		if err := cmd.Start(); err != nil {
 			_ = r.Reply(false, nil)
 			return
 		}
+		h.procsMu.Lock()
+		h.procs[cmd.Process.Pid] = true
+		h.procsMu.Unlock()
 		_ = r.Reply(true, nil)
 		status := 0
 		var ee *exec.ExitError
 		err := cmd.Wait()
+		h.procsMu.Lock()
+		delete(h.procs, cmd.Process.Pid)
+		h.procsMu.Unlock()
 		if errors.As(err, &ee) {
 			status = ee.ExitCode()
 		}
 		_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{uint32(status)}))
 		return
+	}
+}
+
+// killProcs kills the process groups of the exec commands that are still
+// running. It is the host's cleanup: a command the test did not wait for must
+// not outlive the test.
+func (h *integrityFimHost) killProcs() {
+	h.procsMu.Lock()
+	defer h.procsMu.Unlock()
+	for pid := range h.procs {
+		_ = syscall.Kill(-pid, syscall.SIGKILL)
 	}
 }
 
