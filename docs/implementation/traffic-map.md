@@ -96,6 +96,83 @@ hour passed.
   such; flows whose endpoints are not inventory nodes are counted as
   unmapped, not drawn.
 
+### Firewall layer (ADR 0009 D1, ADR 0012 D5 amendment 2026-12-01; ticket ns-tm02)
+
+An admin-only, switchable layer "Firewall" that draws the hourly firewall
+log aggregates (`fwlog.db`, ADR 0012 D5) over the map (previously: the
+traffic map had no firewall-log data).
+
+- **Store read.** `fwlogstore.(*Store).TrafficLayer` streams the traffic
+  rows of a window newest hour first from the covering index
+  `fwlog_traffic_layer` (migration `0003_fwlog_traffic_layer.sql`: hour
+  first, then every column the read needs; SQLite picks it on its own, no
+  row lookup, no sort) and folds them in Go per internal source, internal
+  destination, action and rule (previously, fix round 1: one SQL
+  `GROUP BY` of the raw addresses through the non-covering index
+  `fwlog_traffic_hour`, whose temporary B-tree was built before the first
+  row arrived, so at lab volume the budget could pass with nothing read).
+  Every external address (outside the IPAM networks and the special
+  ranges, or stored as a reduced /24 or /48 prefix) becomes the one
+  external end inside the store, so no external address leaves it
+  through this read. Hours past the 30-day retention are never read, also
+  before the pruning ran. Bounds: `MaxLayerEdges` (4,000), `MaxLayerKeys`
+  (50,000 folded keys held; past it the largest half so far stays and
+  the rest is left out, each left-out key counted once and its later rows
+  skipped; previously: new keys dropped in scan order and counted once
+  per row), at most 200,000 left-out keys remembered, `MaxLayerRows`
+  (10,080,000 = 21 days at the per-hour key cap of one device;
+  previously `MaxLayerGroups`, 500,000) and a wall-clock budget
+  `MaxLayerDuration` (5 s, a context deadline); a cut is reported
+  (`OmittedEdges`, `ScanCut`; with `ScanCut` the edges cover the newest
+  hours read), never silent. The index is a second copy of these columns
+  on disk. Measured (`TestTrafficLayerReadsTwentyOneDays`, development
+  host, 2026-12-05): 21 days at 1,000 keys per hour (504,000 rows, 5 % of
+  the per-hour key cap) in 1.25 s against 0.9 to 1.0 s for one plain read
+  of the same rows; the previous read needed 2.8 s for its SQL alone. The
+  test bounds the read at 2.5 times the plain read on the same machine
+  and, without the race detector, at `MaxLayerDuration`; under the race
+  detector it runs a tenth of the volume.
+- **Server side, admin-only.** `internal/web/ui/trafficmap`
+  (`firewall.go`) takes `Options.Firewall` (`FirewallOptions`: `IsAdmin`,
+  `Source`, `Nodes`, `Now`). For admins the page shows the switch
+  "Firewall layer: on/off" next to the windows (`?firewall=on`); with it
+  on, the iframe loads `GET /traffic/frame?firewall=on&window=W`, the
+  renderer document with the layer data in its `data-firewall`
+  attribute (same CSP and sandbox as the plain renderer document). For
+  everyone else the layer does not exist: no switch, `firewall` is an
+  unknown parameter (400), the layer frame answers 404 and the store is
+  never read. The layer is never part of `GET /api/v1/trafficmap`.
+- **Default off.** The layer is off when the map opens (spec 12
+  v31-12-05, "spec choice, most restrictive"; `firewallDefaultOn`).
+- **Mapping.** Internal ends are mapped to map node IDs through the node
+  addresses from the server's own records (inventory hosts and IPAM
+  assets, the same records the map API uses); an address claimed by more
+  than one node, or by none, is not drawn and is counted
+  (`unmatched_addresses`, `not_drawn`). This is current-state matching;
+  ADR 0012 FW-1 (point-in-time matching) is still open. External ends go
+  to the collective node "Internet/extern" (ADR 0012 FW-2 still open).
+- **Edges.** One edge per source end, destination end and allowed/denied;
+  allowed and denied are never merged. Each edge carries the logged
+  actions, up to 4 rule names, up to 4 firewall device IDs, sessions,
+  bytes and an `incomplete` flag. At most `MaxFirewallEdges` (1,000)
+  edges and `MaxFirewallBytes` (512 KiB); cuts are counted: `omitted`
+  counts map edges left out here, `omitted_log_keys` the folded log keys
+  the store left out before the mapping (previously, fix round 1: both
+  added into `omitted`, mixing units), and a store read stopped early is
+  shown as "the log read stopped early".
+- **Renderer.** `web/static/trafficmap/firewall.js` (booted by
+  `firewall-boot.js`) validates the data like the model and draws the
+  node "Internet/extern" outside the ring of zones, allowed edges solid,
+  denied edges dashed, red and labelled "denied" in text, a notice with
+  every count that is not drawn ("only traffic the firewall logged") and,
+  on hover, a tooltip with ends, source ("Firewall log" and device IDs),
+  action, sessions, bytes and rule. Text is drawn with `fillText` only;
+  the data holds no address, so nothing can be copied out. The layer
+  builds no links (ADR 0012 FW-3 still open).
+- **Not wired yet.** `cmd/nebula-server` does not pass
+  `FirewallOptions` to the page yet (outside the ns-tm02 scope), so the
+  layer is not visible in a running server until that wiring lands.
+
 ### Data tiers
 
 - **Tier 1 — managed hosts.** `net.facts` reports (above).
@@ -150,6 +227,11 @@ size-limited, validated and rendered as text only.
 
 ## Not implemented
 
+- The server wiring of the Firewall layer (`cmd/nebula-server`:
+  `FirewallOptions` with the firewall log store, the admin rule and the
+  map nodes).
+- Threat aggregates in the Firewall layer (the layer shows traffic
+  aggregates only).
 - Tiers 3–4 (sensors, DNS) and their parsers.
 - An allowlist setting in the server configuration.
 - A sudo rule for `ss -p` (deliberately not adopted; see above).
