@@ -353,7 +353,7 @@
   <p class="hint">A host has at most {{.Max}} endpoints. The last endpoint cannot be removed.</p>
   </section>
   {{end}}
-  <form class="form form-grid" method="post" action="/hosts/{{$hid}}/settings" data-fetch>
+  <form id="host-settings-form" class="form form-grid" method="post" action="/hosts/{{$hid}}/settings" data-fetch>
     <label>ID
       <input name="id" value="{{$hid}}" readonly>
     </label>
@@ -379,7 +379,7 @@
       <textarea name="tags" rows="3">{{.TagsText}}</textarea>
     </label>
     <div class="actions">
-      <button type="submit" class="button">Save changes</button>
+      <button type="submit" id="host-settings-submit" class="button">Save changes</button>
     </div>
   </form>
   <h3>Delete host</h3>
