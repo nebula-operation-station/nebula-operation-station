@@ -5,6 +5,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +15,7 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/helpassist/ratelimit"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/helpassist/secretguard"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/helpdocs"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/helpsearch"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/llmclient"
 )
 
@@ -156,6 +158,24 @@ func TestRefusalsHappenBeforeAnyLLMCall(t *testing.T) {
 			req:     Request{User: "alice", Question: marker + "Wie erstelle ich Backups?", Lang: "fr"},
 			want:    nil, // checked separately: prompt.ErrInvalidLanguage
 		},
+		{
+			name:    "user name too long",
+			enabled: true,
+			req:     Request{User: strings.Repeat("u", maxUserBytes+1), Question: marker + "Wie erstelle ich Backups?", Lang: "de"},
+			want:    ErrUserTooLong,
+		},
+		{
+			name:    "blank question",
+			enabled: true,
+			req:     Request{User: "alice", Question: " \t\n ", Lang: "de"},
+			want:    prompt.ErrInvalidQuestion,
+		},
+		{
+			name:    "query over the retrieval limit",
+			enabled: true,
+			req:     Request{User: "alice", Question: marker + strings.Repeat(" backup", helpsearch.MaxQueryBytes/7+1), Lang: "de"},
+			want:    helpsearch.ErrQueryTooLarge,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -288,5 +308,114 @@ func TestLLMFailureErrorCarriesNoQuestion(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), marker) {
 		t.Errorf("error text carries the question: %v", err)
+	}
+}
+
+// TestInvalidRequestsDoNotUseTheBudget: requests refused for an empty
+// question or an unsupported language never reach the rate limit. They
+// neither block the user's next valid question nor move the installation
+// wide daily counter, and the LLM is never called for them.
+func TestInvalidRequestsDoNotUseTheBudget(t *testing.T) {
+	f := &fakeLLM{content: "antwort"}
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	s, err := New(Config{Enabled: true, LLM: f, Docs: docsIndex(), Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ctx := context.Background()
+	const question = "Wie erstelle ich Backups mit nebula?"
+	blanks := []string{"", " ", "\t\n "}
+	langs := []string{"", "fr", "DE", " en"}
+	for i := 0; i < 25; i++ {
+		blank := blanks[i%len(blanks)]
+		if _, err := s.Ask(ctx, Request{User: "alice", Question: blank, Lang: "de"}); !errors.Is(err, prompt.ErrInvalidQuestion) {
+			t.Fatalf("blank question %d: error %v, want prompt.ErrInvalidQuestion", i+1, err)
+		}
+		lang := langs[i%len(langs)]
+		if _, err := s.Ask(ctx, Request{User: "alice", Question: question, Lang: lang}); !errors.Is(err, prompt.ErrInvalidLanguage) {
+			t.Fatalf("language %q, request %d: error %v, want prompt.ErrInvalidLanguage", lang, i+1, err)
+		}
+	}
+	if n := f.callCount(); n != 0 {
+		t.Fatalf("LLM was called %d times for refused requests, want 0", n)
+	}
+	// The hourly budget of alice is intact: all 20 valid questions pass.
+	for i := 0; i < ratelimit.PerUserPerHour; i++ {
+		if _, err := s.Ask(ctx, Request{User: "alice", Question: question, Lang: "de"}); err != nil {
+			t.Fatalf("valid question %d of alice: %v, want nil", i+1, err)
+		}
+	}
+	if _, err := s.Ask(ctx, Request{User: "alice", Question: question, Lang: "de"}); !errors.Is(err, ratelimit.ErrUserLimit) {
+		t.Fatalf("21st question of alice: %v, want ratelimit.ErrUserLimit", err)
+	}
+	// The daily budget is intact too: exactly GlobalPerDay-PerUserPerHour
+	// more questions from other users pass, then the global limit applies.
+	for u := 0; u < ratelimit.GlobalPerDay-ratelimit.PerUserPerHour; u++ {
+		user := fmt.Sprintf("user-%03d", u)
+		if _, err := s.Ask(ctx, Request{User: user, Question: question, Lang: "de"}); err != nil {
+			t.Fatalf("question of %s: %v, want nil", user, err)
+		}
+	}
+	if _, err := s.Ask(ctx, Request{User: "bob", Question: question, Lang: "de"}); !errors.Is(err, ratelimit.ErrGlobalLimit) {
+		t.Fatalf("question after %d accepted: %v, want ratelimit.ErrGlobalLimit", ratelimit.GlobalPerDay, err)
+	}
+	if n := f.callCount(); n != ratelimit.GlobalPerDay {
+		t.Errorf("LLM was called %d times, want %d", n, ratelimit.GlobalPerDay)
+	}
+}
+
+// TestInvalidLanguageIsNotEchoed: the language value is attacker-chosen
+// text and must not appear in the error.
+func TestInvalidLanguageIsNotEchoed(t *testing.T) {
+	s, err := New(Config{Enabled: true, LLM: &fakeLLM{}, Docs: docsIndex()})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	lang := marker + "-lang"
+	_, err = s.Ask(context.Background(), Request{User: "alice", Question: "Wie erstelle ich Backups?", Lang: lang})
+	if !errors.Is(err, prompt.ErrInvalidLanguage) {
+		t.Fatalf("error = %v, want prompt.ErrInvalidLanguage", err)
+	}
+	if strings.Contains(err.Error(), marker) {
+		t.Errorf("error text echoes the language: %v", err)
+	}
+}
+
+// TestGuardOrderIsFixed pins the order of ADR 0014: the secret guard runs
+// before the kill switch, and the kill switch before the request checks.
+// The request checks run before the rate limit, so a user at the hourly
+// limit still gets the validation error for an empty question.
+func TestGuardOrderIsFixed(t *testing.T) {
+	ctx := context.Background()
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	clock := func() time.Time { return now }
+
+	off, err := New(Config{Enabled: false, LLM: &fakeLLM{}, Docs: docsIndex(), Now: clock})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	if _, err := off.Ask(ctx, Request{User: "alice", Question: marker + " " + nosToken(), Lang: "de"}); !errors.Is(err, secretguard.ErrLooksLikeSecret) {
+		t.Errorf("secret while disabled: error = %v, want secretguard.ErrLooksLikeSecret", err)
+	}
+	if _, err := off.Ask(ctx, Request{User: "alice", Question: " ", Lang: "fr"}); !errors.Is(err, ErrDisabled) {
+		t.Errorf("blank question while disabled: error = %v, want ErrDisabled", err)
+	}
+
+	f := &fakeLLM{content: "antwort"}
+	on, err := New(Config{Enabled: true, LLM: f, Docs: docsIndex(), Now: clock})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	valid := Request{User: "alice", Question: "Wie erstelle ich Backups mit nebula?", Lang: "de"}
+	for i := 0; i < ratelimit.PerUserPerHour; i++ {
+		if _, err := on.Ask(ctx, valid); err != nil {
+			t.Fatalf("question %d: %v", i+1, err)
+		}
+	}
+	if _, err := on.Ask(ctx, Request{User: "alice", Question: " ", Lang: "de"}); !errors.Is(err, prompt.ErrInvalidQuestion) {
+		t.Errorf("blank question at the hourly limit: error = %v, want prompt.ErrInvalidQuestion", err)
+	}
+	if n := f.callCount(); n != ratelimit.PerUserPerHour {
+		t.Errorf("LLM was called %d times, want %d", n, ratelimit.PerUserPerHour)
 	}
 }
