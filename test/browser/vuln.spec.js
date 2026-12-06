@@ -126,7 +126,9 @@ async function subjectStatus(page) {
     // --- List by CVE ------------------------------------------------------
     let text = await open(page, base, '/vulnerabilities?state=all');
     await inert(page, '/vulnerabilities');
-    check(text.includes('Advisory only: nothing here proposes, approves or runs a change.'), 'the list says findings are advisory');
+    // Since 10bfe276 the notice is the lede plus the "How this works" box
+    // (the single sentence "Advisory only: ..." was split); both must stay.
+    check(text.includes('advisory only.') && text.includes('Nothing here proposes, approves or runs a change.'), 'the list says findings are advisory');
     const cves = await page.evaluate(() => Array.from(document.querySelectorAll('tr.vuln-cve td:first-child'), (td) => ({
       text: td.textContent, link: td.querySelector('a') ? td.querySelector('a').getAttribute('href') : null })));
     const hostileRow = cves.find((c) => c.text.includes(hostile.id));
