@@ -955,9 +955,14 @@ func TestIntegrityBaselineChainFromScanToTamperFinding(t *testing.T) {
 	if !strings.Contains(srv.log.String(), baselineReportStoredMsg) {
 		t.Fatalf("the server did not store the list on the executor's match; log:\n%s", srv.log.String())
 	}
+	// Before the change the page must not show this host's finding. The
+	// check is on the finding's own line, not on the heading, so it holds
+	// whether or not the heading is rendered without findings. The wait
+	// below needs that same line, which the restart after the change makes
+	// the executor produce.
 	_, _, status := integrityReq(t, srv.base, http.MethodGet, integrityStatusPath, token, "")
-	if strings.Contains(status, "Offene Baseline-Abweichungen") {
-		t.Fatalf("a tamper finding before any change:\n%s", status)
+	if strings.Contains(status, "Host "+sc.host+": berechneter Digest") {
+		t.Fatalf("a tamper finding for %s before any change:\n%s", sc.host, status)
 	}
 
 	// The server's stored list changes while the server is down. Its first
@@ -976,15 +981,32 @@ func TestIntegrityBaselineChainFromScanToTamperFinding(t *testing.T) {
 	srv.stop(t)
 
 	// A restart with a webhook: the first notification sync sends the open
-	// finding. The message is an integrity notification and names no path.
+	// finding. Every message the receiver gets is checked: the cleanup runs
+	// the check again over all of them, after the server has stopped, so a
+	// later notification is checked too.
 	sink, hook := newIntegritySink(t)
+	t.Cleanup(func() { checkIntegrityWebhookBodies(t, sink.received(), sc.hostPath) })
 	srv = startIntegrityServer(t, r, dir, hook)
 	waitFor(t, "an integrity notification at the webhook", func() bool { return len(sink.received()) > 0 })
-	for _, b := range sink.received() {
-		if !strings.Contains(b, `"kind":"integrity.`) {
-			t.Errorf("webhook message is not an integrity notification: %s", b)
+	checkIntegrityWebhookBodies(t, sink.received(), sc.hostPath)
+}
+
+// checkIntegrityWebhookBodies checks each webhook body: it is a JSON object
+// whose kind is an integrity kind, and it names no host path (neither the
+// file's path nor any /etc/ path). The kind is read from the parsed object,
+// so the check does not depend on the JSON's spacing.
+func checkIntegrityWebhookBodies(t *testing.T, bodies []string, hostPath string) {
+	t.Helper()
+	for _, b := range bodies {
+		var p map[string]any
+		if err := json.Unmarshal([]byte(b), &p); err != nil {
+			t.Errorf("webhook body is not a JSON object (%v): %s", err, b)
+			continue
 		}
-		if strings.Contains(b, "/etc/") || strings.Contains(b, sc.hostPath) {
+		if k, _ := p["kind"].(string); !strings.HasPrefix(k, "integrity.") {
+			t.Errorf("webhook message is not an integrity notification (kind %q): %s", k, b)
+		}
+		if strings.Contains(b, "/etc/") || strings.Contains(b, hostPath) {
 			t.Errorf("webhook message names a host path: %s", b)
 		}
 	}
