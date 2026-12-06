@@ -676,6 +676,23 @@ func TestStatusShowsGapsAndIncompleteHours(t *testing.T) {
 	}
 }
 
+// TestStatusCountsBudgetExhaustedHourAsIncomplete: the store accepts the
+// budget_exhausted reason and counts the hour incomplete like any other.
+func TestStatusCountsBudgetExhaustedHourAsIncomplete(t *testing.T) {
+	c := &clock{t: base.Add(2 * time.Hour)}
+	s := openTest(t, c)
+	inc := trafficHour(base)
+	inc.Reasons = []netdevcontract.FWLogReason{netdevcontract.FWLogReasonBudgetExhausted}
+	mustIngest(t, s, inc, base.Add(time.Hour))
+	st, err := s.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Sources) != 1 || st.Sources[0].Stored != 1 || st.Sources[0].Incomplete != 1 || st.Incomplete != 1 {
+		t.Fatalf("status %+v", st)
+	}
+}
+
 func TestReaderAppliesAgeBoundariesWithoutPruning(t *testing.T) {
 	c := &clock{t: base.Add(2 * time.Hour)}
 	s := openTest(t, c)

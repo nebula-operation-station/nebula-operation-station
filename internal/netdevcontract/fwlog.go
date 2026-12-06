@@ -91,9 +91,12 @@ const (
 	FWLogReasonInvalidRecords FWLogReason = "invalid_records"
 	FWLogReasonJobFailed      FWLogReason = "job_failed"
 	FWLogReasonMemoryCap      FWLogReason = "memory_cap"
+	// FWLogReasonBudgetExhausted marks an hour the lease budget cut before the
+	// last page (spec 07 v34-07-01); it is never re-read automatically.
+	FWLogReasonBudgetExhausted FWLogReason = "budget_exhausted"
 )
 
-var fwLogReasons = []FWLogReason{FWLogReasonInvalidRecords, FWLogReasonJobFailed, FWLogReasonKeyCap,
+var fwLogReasons = []FWLogReason{FWLogReasonBudgetExhausted, FWLogReasonInvalidRecords, FWLogReasonJobFailed, FWLogReasonKeyCap,
 	FWLogReasonMemoryCap, FWLogReasonNlogsCap}
 
 // FWLogReasons returns the closed set of incomplete reasons in canonical

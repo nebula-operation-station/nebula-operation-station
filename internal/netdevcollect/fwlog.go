@@ -66,11 +66,12 @@ func IsFWLogSpoolName(name string) bool {
 
 // fwlogReasonNames maps the executor's incomplete reasons to the contract.
 var fwlogReasonNames = map[pb.NetDevFWLogReason]netdevcontract.FWLogReason{
-	pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_KEY_CAP:         netdevcontract.FWLogReasonKeyCap,
-	pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_NLOGS_CAP:       netdevcontract.FWLogReasonNlogsCap,
-	pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_INVALID_RECORDS: netdevcontract.FWLogReasonInvalidRecords,
-	pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_JOB_FAILED:      netdevcontract.FWLogReasonJobFailed,
-	pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_MEMORY_CAP:      netdevcontract.FWLogReasonMemoryCap,
+	pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_KEY_CAP:          netdevcontract.FWLogReasonKeyCap,
+	pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_NLOGS_CAP:        netdevcontract.FWLogReasonNlogsCap,
+	pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_INVALID_RECORDS:  netdevcontract.FWLogReasonInvalidRecords,
+	pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_JOB_FAILED:       netdevcontract.FWLogReasonJobFailed,
+	pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_MEMORY_CAP:       netdevcontract.FWLogReasonMemoryCap,
+	pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_BUDGET_EXHAUSTED: netdevcontract.FWLogReasonBudgetExhausted,
 }
 
 // errFWLogPayload marks a log payload that does not convert or validate.
