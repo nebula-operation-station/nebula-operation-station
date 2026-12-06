@@ -5,8 +5,10 @@ package serverconfig
 // Help assistant LLM settings (ADR 0014 D5, docs/implementation/help-
 // assistant.md row AS-08). The model mirrors the vulnerability agent's
 // LLM settings of va09 (internal/vulnstore/agentcfg.go): the same
-// fields, the same bounds and the same validation rules, with two
-// deliberate differences that the ADR fixes:
+// fields. The URL and model rules and their bounds come from that package
+// itself — vulnstore.ValidateAgentLLMURL, vulnstore.MaxAgentLLMURL and
+// vulnstore.MaxAgentLLMModel — not from copies here, with deliberate
+// differences that the ADR fixes:
 //
 //   - the assistant's Enabled switch defaults to false (the vulnerability
 //     agent defaults to true), and the two switches never affect each
@@ -20,19 +22,17 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
-	"strconv"
-	"strings"
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/vulnstore"
 )
 
 const (
-	// MaxAssistantURL bounds the assistant's LLM base URL in bytes. It
-	// mirrors vulnstore.MaxAgentLLMURL so the two settings stay alike.
-	MaxAssistantURL = 512
-	// MaxAssistantModel bounds the assistant's model name in bytes. It
-	// mirrors vulnstore.MaxAgentLLMModel.
-	MaxAssistantModel = 128
+	// MaxAssistantCredentialRef bounds the credential reference in
+	// bytes; the executor's credential references carry the same bound
+	// (internal/executordb: at most 64 bytes). A reference is not a
+	// secret, so its charset rule is the one the URL and model rules
+	// apply: printable ASCII without spaces.
+	MaxAssistantCredentialRef = 64
 	// MaxAssistantSourceAddresses bounds the NOS source addresses the
 	// assistant may present with --from (ADR 0014 Q6: at most four).
 	MaxAssistantSourceAddresses = 4
@@ -48,15 +48,18 @@ const (
 type AssistantSettings struct {
 	// URL is the OpenAI-compatible base URL of the assistant's LLM, e.g.
 	// "https://192.168.0.26:11434/v1". Empty means no endpoint is set;
-	// like the vulnerability agent's URL it may stay empty while the
-	// assistant is disabled. See Problems for the rules.
+	// like the vulnerability agent's settings, an empty URL is valid even
+	// while the settings are enabled, and the consumer's own configuration
+	// then wins. See Problems for the rules.
 	URL string `json:"url"`
 	// Model is the model name the assistant asks for. It must not be
 	// empty while Enabled is true.
 	Model string `json:"model"`
 	// CredentialRef is a reference to the stored credential (for example
-	// a vault path), never the credential itself. A plain-HTTP URL is
-	// refused together with a credential reference.
+	// a vault path), never the credential itself. Empty means no
+	// credential is configured; otherwise at most
+	// MaxAssistantCredentialRef bytes of printable ASCII without spaces.
+	// A plain-HTTP URL is refused together with a credential reference.
 	CredentialRef string `json:"credential_ref,omitempty"`
 	// AllowPlainHTTP permits an http:// URL. Like the ops agent's
 	// setting of the same name (ADR 0016), it is off by default and only
@@ -69,7 +72,8 @@ type AssistantSettings struct {
 	// SourceAddresses are the NOS source addresses the assistant presents
 	// with --from (ADR 0014 Q6: admin-set, never inferred, at most
 	// MaxAssistantSourceAddresses of them). Each entry is a bare IP
-	// address, validated with net/netip.
+	// address, validated with net/netip; duplicates are refused after
+	// canonicalising with netip.Addr.Unmap.
 	SourceAddresses []string `json:"source_addresses,omitempty"`
 }
 
@@ -80,66 +84,49 @@ func (a AssistantSettings) Problems() []string {
 	var problems []string
 	problems = append(problems, a.urlProblems()...)
 	problems = append(problems, a.modelProblems()...)
+	problems = append(problems, a.credentialRefProblems()...)
 	problems = append(problems, a.sourceAddressProblems()...)
 	return problems
 }
 
-// urlProblems validates the base URL: empty is allowed (the settings may
-// stay unset while the assistant is off); otherwise it follows the
-// vulnerability agent's rules (internal/vulnstore.ValidateAgentLLMURL):
-// at most MaxAssistantURL bytes, printable ASCII without spaces or
-// backslashes, no userinfo, query or fragment, an absolute http or https
-// URL with a host and an optional port of 1-65535. On top of that, plain
-// HTTP needs AllowPlainHTTP and is never combined with a CredentialRef.
+// urlProblems validates the base URL. Empty is allowed — exactly like the
+// vulnerability agent's settings, where an empty URL is valid even while
+// the agent is enabled and the agent's own configuration then wins; the
+// assistant does the same, so an empty URL is fine while the assistant is
+// enabled too. Otherwise the vulnerability agent's rules apply verbatim
+// (vulnstore.ValidateAgentLLMURL): at most vulnstore.MaxAgentLLMURL
+// bytes, printable ASCII without spaces or backslashes, no userinfo,
+// query or fragment, an absolute http or https URL with a host and an
+// optional port of 1-65535. On top of that, the assistant's own rules:
+// plain HTTP needs AllowPlainHTTP and is never combined with a
+// CredentialRef.
 func (a AssistantSettings) urlProblems() []string {
 	if a.URL == "" {
 		return nil
 	}
 	var problems []string
-	if len(a.URL) > MaxAssistantURL {
-		problems = append(problems, fmt.Sprintf("assistant.url: at most %d bytes", MaxAssistantURL))
+	if err := vulnstore.ValidateAgentLLMURL(a.URL); err != nil {
+		return append(problems, err.Error())
 	}
-	if !isPrintableASCII(a.URL) || strings.ContainsRune(a.URL, '\\') {
-		problems = append(problems, "assistant.url: must be printable ASCII without spaces or backslashes")
-	}
-	if strings.ContainsAny(a.URL, "?#@") {
-		problems = append(problems, "assistant.url: must not carry userinfo, a query or a fragment")
-	}
-	u, err := url.Parse(a.URL)
-	if err != nil {
-		problems = append(problems, "assistant.url: is not a valid URL; the scheme must be http or https")
-	} else {
-		if u.Scheme != "http" && u.Scheme != "https" {
-			problems = append(problems, "assistant.url: scheme must be http or https")
+	// The shared validator passed, so the URL parsed and its scheme is
+	// http or https; only the assistant's own plain-HTTP rules follow.
+	if u, err := url.Parse(a.URL); err == nil && u.Scheme == "http" {
+		if !a.AllowPlainHTTP {
+			problems = append(problems, "assistant.url: plain http requires allow_plain_http")
 		}
-		if u.Opaque != "" || u.User != nil || u.Hostname() == "" {
-			problems = append(problems, "assistant.url: must be an absolute URL with a host")
-		}
-		if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-			problems = append(problems, "assistant.url: must not carry a query or a fragment")
-		}
-		if port := u.Port(); port != "" {
-			n, err := strconv.Atoi(port)
-			if err != nil || n < 1 || n > 65535 {
-				problems = append(problems, "assistant.url: port must be 1-65535")
-			}
-		}
-		if u.Scheme == "http" {
-			if !a.AllowPlainHTTP {
-				problems = append(problems, "assistant.url: plain http requires allow_plain_http")
-			}
-			if a.CredentialRef != "" {
-				problems = append(problems, "assistant.url: plain http must not be combined with a credential reference")
-			}
+		if a.CredentialRef != "" {
+			problems = append(problems, "assistant.url: plain http must not be combined with a credential reference")
 		}
 	}
 	return problems
 }
 
 // modelProblems validates the model name: empty while the assistant is
-// disabled, otherwise at most MaxAssistantModel bytes of printable ASCII
-// without spaces, like the vulnerability agent's model rule
-// (internal/vulnstore.validateAgentModel).
+// disabled, otherwise at most vulnstore.MaxAgentLLMModel bytes of
+// printable ASCII without spaces. The bound is the vulnerability agent's
+// (vulnstore.MaxAgentLLMModel); its charset rule lives in the unexported
+// vulnstore.validateAgentModel, so the check stays local but uses the
+// shared bound.
 func (a AssistantSettings) modelProblems() []string {
 	if a.Model == "" {
 		if a.Enabled {
@@ -147,8 +134,8 @@ func (a AssistantSettings) modelProblems() []string {
 		}
 		return nil
 	}
-	if len(a.Model) > MaxAssistantModel {
-		return []string{fmt.Sprintf("assistant.model: at most %d bytes", MaxAssistantModel)}
+	if len(a.Model) > vulnstore.MaxAgentLLMModel {
+		return []string{fmt.Sprintf("assistant.model: at most %d bytes", vulnstore.MaxAgentLLMModel)}
 	}
 	if !isPrintableASCII(a.Model) {
 		return []string{"assistant.model: must be printable ASCII without spaces"}
@@ -156,16 +143,38 @@ func (a AssistantSettings) modelProblems() []string {
 	return nil
 }
 
+// credentialRefProblems validates the credential reference: empty means
+// no credential is configured; otherwise at most
+// MaxAssistantCredentialRef bytes of printable ASCII without spaces —
+// the same charset rule the vulnerability agent's URL and model rules
+// apply. The problem texts are fixed; the value itself never appears in
+// one (a reference must stay a short, fixed-shape token, and secrets
+// never appear in problems, errors or logs).
+func (a AssistantSettings) credentialRefProblems() []string {
+	if a.CredentialRef == "" {
+		return nil
+	}
+	var problems []string
+	if len(a.CredentialRef) > MaxAssistantCredentialRef {
+		problems = append(problems, fmt.Sprintf("assistant.credential_ref: at most %d bytes", MaxAssistantCredentialRef))
+	}
+	if !isPrintableASCII(a.CredentialRef) {
+		problems = append(problems, "assistant.credential_ref: must be printable ASCII without spaces")
+	}
+	return problems
+}
+
 // sourceAddressProblems validates the NOS source addresses (ADR 0014 Q6):
 // at most MaxAssistantSourceAddresses of them, each a bare IP address
 // parsed with net/netip; a zone ID and a network prefix are refused.
-// IPv4-in-IPv6 addresses are accepted as written; unmapping them is the
-// consumer's job.
+// Every address is canonicalised with netip.Addr.Unmap for the duplicate
+// check, so "10.0.0.1" plus "::ffff:10.0.0.1" is refused as a duplicate.
 func (a AssistantSettings) sourceAddressProblems() []string {
 	if len(a.SourceAddresses) > MaxAssistantSourceAddresses {
 		return []string{fmt.Sprintf("assistant.source_addresses: at most %d addresses", MaxAssistantSourceAddresses)}
 	}
 	var problems []string
+	seen := make(map[netip.Addr]int, len(a.SourceAddresses))
 	for i, s := range a.SourceAddresses {
 		addr, err := netip.ParseAddr(s)
 		if err != nil {
@@ -175,6 +184,12 @@ func (a AssistantSettings) sourceAddressProblems() []string {
 		if addr.Zone() != "" {
 			problems = append(problems, fmt.Sprintf("assistant.source_addresses[%d]: must not carry a zone", i))
 		}
+		addr = addr.Unmap()
+		if first, dup := seen[addr]; dup {
+			problems = append(problems, fmt.Sprintf("assistant.source_addresses[%d]: duplicates [%d]", i, first))
+			continue
+		}
+		seen[addr] = i
 	}
 	return problems
 }
