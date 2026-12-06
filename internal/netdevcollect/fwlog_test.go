@@ -242,6 +242,46 @@ func TestLogReadFailureRetriesSameHourThenCatchesUp(t *testing.T) {
 	}
 }
 
+// TestBudgetExhaustedHourIsNeverReReadAutomatically: an hour the executor
+// returns incomplete with budget_exhausted is spooled as is and asked for
+// exactly once; neither the hourly schedule, the catch-up nor the retry logic
+// reads it again (spec 07 v34-07-01).
+func TestBudgetExhaustedHourIsNeverReReadAutomatically(t *testing.T) {
+	p, logs, s, clock := newLogPoller(logDevice("fw-1"))
+	logs.respond = func(in *pb.ReadNetDeviceRequest) *pb.ReadNetDeviceResponse {
+		resp := logResponse(in, 5)
+		resp.Incomplete = true
+		if h := resp.GetPanosLogTrafficHourly(); h != nil {
+			h.Reasons = []pb.NetDevFWLogReason{pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_BUDGET_EXHAUSTED}
+		} else {
+			resp.GetPanosLogThreatHourly().Reasons = []pb.NetDevFWLogReason{pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_BUDGET_EXHAUSTED}
+		}
+		return resp
+	}
+	for range 6 * 60 {
+		clock.Advance(time.Minute)
+		cycle(t, p)
+	}
+	seen := map[time.Time]int{}
+	for _, c := range logs.callsOf(logTraffic) {
+		seen[c.hour]++
+	}
+	for h, n := range seen {
+		if n != 1 {
+			t.Fatalf("hour %v read %d times", h, n)
+		}
+	}
+	tr := logWrites(s, ReadPANOSLogTraffic)
+	if len(tr) == 0 || len(tr) != len(seen) {
+		t.Fatalf("spooled %d hours, read %d", len(tr), len(seen))
+	}
+	for _, h := range tr {
+		if !h.Incomplete() || !slices.Equal(h.Reasons, []netdevcontract.FWLogReason{netdevcontract.FWLogReasonBudgetExhausted}) {
+			t.Fatalf("spooled hour %v reasons %v", h.Hour, h.Reasons)
+		}
+	}
+}
+
 func TestLogReadsBehindTheCatchUpWindowAreSkipped(t *testing.T) {
 	p, logs, _, clock := newLogPoller(logDevice("fw-1"))
 	logs.failUntil = pollStart.Add(FWLogMaxCatchUp + 5*time.Hour)

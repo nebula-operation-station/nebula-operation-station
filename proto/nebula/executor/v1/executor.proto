@@ -4461,6 +4461,7 @@ enum NetDevFWLogReason {
   NET_DEV_FW_LOG_REASON_INVALID_RECORDS = 3;
   NET_DEV_FW_LOG_REASON_JOB_FAILED = 4;
   NET_DEV_FW_LOG_REASON_MEMORY_CAP = 5;
+  NET_DEV_FW_LOG_REASON_BUDGET_EXHAUSTED = 6;
 }
 
 // NetDevFWLogAttrSet mirrors netdevcontract.FWLogAttrSet: at most 8

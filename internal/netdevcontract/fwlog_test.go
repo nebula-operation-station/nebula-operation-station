@@ -35,7 +35,8 @@ func validThreatHour() FWLogHour {
 
 func TestValidateFWLogHourAcceptsValidHours(t *testing.T) {
 	for _, h := range []FWLogHour{validTrafficHour(), validThreatHour(),
-		{DeviceID: "pa-1", Type: FWLogTraffic, Hour: testFWHour, Reasons: []FWLogReason{FWLogReasonJobFailed}}} {
+		{DeviceID: "pa-1", Type: FWLogTraffic, Hour: testFWHour, Reasons: []FWLogReason{FWLogReasonJobFailed}},
+		{DeviceID: "pa-1", Type: FWLogTraffic, Hour: testFWHour, Reasons: []FWLogReason{FWLogReasonBudgetExhausted, FWLogReasonJobFailed}}} {
 		if err := ValidateFWLogHour(h); err != nil {
 			t.Fatalf("valid hour refused: %v", err)
 		}
@@ -51,6 +52,7 @@ func TestValidateFWLogHourRefusesContractViolations(t *testing.T) {
 		"mixed lists":        func(h *FWLogHour) { h.Threats = []FWThreatAggregate{} },
 		"unknown reason":     func(h *FWLogHour) { h.Reasons = []FWLogReason{"partial"} },
 		"unsorted reasons":   func(h *FWLogHour) { h.Reasons = []FWLogReason{FWLogReasonNlogsCap, FWLogReasonJobFailed} },
+		"unsorted budget":    func(h *FWLogHour) { h.Reasons = []FWLogReason{FWLogReasonJobFailed, FWLogReasonBudgetExhausted} },
 		"repeated reason":    func(h *FWLogHour) { h.Reasons = []FWLogReason{FWLogReasonJobFailed, FWLogReasonJobFailed} },
 		"dropped no reason":  func(h *FWLogHour) { h.DroppedKeys = 1 },
 		"key_cap no count":   func(h *FWLogHour) { h.Reasons = []FWLogReason{FWLogReasonKeyCap} },
