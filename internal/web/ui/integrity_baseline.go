@@ -45,6 +45,19 @@ import (
 // `nebula integrity approve` on the executor host. The executor refuses a
 // browser approval of such a proposal anyway.
 //
+// CLI approvals reach the server through this page (decided: confirmation
+// by button on this page, designfragen #12 B, #15 C; there is no
+// CLI-to-server channel and no other way in). The executor drops a
+// proposal when the CLI approves it, and its approved state is not
+// readable by the server role, so the page keeps the executor's full
+// rendering of a CLI-only proposal while it is pending: the one requested
+// here (ProposeBaseline), or, when the host page shows a pending CLI-only
+// proposal it does not hold, the one ListPendingBaselines renders for its
+// digest. Once that proposal is no longer pending, the host page offers to
+// take over the server list; the POST (admin only, like every request of
+// the page) hands the held rendering to ConfirmCLI, which stores the list
+// only when the executor's CompareBaselineList answers match.
+//
 // Previous digest: BaselineProposal does not carry it (open maintainer
 // question, as in `nebula integrity pending`); the page says so and does
 // not show a server-side substitute. The executor binds the previous digest
@@ -89,6 +102,16 @@ const (
 	maxIntegrityAssertionBytes = 16 << 10
 	// maxIntegrityHeld bounds the proposals the page holds for approval.
 	maxIntegrityHeld = 64
+	// integrityConfirmCLISuffix follows the per-host path: the POST that
+	// confirms a CLI approval.
+	integrityConfirmCLISuffix = "/confirm-cli"
+	// maxIntegrityConfirmFormBytes bounds the confirmation form body (one
+	// digest).
+	maxIntegrityConfirmFormBytes = 4 << 10
+	// integrityCLIConfirmWindow is how long after the proposal's expiry a
+	// held CLI-only proposal may still be confirmed: the CLI approves it
+	// up to its expiry.
+	integrityCLIConfirmWindow = 24 * time.Hour
 )
 
 // integrityCSP is the page policy, the same as every other page
@@ -106,13 +129,37 @@ const integrityProposeUnavailableText = "Executor not available: the proposal co
 // list for the host. A browser approval is recorded by applying the
 // executor's difference entries to that list; without it the server could
 // not follow the executor, so the page offers no browser approval (no
-// approval past the server's list) and stores nothing another way.
-const integrityNoServerListText = "The server holds no approved list for this host: the initial baseline and CLI approvals are not recorded on the server (open maintainer question, designfragen #12). The server compares nothing for this host and this page offers no browser approval; approve on the executor host with the CLI."
+// approval past the server's list). A CLI approval is taken over only by
+// the confirmation on this page (designfragen #12 B, #15 C; previously an
+// open maintainer question).
+const integrityNoServerListText = "The server holds no approved list for this host: it compares nothing for this host and this page offers no browser approval. Decided (designfragen #12 B, #15 C): approve the initial baseline on the executor host with the CLI, then confirm that approval once with the button on this page; the server takes the list over only when the executor confirms it."
+
+// Texts of the CLI confirmation; every refusal says that nothing was
+// taken over.
+const (
+	integrityConfirmStillPendingText = "This proposal is still pending at the executor: approve it with the CLI first. Nothing was taken over."
+	integrityConfirmNotHeldText      = "This page holds no CLI-approved proposal with this digest for the host; open the host page again. Nothing was taken over."
+	integrityConfirmUnavailableText  = "Executor not available: the list could not be confirmed. Nothing was taken over; try again."
+	integrityConfirmNoneText         = "The executor holds no approved baseline for this host: approve the proposal with the CLI first. Nothing was taken over."
+	integrityConfirmMismatchText     = "The executor did not confirm this list: it is not the baseline the executor approved (the executor reports integrity.baseline_tamper). Nothing was taken over."
+	integrityConfirmFailedText       = "The server could not take over the list (see the server log). Nothing was taken over."
+)
 
 // ErrIntegrityNoServerList is returned (wrapped) by the Approved callback
 // when the server holds no approved list for the host to record the
 // approval on.
 var ErrIntegrityNoServerList = errors.New("ui: integrity baseline: the server holds no approved list for the host")
+
+// Errors the ConfirmCLI callback returns (wrapped); nothing is stored in
+// any of these cases.
+var (
+	// ErrIntegrityCLIMismatch: the executor answered mismatch for the list.
+	ErrIntegrityCLIMismatch = errors.New("ui: integrity baseline: the executor reports a mismatch of the confirmed list")
+	// ErrIntegrityCLINone: the executor holds no approved baseline.
+	ErrIntegrityCLINone = errors.New("ui: integrity baseline: the executor holds no approved baseline")
+	// ErrIntegrityCLIUnavailable: the executor could not be asked.
+	ErrIntegrityCLIUnavailable = errors.New("ui: integrity baseline: the executor could not confirm the list")
+)
 
 // IntegrityBaselineExecutor is the executor surface of the page.
 type IntegrityBaselineExecutor interface {
@@ -160,6 +207,15 @@ type IntegrityBaselineOptions struct {
 	// error wrapping ErrIntegrityNoServerList when the server holds no
 	// list to record it on. Optional.
 	Approved func(ctx context.Context, host string, p *pb.BaselineProposal) error
+	// ConfirmCLI is called when the admin confirms on the page that a held
+	// CLI-only proposal was approved with the CLI, with that proposal
+	// exactly as the executor rendered it. It stores the proposal's list
+	// only when the executor confirms it (match) and otherwise returns an
+	// error wrapping ErrIntegrityCLIMismatch, ErrIntegrityCLINone or
+	// ErrIntegrityCLIUnavailable, or another error; nothing is stored then.
+	// Optional: without it the page offers no confirmation and does not
+	// read pending proposals by digest.
+	ConfirmCLI func(ctx context.Context, host string, p *pb.BaselineProposal) error
 	// Authorize reports whether the request may use the page (admin);
 	// required.
 	Authorize func(r *http.Request) bool
@@ -182,6 +238,9 @@ type IntegrityBaseline struct {
 	// approved are the digests of proposals the executor accepted through
 	// this page, by host (executor data: its rendered proposal digest).
 	approved map[string]string
+	// confirmed are the digests of CLI approvals the executor confirmed
+	// through this page's confirmation, by host.
+	confirmed map[string]string
 }
 
 // heldBaseline is one proposal requested through this page.
@@ -209,7 +268,7 @@ func NewIntegrityBaseline(o IntegrityBaselineOptions) (*IntegrityBaseline, error
 	if err != nil {
 		return nil, fmt.Errorf("ui: parse template integrity_baseline: %w", err)
 	}
-	return &IntegrityBaseline{o: o, page: page, held: map[string]heldBaseline{}, approved: map[string]string{}}, nil
+	return &IntegrityBaseline{o: o, page: page, held: map[string]heldBaseline{}, approved: map[string]string{}, confirmed: map[string]string{}}, nil
 }
 
 // Register adds the page's routes to mux.
@@ -218,6 +277,9 @@ func (ib *IntegrityBaseline) Register(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+integrityHostPath+"{host}", ib.handleHost)
 	mux.HandleFunc("POST "+integrityHostPath+"{host}/propose", ib.handlePropose)
 	mux.HandleFunc("POST "+integrityHostPath+"{host}/approve", ib.handleApprove)
+	if ib.o.ConfirmCLI != nil {
+		mux.HandleFunc("POST "+integrityHostPath+"{host}"+integrityConfirmCLISuffix, ib.handleConfirmCLI)
+	}
 	mux.HandleFunc("GET "+integrityApproveScriptPath, ib.handleScript)
 }
 
@@ -278,6 +340,13 @@ type integrityView struct {
 	NoServerList     bool
 	NoServerListText string
 	Proposal         *integrityProposalView
+	// CLIConfirm is the held CLI-only proposal that is no longer pending
+	// at the executor; the page offers to take over its list.
+	CLIConfirm  *integrityProposalView
+	ConfirmPath string
+	// CLIConfirmed is the digest of the last CLI approval the executor
+	// confirmed through the page's confirmation.
+	CLIConfirmed string
 }
 
 type integrityPageData struct {
@@ -386,8 +455,12 @@ func (ib *IntegrityBaseline) pending(ctx context.Context, host string) (*pb.Base
 }
 
 func (ib *IntegrityBaseline) hostView(host string) *integrityView {
+	ib.mu.Lock()
+	confirmed := ib.confirmed[host]
+	ib.mu.Unlock()
 	return &integrityView{Step: "host", HostID: host, ApprovePath: integrityHostPath + host + "/approve",
-		ProposePath: integrityHostPath + host + "/propose", ApprovedDigest: ib.approvedDigest(host)}
+		ProposePath: integrityHostPath + host + "/propose", ApprovedDigest: ib.approvedDigest(host),
+		ConfirmPath: integrityHostPath + host + integrityConfirmCLISuffix, CLIConfirmed: confirmed}
 }
 
 func (ib *IntegrityBaseline) handleHost(w http.ResponseWriter, r *http.Request) {
@@ -422,14 +495,176 @@ func (ib *IntegrityBaseline) handleHost(w http.ResponseWriter, r *http.Request) 
 		// as the executor rendered it, with its approve button while the
 		// challenge is valid and the server holds a list to record the
 		// approval on.
-		if hp, opts, ok := ib.heldFor(host, p.GetProposalDigest()); ok {
+		hp, opts, ok := ib.heldFor(host, p.GetProposalDigest())
+		if !ok && v.Proposal.CLIOnly && ib.o.ConfirmCLI != nil {
+			// A CLI-only proposal requested elsewhere: the page keeps the
+			// executor's full rendering while it is pending, so a CLI
+			// approval of it can be confirmed here afterwards.
+			hp, ok = ib.readFull(r.Context(), host, p.GetProposalDigest())
+		}
+		if ok {
 			v.Proposal = ib.proposalView(host, hp)
 			if hasList && listErr == nil {
 				v.Proposal.OptionsJSON = opts
 			}
 		}
 	}
+	if ib.o.ConfirmCLI != nil && err == nil && listErr == nil {
+		if x := ib.confirmable(host, p.GetProposalDigest(), hasList); x != nil {
+			v.CLIConfirm = ib.proposalView(host, x)
+		}
+	}
 	ib.render(w, r, http.StatusOK, v)
+}
+
+// readFull reads the executor's full rendering of host's pending proposal
+// with digest (ListPendingBaselines selected by digest; it approves
+// nothing) and holds it without request options. A failure is logged and
+// leaves the page as it was.
+func (ib *IntegrityBaseline) readFull(ctx context.Context, host, digest string) (*pb.BaselineProposal, bool) {
+	if validDigest(digest) == "" {
+		return nil, false
+	}
+	cctx, cancel := context.WithTimeout(ctx, integrityCallTimeout)
+	defer cancel()
+	resp, err := ib.o.Executor.ListPendingBaselines(cctx, &pb.ListPendingBaselinesRequest{HostId: host, ProposalDigest: digest})
+	if err != nil {
+		if !integrityUnavailable(err) {
+			ib.o.Log.Warn("integrity baselines: read the pending proposal", "host", host, "error", err)
+		}
+		return nil, false
+	}
+	for _, q := range resp.GetProposals() {
+		if q.GetHostId() == host && q.GetProposalDigest() == digest && len(q.GetEntries()) > 0 {
+			ib.hold(host, q, "", time.Time{})
+			return q, true
+		}
+	}
+	return nil, false
+}
+
+// confirmable returns the held CLI-only proposal of host whose CLI
+// approval the page may confirm, or nil: it is no longer the executor's
+// pending proposal (pending is that digest, "" for none), it is at most
+// integrityCLIConfirmWindow past its expiry, and it fits the server's
+// list (an initial proposal only without a list, a change only with one).
+// Whether the CLI approved it is decided by the executor's comparison.
+func (ib *IntegrityBaseline) confirmable(host, pending string, hasList bool) *pb.BaselineProposal {
+	ib.mu.Lock()
+	defer ib.mu.Unlock()
+	x, ok := ib.held[host]
+	switch {
+	case !ok, !integrityCLIOnly(x.p), validDigest(x.p.GetProposalDigest()) == "",
+		x.p.GetProposalDigest() == pending, x.p.GetInitial() == hasList,
+		!ib.o.Now().Before(time.Unix(x.p.GetExpiryUnix(), 0).Add(integrityCLIConfirmWindow)):
+		return nil
+	}
+	return x.p
+}
+
+// integrityCLIOnly reports whether the executor's rendering p can only be
+// approved with the CLI (as proposalView shows it).
+func integrityCLIOnly(p *pb.BaselineProposal) bool {
+	if p.GetCliOnly() || p.GetInitial() || p.GetCriticalClassEntryCount() > 0 {
+		return true
+	}
+	for _, e := range p.GetEntries() {
+		if e.GetCriticalClass() {
+			return true
+		}
+	}
+	return false
+}
+
+// handleConfirmCLI takes over the list of a held CLI-only proposal after
+// the admin approved it with the CLI (designfragen #12 B, #15 C). It is
+// posted by formpost.js (data-fetch) like the propose form and answers
+// with Post/Redirect/Get: 303 to the host page when the executor confirmed
+// the list and the server stored it, plain text otherwise, which
+// formpost.js shows as text. The form names only the digest the admin saw;
+// the list sent to the executor is the executor's own held rendering.
+func (ib *IntegrityBaseline) handleConfirmCLI(w http.ResponseWriter, r *http.Request) {
+	if !ib.allowed(w, r, false) {
+		return
+	}
+	host, ok := hostOf(w, r)
+	if !ok {
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxIntegrityConfirmFormBytes)
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "The form could not be read.", http.StatusBadRequest)
+		return
+	}
+	digest := validDigest(r.PostForm.Get("digest"))
+	if digest == "" {
+		http.Error(w, "The form names no valid proposal digest. Nothing was taken over.", http.StatusBadRequest)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 2*integrityCallTimeout)
+	defer cancel()
+	hasList, err := ib.serverList(ctx, host)
+	if err != nil {
+		http.Error(w, "The server's approved list could not be read. Nothing was taken over.", http.StatusBadGateway)
+		return
+	}
+	cur, err := ib.pending(ctx, host)
+	if err != nil {
+		if integrityUnavailable(err) {
+			http.Error(w, integrityConfirmUnavailableText, http.StatusServiceUnavailable)
+			return
+		}
+		ib.o.Log.Error("integrity baselines: list pending", "host", host, "error", err)
+		http.Error(w, "The executor's pending proposal could not be read. Nothing was taken over.", http.StatusBadGateway)
+		return
+	}
+	if cur.GetProposalDigest() == digest {
+		http.Error(w, integrityConfirmStillPendingText, http.StatusConflict)
+		return
+	}
+	x := ib.confirmable(host, cur.GetProposalDigest(), hasList)
+	if x == nil || x.GetProposalDigest() != digest {
+		http.Error(w, integrityConfirmNotHeldText, http.StatusConflict)
+		return
+	}
+	err = ib.o.ConfirmCLI(ctx, host, x)
+	result := "stored"
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrIntegrityCLIUnavailable):
+		result = "unavailable"
+	case errors.Is(err, ErrIntegrityCLINone):
+		result = "none"
+	case errors.Is(err, ErrIntegrityCLIMismatch):
+		result = "mismatch"
+	default:
+		result = "not_stored"
+		ib.o.Log.Error("integrity baselines: take over a CLI approval", "host", host, "error", err)
+	}
+	ib.mu.Lock()
+	// A stored, a refused (none) or a tampered (mismatch) proposal is not
+	// offered again; an unavailable executor may be asked again.
+	if y, ok := ib.held[host]; ok && y.p == x && result != "unavailable" {
+		delete(ib.held, host)
+	}
+	if result == "stored" {
+		ib.confirmed[host] = digest
+	}
+	ib.mu.Unlock()
+	ib.o.Log.Info("audit", "kind", "integrity_baseline_cli_confirmed", "host", host, "user", webUser(r),
+		"proposal_digest", digest, "server_list", result)
+	switch result {
+	case "stored":
+		http.Redirect(w, r, integrityHostPath+host, http.StatusSeeOther)
+	case "unavailable":
+		http.Error(w, integrityConfirmUnavailableText, http.StatusServiceUnavailable)
+	case "none":
+		http.Error(w, integrityConfirmNoneText, http.StatusConflict)
+	case "mismatch":
+		http.Error(w, integrityConfirmMismatchText, http.StatusConflict)
+	default:
+		http.Error(w, integrityConfirmFailedText, http.StatusBadGateway)
+	}
 }
 
 // serverList reports whether the server holds an approved list for host
@@ -685,14 +920,13 @@ func (ib *IntegrityBaseline) handleApprove(w http.ResponseWriter, r *http.Reques
 		// executor has committed; an aborted browser request must not
 		// leave the server's list behind).
 		//
-		// Open question to the maintainer (designfragen #12): if the
-		// server's list still falls behind the executor (a later CLI
-		// approval, which does not reach the server, or a record that
-		// failed after the executor committed), the next comparison
-		// answers mismatch and the page shows it as tamper
-		// (integrity.baseline_tamper), with no way to resolve it here.
-		// The tamper classification is deliberately left unchanged until
-		// the maintainer decides how CLI approvals reach the server.
+		// Decided (designfragen #12 B, #15 C; previously an open
+		// question): a later CLI approval reaches the server only through
+		// the confirmation by button on this page (handleConfirmCLI). Until
+		// the admin confirms it, or if a record failed after the executor
+		// committed, the next comparison answers mismatch and the page
+		// shows it as tamper (integrity.baseline_tamper); the tamper
+		// classification is unchanged.
 		if err := ib.o.Approved(ctx, host, x.p); errors.Is(err, ErrIntegrityNoServerList) {
 			ib.o.Log.Warn("integrity baselines: record approved list", "host", host, "error", err)
 			serverList = "none"
@@ -879,7 +1113,7 @@ func displayHostPath(raw []byte) string {
 // answered and the server holds no list, that state.
 func hostComparisonText(h IntegrityBaselineHost) string {
 	if h.Comparison == "" && h.NoServerList {
-		return "not compared: the server holds no approved list for this host (initial or CLI approval; designfragen #12)"
+		return "not compared: the server holds no approved list for this host (after a CLI approval, confirm it with the button on the host page; designfragen #12 B, #15 C)"
 	}
 	return comparisonText(h.Comparison)
 }

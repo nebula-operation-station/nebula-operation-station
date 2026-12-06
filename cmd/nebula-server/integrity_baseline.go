@@ -210,6 +210,7 @@ func mountBaselinePage(mux *http.ServeMux, b *baselineSync, exec ui.IntegrityBas
 		Hosts:      b.pageHosts,
 		ServerList: b.hasServerList,
 		Approved:   b.approvedThroughPage,
+		ConfirmCLI: b.confirmedThroughPage,
 		Authorize:  func(r *http.Request) bool { return isAdmin(r.Context()) },
 		Now:        b.now,
 		Log:        log,
@@ -313,6 +314,21 @@ func (b *baselineSync) approvedThroughPage(ctx context.Context, host string, p *
 	}
 	_, _ = b.compareHost(ctx, host)
 	return nil
+}
+
+// confirmedThroughPage takes over the list of a CLI approval the admin
+// confirmed on the page (decided: confirmation by button on the baseline
+// page, designfragen #12 B, #15 C): recordReportedApproval with the
+// proposal the executor rendered for the page, stored only on the
+// executor's match. Like approvedThroughPage it runs on a context of its
+// own, so an aborted browser request does not leave a confirmed list
+// unstored. The errors wrap the ui.ErrIntegrityCLI* sentinels the page
+// branches on.
+func (b *baselineSync) confirmedThroughPage(ctx context.Context, host string, p *pb.BaselineProposal) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), baselineRecordTimeout)
+	defer cancel()
+	_, err := b.recordReportedApproval(ctx, host, p)
+	return err
 }
 
 // ProposeBaseline implements ui.IntegrityBaselineExecutor.
@@ -630,7 +646,8 @@ func baselineExecutorUnavailable(err error) bool {
 // for that page (previously: no production caller). A CLI approval
 // (ApproveBaselineCLI goes from the CLI straight to the executor) is
 // stored only through recordReportedApproval, which first has the executor
-// confirm the reported list (designfragen #12, fallback B).
+// confirm the list (decided: confirmation by button on the baseline page,
+// designfragen #12 B, #15 C; confirmedThroughPage).
 func (b *baselineSync) recordApprovedProposal(ctx context.Context, host string, p *pb.BaselineProposal) (fimstore.Approved, error) {
 	c, err := b.candidateOf(ctx, host, p)
 	if err != nil {
@@ -706,20 +723,25 @@ func (b *baselineSync) storeCandidate(ctx context.Context, host string, c baseli
 }
 
 // recordReportedApproval stores the list of a CLI approval the admin
-// reported to the server (designfragen #12, fallback B), but only after the
-// executor confirmed exactly that list: the list rebuilt from the reported
-// proposal p is sent to CompareBaselineList and stored only on a match,
+// confirmed on the baseline page (decided: confirmation by button on that
+// page, designfragen #12 B, #15 C; previously "the CLI reports it", which
+// was dropped because the CLI has no channel to the server), but only
+// after the executor confirmed exactly that list: p is the executor's own
+// rendering the page held while the proposal was pending; the list rebuilt
+// from it is sent to CompareBaselineList and stored only on a match,
 // with the same compare-and-swap on the stored digest as
 // recordApprovedProposal. Anything else stores nothing:
 //
 //   - a report that does not rebuild into a well-formed list
 //     (errBaselineNotAsApproved) is refused before anything is sent;
-//   - mismatch or none (errBaselineReportNotConfirmed): the reported list
-//     is not the one the executor approved. On a mismatch the executor
-//     opens its tamper finding, which is correct here: someone reported a
-//     list that is not the approved one;
-//   - unavailable or an aborted stream (errBaselineReportUnavailable): the
-//     executor could not be asked; the report can be repeated.
+//   - mismatch or none (errBaselineReportNotConfirmed, with
+//     ui.ErrIntegrityCLIMismatch or ui.ErrIntegrityCLINone): the list is
+//     not the one the executor approved. On a mismatch the executor opens
+//     its tamper finding, which is correct here: the confirmed list is not
+//     the approved one;
+//   - unavailable (errBaselineReportUnavailable, with
+//     ui.ErrIntegrityCLIUnavailable): the executor could not be asked; the
+//     confirmation can be repeated.
 //
 // The server's own digest is never trusted for the decision; the executor
 // judges the list.
@@ -746,7 +768,7 @@ func (b *baselineSync) recordReportedApproval(ctx context.Context, host string, 
 	})
 	if baselineExecutorUnavailable(err) {
 		b.log.Warn(baselineReportUnavailableMsg, "host", host)
-		return fimstore.Approved{}, fmt.Errorf("record reported baseline of %s: %w", host, errBaselineReportUnavailable)
+		return fimstore.Approved{}, fmt.Errorf("record reported baseline of %s: %w: %w", host, errBaselineReportUnavailable, ui.ErrIntegrityCLIUnavailable)
 	}
 	if err != nil {
 		b.log.Error(baselineErrorMsg, "host", host, "error", err.Error())
@@ -756,10 +778,10 @@ func (b *baselineSync) recordReportedApproval(ctx context.Context, host string, 
 	case pb.BaselineDigestComparison_BASELINE_DIGEST_COMPARISON_MATCH:
 	case pb.BaselineDigestComparison_BASELINE_DIGEST_COMPARISON_MISMATCH:
 		b.log.Warn(baselineReportMismatchMsg, "host", host)
-		return fimstore.Approved{}, fmt.Errorf("record reported baseline of %s: %w: the executor reports a mismatch", host, errBaselineReportNotConfirmed)
+		return fimstore.Approved{}, fmt.Errorf("record reported baseline of %s: %w: %w", host, errBaselineReportNotConfirmed, ui.ErrIntegrityCLIMismatch)
 	case pb.BaselineDigestComparison_BASELINE_DIGEST_COMPARISON_NONE:
 		b.log.Warn(baselineReportNoneMsg, "host", host)
-		return fimstore.Approved{}, fmt.Errorf("record reported baseline of %s: %w: the executor holds no approved baseline", host, errBaselineReportNotConfirmed)
+		return fimstore.Approved{}, fmt.Errorf("record reported baseline of %s: %w: %w", host, errBaselineReportNotConfirmed, ui.ErrIntegrityCLINone)
 	default:
 		return fimstore.Approved{}, fmt.Errorf("record reported baseline of %s: %w: %v", host, errBaselineUnexpectedResult, res)
 	}

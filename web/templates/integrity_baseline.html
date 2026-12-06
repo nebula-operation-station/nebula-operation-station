@@ -38,7 +38,27 @@
     <tr><th>Approved digest</th><td>{{if .ApprovedDigest}}<code>{{.ApprovedDigest}}</code> (approved through this page){{else}}not disclosed to the server{{end}}</td></tr>
   </table>
   {{if .NoServerList}}<p class="status" id="baseline-no-server-list">{{.NoServerListText}}</p>{{end}}
+  {{if .CLIConfirmed}}<p class="status" id="baseline-cli-confirmed">CLI approval taken over: the executor confirmed the list with digest <code>{{.CLIConfirmed}}</code> and the server stored it.</p>{{end}}
 </section>
+
+{{with .CLIConfirm}}
+<section class="panel" aria-label="Approved with the CLI">
+  <h2>Approved with the CLI: take over the server list</h2>
+  <p class="hint">Decided: a CLI approval is confirmed by this button on this page (designfragen #12 B, #15 C).
+     Press it once after <code>{{.CLICommand}}</code> succeeded on the executor host. The server sends the list of this
+     proposal, as the executor rendered it, to the executor and stores it only if the executor confirms it. If the
+     executor approved another list, it reports this one as tamper (integrity.baseline_tamper) and nothing is taken over.</p>
+  <table class="kv">
+    <tr><th>Digest</th><td><code>{{.Digest}}</code> (computed by the executor)</td></tr>
+    <tr><th>Kind</th><td>{{if .Initial}}initial baseline{{else}}change of the approved list{{end}}</td></tr>
+    <tr><th>Entries</th><td>{{.EntryCount}} in the proposed list</td></tr>
+  </table>
+  <form method="post" action="{{$.Integrity.ConfirmPath}}" id="baseline-cli-confirm" data-fetch>
+    <input type="hidden" name="digest" value="{{.Digest}}">
+    <div class="actions"><button type="submit" class="button">Take over the server list</button></div>
+  </form>
+</section>
+{{end}}
 
 <section class="panel" aria-label="Pending proposal">
   <h2>Pending proposal</h2>
