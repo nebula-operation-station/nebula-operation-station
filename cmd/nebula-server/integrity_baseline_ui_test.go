@@ -48,11 +48,16 @@ type baselineUIFake struct {
 	resp     *pb.ProposeBaselineResponse
 	pending  *pb.BaselineProposal
 	commitEr error
-	reqs     []proto.Message
+	// full is the rendering ListPendingBaselines answers when it is asked
+	// for the pending proposal's digest (the executor's render(true)).
+	full *pb.BaselineProposal
+	reqs []proto.Message
 	// cmpRes answers every comparison; cmp holds the comparison messages
 	// the server sent, apart from reqs: a comparison is not an approval
 	// request and must not pass the onlyNames checks.
 	cmpRes pb.BaselineDigestComparison
+	// cmpErr, when set, answers every comparison instead of cmpRes.
+	cmpErr error
 	cmp    []*pb.CompareBaselineListRequest
 }
 
@@ -71,6 +76,7 @@ func (f *baselineUIFake) ProposeBaseline(_ context.Context, in *pb.ProposeBaseli
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	p := proto.Clone(f.resp.GetProposal()).(*pb.BaselineProposal)
+	f.full = proto.Clone(p).(*pb.BaselineProposal)
 	p.Entries = nil
 	f.pending = p
 	return f.resp, nil
@@ -81,6 +87,13 @@ func (f *baselineUIFake) ListPendingBaselines(_ context.Context, in *pb.ListPend
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	out := &pb.ListPendingBaselinesResponse{}
+	if d := in.GetProposalDigest(); d != "" {
+		if f.pending == nil || f.pending.GetProposalDigest() != d || f.full == nil {
+			return nil, status.Error(codes.NotFound, "pending baselines: no stored proposal with this digest")
+		}
+		out.Proposals = append(out.Proposals, proto.Clone(f.full).(*pb.BaselineProposal))
+		return out, nil
+	}
 	if f.pending != nil {
 		out.Proposals = append(out.Proposals, f.pending)
 	}
@@ -115,8 +128,11 @@ func (f *baselineUIFake) CompareBaselineList(srv grpc.ClientStreamingServer[pb.C
 		f.mu.Unlock()
 	}
 	f.mu.Lock()
-	res := f.cmpRes
+	res, cerr := f.cmpRes, f.cmpErr
 	f.mu.Unlock()
+	if cerr != nil {
+		return cerr
+	}
 	return srv.SendAndClose(&pb.CompareBaselineListResponse{Result: res})
 }
 
@@ -178,12 +194,19 @@ type baselineUIRig struct {
 
 func newBaselineUIRig(t *testing.T, lazy *lazyExecutor) *baselineUIRig {
 	t.Helper()
-	sdb := openBaselineServerDB(t)
-	quiet := slog.New(slog.DiscardHandler)
-	b, err := newBaselineSync(sdb, lazy, quiet, nil)
+	b, err := newBaselineSync(openBaselineServerDB(t), lazy, slog.New(slog.DiscardHandler), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return newBaselineUIRigOn(t, b, lazy)
+}
+
+// newBaselineUIRigOn mounts the page of b, reaching the executor through
+// lazy, behind the real HTTP chain (see baselineUIRig).
+func newBaselineUIRigOn(t *testing.T, b *baselineSync, lazy *lazyExecutor) *baselineUIRig {
+	t.Helper()
+	sdb := b.db
+	quiet := slog.New(slog.DiscardHandler)
 	rig := &baselineUIRig{sync: b, admin: true}
 	pages := http.NewServeMux()
 	pages.Handle("/", http.NotFoundHandler())
@@ -550,6 +573,7 @@ func TestBaselineUIProposeChecksOriginOverHTTP(t *testing.T) {
 		for _, c := range []struct{ path, ctype, body string }{
 			{"/integrity/host/" + fimHost + "/propose", "application/x-www-form-urlencoded", proposeForm("/etc/nos-ui-test")},
 			{"/integrity/host/" + fimHost + "/approve", "application/json", assertionBody},
+			{"/integrity/host/" + fimHost + "/confirm-cli", "application/x-www-form-urlencoded", confirmForm(strings.Repeat("a", 64))},
 		} {
 			code, hdr, _ := rig.send(t, http.MethodPost, c.path, c.ctype, origin, c.body)
 			if code != http.StatusForbidden {
@@ -581,6 +605,12 @@ func TestBaselineUINonAdminIsRefusedOverHTTP(t *testing.T) {
 	}
 	if code, _ := rig.do(t, http.MethodPost, "/integrity/host/"+fimHost+"/approve", "application/json", assertionBody); code != http.StatusForbidden {
 		t.Errorf("approve: %d, want 403", code)
+	}
+	if code, _ := rig.do(t, http.MethodGet, "/integrity/host/"+fimHost, "", ""); code != http.StatusForbidden {
+		t.Errorf("host page: %d, want 403", code)
+	}
+	if code, _ := rig.do(t, http.MethodPost, "/integrity/host/"+fimHost+"/confirm-cli", "application/x-www-form-urlencoded", confirmForm(strings.Repeat("a", 64))); code != http.StatusForbidden {
+		t.Errorf("confirm a CLI approval: %d, want 403", code)
 	}
 	if n := len(f.seen()); n != 0 {
 		t.Fatalf("a non-admin request reached the executor (%d calls)", n)
