@@ -15,6 +15,10 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/llmclient"
 )
 
+// zeroWidth is U+200B, built from its code point so that the source holds
+// no literal format character.
+var zeroWidth = string(rune(0x200B))
+
 // TestAnswerWithoutIndexBackedCitationIsUnsupported checks finding 1 of
 // the PR #984 review: a citation that the prompt offered but the index
 // cannot resolve does not support the answer. The fixed text replaces the
@@ -112,10 +116,12 @@ func TestSecretGuardRefusalRecordsNoHash(t *testing.T) {
 // turn history keeps every command with its flag and its cleaned text,
 // so a history view cannot show an unflagged or hostile command.
 func TestHistoryStoresCommandsWithFlagAndCleanedText(t *testing.T) {
+	// The third command holds a zero-width space and an ESC sequence in
+	// JSON escape form; the decoder keeps them, the history must not.
 	content := `{"in_scope":true,"language":"de","summary":"Zwei Schritte.","steps":[` +
 		`{"text":"Anzeigen","command":"ip a","where":"nos-host"},` +
 		`{"text":"Neu starten","command":"systemctl restart nebula-node","where":"nos-host"},` +
-		`{"text":"Hostil","command":"ip a​\u001b[0m","where":"nos-host"}` +
+		`{"text":"Hostil","command":"ip a` + zeroWidth + `\u001b[0m","where":"nos-host"}` +
 		`],"citations":["c1"]}`
 	f := &fakeLLM{content: content}
 	s, err := New(Config{Enabled: true, LLM: f, Docs: codeDocsIndex()})
@@ -139,7 +145,7 @@ func TestHistoryStoresCommandsWithFlagAndCleanedText(t *testing.T) {
 			t.Errorf("turn answer = %q, want it to contain %q", text, want)
 		}
 	}
-	if strings.ContainsAny(text, "\x1b​") {
+	if strings.ContainsAny(text, "\x1b"+zeroWidth) {
 		t.Errorf("turn answer = %q carries an uncleaned control or zero-width character", text)
 	}
 }

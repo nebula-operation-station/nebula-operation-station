@@ -44,12 +44,6 @@ func (c *testClock) now() time.Time {
 	return c.t
 }
 
-func (c *testClock) advance(d time.Duration) {
-	c.mu.Lock()
-	c.t = c.t.Add(d)
-	c.mu.Unlock()
-}
-
 // auditLog collects the audit callback entries of rule A9.
 type auditLog struct {
 	mu      sync.Mutex
