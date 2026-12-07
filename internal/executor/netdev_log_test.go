@@ -437,9 +437,8 @@ func TestReadNetDevicePANOSLogSinglePageBooksOneUnit(t *testing.T) {
 
 // TestReadNetDevicePANOSLogBudgetStopsJobs: with a lease budget of N and an
 // hour of more than N pages, exactly N jobs start and the call returns the
-// hour incomplete with job_failed, carrying the N pages read, and no error
-// (spec 07 v31-07-01: "a budget that ends before the last page, marks the
-// hour incomplete with reason job_failed").
+// hour incomplete with budget_exhausted, carrying the N pages read, and no
+// error (spec 07 v34-07-01).
 func TestReadNetDevicePANOSLogBudgetStopsJobs(t *testing.T) {
 	const budget = 3
 	e := newFWLogEnvBudget(t, budget)
@@ -449,7 +448,7 @@ func TestReadNetDevicePANOSLogBudgetStopsJobs(t *testing.T) {
 		t.Fatalf("budget end is an error: %v", err)
 	}
 	h := got.GetPanosLogTrafficHourly()
-	if h == nil || !got.Incomplete || !slices.Equal(reasonsOf(h), []pb.NetDevFWLogReason{pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_JOB_FAILED}) {
+	if h == nil || !got.Incomplete || !slices.Equal(reasonsOf(h), []pb.NetDevFWLogReason{pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_BUDGET_EXHAUSTED}) {
 		t.Fatalf("hour %v incomplete %v", h, got.GetIncomplete())
 	}
 	if len(e.fw.enqueued) != budget || h.PagesRead != budget || h.RecordsRead != budget*netdevcontract.FWLogPageRecords ||
@@ -462,7 +461,7 @@ func TestReadNetDevicePANOSLogBudgetStopsJobs(t *testing.T) {
 	}
 	a := e.logs.find("netdev_log_read", "")
 	if len(a) != 1 || fmt.Sprint(a[0].attrs["fail_class"]) != fwlogBudgetClass ||
-		fmt.Sprint(a[0].attrs["incomplete_reasons"]) != string(netdevcontract.FWLogReasonJobFailed) {
+		fmt.Sprint(a[0].attrs["incomplete_reasons"]) != string(netdevcontract.FWLogReasonBudgetExhausted) {
 		t.Fatalf("audit %v", a)
 	}
 	// The budget is used up: the next call is refused before any request.
@@ -482,14 +481,14 @@ func TestReadNetDevicePANOSLogBudgetStopsJobs(t *testing.T) {
 // TestCollectFWLogHourChargesBeforeEveryLaterJob: the call's own spend pays
 // the first job; every later job is charged before it is enqueued. A charge
 // refused by a used-up budget starts no further job and ends the hour with
-// job_failed, keeping the pages read; any other charge error ends the call
+// budget_exhausted, keeping the pages read; any other charge error ends the call
 // with that error.
 func TestCollectFWLogHourChargesBeforeEveryLaterJob(t *testing.T) {
 	noFWLogWait(t)
 	full := fwlogFullPages(fwlogTestHour, 1)[0]
 	errBudget := fmt.Errorf("%w: %w", errFWLogCharge, ErrBudget)
 	errInactive := fmt.Errorf("%w: %w", errFWLogCharge, ErrGrantExpired)
-	jobFailed := []netdevcontract.FWLogReason{netdevcontract.FWLogReasonJobFailed}
+	jobFailed := []netdevcontract.FWLogReason{netdevcontract.FWLogReasonBudgetExhausted}
 	for _, tc := range []struct {
 		name        string
 		allow       int   // charges granted before refusing
@@ -538,7 +537,7 @@ func TestCollectFWLogHourChargesBeforeEveryLaterJob(t *testing.T) {
 		})
 	}
 	// A budget refusal after the caller cancelled is the cancellation, not
-	// a job_failed hour.
+	// a budget_exhausted hour.
 	parent, cancel := context.WithCancel(context.Background())
 	calls := 0
 	do := fakeFWLogDo(t, func(int) []string { return full }, &calls)

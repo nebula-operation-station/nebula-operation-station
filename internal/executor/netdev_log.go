@@ -237,10 +237,10 @@ const fwlogBudgetClass = "budget"
 
 // collectFWLogHour reads every page of the hour into agg. Before every job
 // after the first it calls charge; a charge refused because the budget is
-// used up starts no further job and ends the loop with job_failed, keeping
-// the pages already read like every other job_failed end (spec 07
-// v31-07-01: "a budget that ends before the last page, marks the hour
-// incomplete with reason job_failed"). Any other charge error ends the call
+// used up starts no further job and ends the loop with budget_exhausted,
+// keeping the pages already read (spec 07 v34-07-01: a budget that ends
+// before the last page marks the hour incomplete with reason
+// budget_exhausted; a failed or timed-out job stays job_failed). Any other charge error ends the call
 // with that error. Otherwise it returns an error only for a fatal request
 // error (fwlogFatal) or a cancellation by the caller (parent), and only if
 // no page was read yet for a transport error; every other failure ends the
@@ -277,7 +277,7 @@ func collectFWLogHour(parent, ctx context.Context, do fwlogDo, charge fwlogCharg
 					return o, err
 				}
 				o.failClass = fwlogBudgetClass
-				o.reason(netdevcontract.FWLogReasonJobFailed)
+				o.reason(netdevcontract.FWLogReasonBudgetExhausted)
 				return o, nil
 			}
 		}
@@ -356,11 +356,12 @@ func pollFWLogJob(ctx context.Context, do fwlogDo, t netdevcontract.FWLogType, i
 
 // fwlogPBReasons maps the contract reasons to the reply enum.
 var fwlogPBReasons = map[netdevcontract.FWLogReason]pb.NetDevFWLogReason{
-	netdevcontract.FWLogReasonKeyCap:         pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_KEY_CAP,
-	netdevcontract.FWLogReasonNlogsCap:       pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_NLOGS_CAP,
-	netdevcontract.FWLogReasonInvalidRecords: pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_INVALID_RECORDS,
-	netdevcontract.FWLogReasonJobFailed:      pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_JOB_FAILED,
-	netdevcontract.FWLogReasonMemoryCap:      pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_MEMORY_CAP,
+	netdevcontract.FWLogReasonKeyCap:          pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_KEY_CAP,
+	netdevcontract.FWLogReasonNlogsCap:        pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_NLOGS_CAP,
+	netdevcontract.FWLogReasonInvalidRecords:  pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_INVALID_RECORDS,
+	netdevcontract.FWLogReasonJobFailed:       pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_JOB_FAILED,
+	netdevcontract.FWLogReasonMemoryCap:       pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_MEMORY_CAP,
+	netdevcontract.FWLogReasonBudgetExhausted: pb.NetDevFWLogReason_NET_DEV_FW_LOG_REASON_BUDGET_EXHAUSTED,
 }
 
 func pbAttrSet(s netdevcontract.FWLogAttrSet) *pb.NetDevFWLogAttrSet {
