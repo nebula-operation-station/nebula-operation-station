@@ -4,18 +4,21 @@ package ui_test
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/serverconfig"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/serverdb"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/vulnstore"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui"
 )
@@ -457,17 +460,65 @@ func TestAssistantSettingsRemoveControlShownOnlyWhenStored(t *testing.T) {
 	}
 }
 
-func TestAssistantSettingsSwitchesStayIndependent(t *testing.T) {
-	// The assistant change commits only through the assistant backend: the
-	// vulnerability agent's switch and settings stay untouched, and vice
-	// versa. Copying (a browser-side fill of URL and model) never changes
-	// either switch.
+// storeVulnAgent is the vulnerability agent backend over the real settings
+// store (serverdb and vulnstore): its config reads and its commits go to
+// the database. Begin and the assertion check stay in the fake.
+type storeVulnAgent struct {
+	*fakeVulnAgent
+	db    *sql.DB
+	store *vulnstore.AgentConfigStore
+}
+
+func (s storeVulnAgent) VulnAgentConfig(ctx context.Context) (vulnstore.AgentConfig, error) {
+	return s.store.Get(ctx)
+}
+
+func (s storeVulnAgent) CommitVulnAgentChange(ctx context.Context, user, _ string, c ui.VulnAgentChange, _ []byte) error {
+	_, _, err := s.store.Change(ctx, vulnstore.AgentChange{Settings: c.Settings, BaseVersion: c.BaseVersion, Actor: user}, txAuditor{s.db})
+	return err
+}
+
+// txAuditor runs a change in a transaction on the real database.
+type txAuditor struct{ db *sql.DB }
+
+func (a txAuditor) WithTx(ctx context.Context, fn func(*sql.Tx, func(string, map[string]string) error) error) error {
+	tx, err := a.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err := fn(tx, func(string, map[string]string) error { return nil }); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func TestAssistantSettingsSwitchesStayIndependentOnRealStore(t *testing.T) {
+	// The two enable switches live in different stores: the assistant's in
+	// the backend, the vulnerability agent's in the real serverdb table.
+	// Changing either leaves the other stored value as it was, both ways.
+	db, err := serverdb.Open(filepath.Join(t.TempDir(), "server.db"))
+	if err != nil {
+		t.Fatalf("serverdb.Open: %v", err)
+	}
+	t.Cleanup(func() { db.Close() })
+	store, err := vulnstore.NewAgentConfigStore(db, func() time.Time { return vulnNow })
+	if err != nil {
+		t.Fatal(err)
+	}
+	vuln := &storeVulnAgent{fakeVulnAgent: agentFixture(true), db: db, store: store}
 	asst := assistantFixture(true)
-	vuln := agentFixture(true)
-	h := assistantHandler(t, asst, vuln)
-	_, out := vulnPost(t, h, assistantBegin, assistantBody(func(m map[string]any) { m["enabled"] = false }))
-	if code, _ := vulnPost(t, h, assistantCommit, `{"id":"`+out["id"].(string)+`","assertion":{"id":"cred"}}`); code != http.StatusOK {
-		t.Fatalf("commit = %d", code)
+	h := newTestHandler(t, ui.Options{PublicOrigin: leaseOrigin, Assistant: asst, VulnAgent: vuln,
+		Now: func() time.Time { return vulnNow }}).Handler()
+
+	before, err := store.Get(context.Background())
+	if err != nil || !before.LLMEnabled || before.Version != 0 {
+		t.Fatalf("stored agent config before any change = %+v, %v", before, err)
+	}
+
+	// The assistant switch off: the vulnerability agent row is untouched.
+	if code := assistantSave(t, h, assistantBody(func(m map[string]any) { m["enabled"] = false })); code != http.StatusOK {
+		t.Fatalf("assistant save = %d", code)
 	}
 	if len(asst.committed) != 1 || asst.committed[0].Settings.Enabled {
 		t.Fatalf("assistant committed %+v", asst.committed)
@@ -475,18 +526,48 @@ func TestAssistantSettingsSwitchesStayIndependent(t *testing.T) {
 	if len(vuln.begun)+len(vuln.committed) != 0 {
 		t.Fatal("an assistant change reached the vulnerability agent backend")
 	}
-	if !vuln.cfg.LLMEnabled {
-		t.Fatal("the vulnerability agent switch changed with the assistant's")
+	after, _ := store.Get(context.Background())
+	if after != before {
+		t.Fatalf("assistant change altered the stored agent config: %+v (was %+v)", after, before)
 	}
-	// The reverse direction: a vulnerability agent change leaves the
-	// assistant settings alone.
-	_, out = vulnPost(t, h, agentBegin, agentBody(nil))
-	if code, _ := vulnPost(t, h, agentCommit, `{"id":"`+out["id"].(string)+`","assertion":{"id":"cred"}}`); code != http.StatusOK {
-		t.Fatalf("vuln commit = %d", code)
+
+	// The vulnerability agent switch off: the assistant's stored setting
+	// (off, from above) is untouched.
+	body := agentBody(func(m map[string]any) {
+		m["llm_enabled"] = false
+		m["llm_base_url"] = ""
+		m["llm_model"] = "qwen3.5-9b-64k"
+		m["base_version"] = 0
+	})
+	if code := agentSave(t, h, body); code != http.StatusOK {
+		t.Fatalf("vulnerability agent save = %d", code)
 	}
-	if len(asst.committed) != 1 {
-		t.Fatalf("a vulnerability agent change reached the assistant backend: %+v", asst.committed)
+	stored, _ := store.Get(context.Background())
+	if stored.LLMEnabled || stored.Version != 1 {
+		t.Fatalf("stored agent config after the switch = %+v, want switch off at version 1", stored)
 	}
+	if len(asst.committed) != 1 || asst.committed[0].Settings.Enabled || len(asst.begun) != 1 {
+		t.Fatalf("a vulnerability agent change reached the assistant backend: committed %+v begun %d", asst.committed, len(asst.begun))
+	}
+
+	// And back: the assistant switch on leaves the agent's switch off.
+	if code := assistantSave(t, h, assistantBody(nil)); code != http.StatusOK {
+		t.Fatalf("assistant save back on = %d", code)
+	}
+	if stored, _ := store.Get(context.Background()); stored.LLMEnabled || stored.Version != 1 {
+		t.Fatalf("assistant switch changed the agent config: %+v", stored)
+	}
+}
+
+// agentSave begins and commits a vulnerability agent change.
+func agentSave(t *testing.T, h http.Handler, body string) int {
+	t.Helper()
+	code, out := vulnPost(t, h, agentBegin, body)
+	if code != http.StatusOK {
+		return code
+	}
+	code, _ = vulnPost(t, h, agentCommit, `{"id":"`+out["id"].(string)+`","assertion":{"id":"cred"}}`)
+	return code
 }
 
 func TestAssistantSettingsBeginRefusedBeforeChallengeWhenPendingFull(t *testing.T) {
