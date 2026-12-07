@@ -139,6 +139,9 @@ type settingsData struct {
 	Agent *vulnAgentView
 	// OpsAgent is the "Ops-Agent" section; nil hides it (no backend).
 	OpsAgent *opsAgentView
+	// Assistant is the "Help assistant – LLM" section; nil hides it (no
+	// backend configured).
+	Assistant *assistantView
 }
 
 // handleSettingsPage renders the settings page (GET /settings).
@@ -175,6 +178,7 @@ func (h *Handler) handleSettingsPage(w http.ResponseWriter, r *http.Request) {
 	}
 	data.Agent = h.vulnAgentSection(r)
 	data.OpsAgent = h.opsAgentSection(r)
+	data.Assistant = h.assistantSection(r)
 	h.render(w, r, pageData{
 		Title:    "Settings",
 		Active:   "settings",

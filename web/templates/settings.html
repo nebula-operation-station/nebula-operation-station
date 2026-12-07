@@ -194,6 +194,52 @@
 </section>
 {{end}}
 
+{{with .Settings.Assistant}}
+<section class="panel" id="assistant-settings">
+  <h2>Help assistant – LLM</h2>
+  <p class="hint">The help assistant answers questions about this station from its live state. Everything it sends goes to the LLM endpoint set here. NOS stores only the name of the credential, never the secret; the credential field always starts empty. The enable switches of the assistant and of the vulnerability agent are independent.</p>
+  {{if .Error}}
+  <p class="message message--error">{{.Error}}</p>
+  {{else}}
+  {{if not .Admin}}
+  <p class="hint">Only the admin can change these settings, with a security key.</p>
+  {{end}}
+  <form id="assistant-form" class="form" novalidate data-url="{{.Settings.URL}}">
+    <fieldset{{if not .Admin}} disabled{{end}}>
+      <legend>Assistant</legend>
+      <label class="choice"><input type="checkbox" id="assistant-enabled" name="enabled"{{if .Settings.Enabled}} checked{{end}}> Help assistant enabled</label>
+      <label for="assistant-url">LLM base URL (OpenAI-compatible)</label>
+      <input id="assistant-url" name="url" class="mono" maxlength="{{.MaxURL}}" autocomplete="off" spellcheck="false" value="{{.Settings.URL}}" placeholder="{{.URLPlaceholder}}">
+      <p class="message message--error">The LLM URL is security-relevant: changing it redirects the assistant’s questions to another endpoint. The change needs your explicit confirmation and a security key, and it is audited.</p>
+      <label class="choice"><input type="checkbox" id="assistant-confirm-url" name="confirm_url_change"> I confirm the change of the LLM URL</label>
+      <label for="assistant-model">Model</label>
+      <input id="assistant-model" name="model" class="mono" maxlength="{{.MaxModel}}" autocomplete="off" spellcheck="false" value="{{.Settings.Model}}" placeholder="{{.ModelPlaceholder}}">
+      <label for="assistant-credential">Credential reference (a name, never the secret)</label>
+      <input id="assistant-credential" name="credential_ref" class="mono" maxlength="{{.MaxCredentialRef}}" autocomplete="off" spellcheck="false" value="">
+      {{if .CredentialStored}}
+      <p class="hint">A credential reference is stored. An empty field keeps it; a new name replaces it.</p>
+      <label class="choice"><input type="checkbox" id="assistant-clear-credential" name="clear_credential"> Remove the stored credential reference</label>
+      {{end}}
+      <label class="choice"><input type="checkbox" id="assistant-plain" name="allow_plain_http"{{if .Settings.AllowPlainHTTP}} checked{{end}}> Allow plain http (not https) for the LLM URL</label>
+      <label for="assistant-sources">NOS source addresses (at most 4, one per line, IPv4 or IPv6 CIDR)</label>
+      <textarea id="assistant-sources" name="source_addresses" rows="4" spellcheck="false">{{.SourceAddressesText}}</textarea>
+    </fieldset>
+    <p id="assistant-message" class="message" role="status" aria-live="polite"></p>
+    {{if .CanCopy}}
+    <div class="actions">
+      <button type="button" id="assistant-copy" class="button button--secondary" data-copy-path="/settings/assistant/copy">Vom Schwachstellen-Agenten übernehmen / Copy from vulnerability agent</button>
+    </div>
+    {{end}}
+    {{if .Admin}}
+    <div class="actions">
+      <button type="submit" id="assistant-submit" class="button">Save with security key</button>
+    </div>
+    {{end}}
+  </form>
+  {{end}}
+</section>
+{{end}}
+
 <section class="panel">
   <h2>Inventory tools</h2>
   <div class="actions actions--stack">
