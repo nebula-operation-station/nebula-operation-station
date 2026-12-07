@@ -246,6 +246,10 @@ type Options struct {
 	// AssistantOps configures the Ops tab of the Assistant panel (ADR 0016
 	// D11, assistant_ops.go). Nil hides the tab and answers its routes 404.
 	AssistantOps *AssistantOps
+	// HelpAssistant answers the questions of the Help tab (ADR 0014,
+	// assistant_help_ask.go). Nil means the assistant is off: the question
+	// route answers 404.
+	HelpAssistant HelpAssistant
 	// TableLayouts stores each user's table layouts (columns, order,
 	// widths, density; tables.go). Nil renders every table in its default
 	// layout and answers the /ui/tables routes 404.
@@ -346,6 +350,8 @@ type Handler struct {
 	inboxLogAt time.Time
 	// assistantOps serves the Ops tab; nil when it is not configured.
 	assistantOps *AssistantOps
+	// helpAssistant answers help questions; nil when the assistant is off.
+	helpAssistant HelpAssistant
 }
 
 // New parses the embedded templates and builds a Handler.
@@ -435,6 +441,7 @@ func New(o Options) (*Handler, error) {
 		pveRemotes:           o.PVERemotes,
 		registryReads:        o.RegistryReads,
 		assistantOps:         o.AssistantOps,
+		helpAssistant:        o.HelpAssistant,
 		guestPower:           o.GuestPower,
 		guestSnapshot:        o.GuestSnapshot,
 		deploy:               o.Deploy,

@@ -35,6 +35,7 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executorclient"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/inventory"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/ipam"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/llmclient"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/modules"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/notify"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/pveinventory"
@@ -687,6 +688,17 @@ func runServer(ctx context.Context, args []string, stderr io.Writer, vh vulnHook
 	if err := applyServerFeatureOptions(deps, &uiOpts); err != nil {
 		return err
 	}
+	// The help assistant (ADR 0014), off by default. Any problem keeps it
+	// off; the server starts either way. Egress only through the lab-only
+	// dialer of llmclient.
+	helpAsst := newHelpAssistant(cfg.Assistant, cfg.DataDir, llmclient.New, inventoryFacts{list: store.List}, log)
+	if helpAsst.Service != nil { // never a typed nil in the interface
+		uiOpts.HelpAssistant = helpAsst.Service
+	}
+	if helpAsst.On {
+		log.Info("help assistant enabled")
+		bg.Go(func() { _ = helpAsst.Turns.Run(connCtx, assistantTurnsSweep) })
+	}
 	h, err := ui.New(uiOpts)
 	if err != nil {
 		return err
@@ -798,7 +810,12 @@ func runServer(ctx context.Context, args []string, stderr io.Writer, vh vulnHook
 	if err := mountServerPublicRoutes(deps, public); err != nil {
 		return err
 	}
-	srv, err := webServerPublic(cfg.PublicOrigin, login, h.WithNotificationsNav(pages), apiHandler, public)
+	var gate sessionGate = login
+	if helpAsst.Turns != nil {
+		// Logout clears the user's assistant turns (ADR 0014 D5).
+		gate = logoutClearGate{next: login, peek: sessions.Peek, clear: helpAsst.Turns.ClearUser}
+	}
+	srv, err := webServerPublic(cfg.PublicOrigin, gate, h.WithNotificationsNav(pages), apiHandler, public)
 	if err != nil {
 		return err
 	}

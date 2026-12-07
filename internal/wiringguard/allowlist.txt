@@ -23,12 +23,6 @@ internal/edl | planned: pure rules for External Dynamic Lists (ADR 0012 D7), no 
 internal/fimfinding | planned: maps I2 baseline deviations to findings (ADR 0015 D9), no caller wired | IG-08
 internal/fimresolve | planned: resolves paths of fim-scan-v1 records (ADR 0015 D6), no caller wired | IG-05
 internal/fimsshd | planned: SSH login file set of ADR 0015 D7/D9, no caller wired | IG-06
-internal/helpassist/answer | planned: in-app help assistant answer checks (ADR 0014), package tree not mounted | AS-09
-internal/helpassist/prompt | planned: in-app help assistant prompt assembly (ADR 0014), package tree not mounted | AS-09
-internal/helpassist/ratelimit | planned: in-app help assistant rate limit (ADR 0014), package tree not mounted | AS-09
-internal/helpassist/secretguard | planned: in-app help assistant question guard (ADR 0014), package tree not mounted | AS-09
-internal/helpassist/turns | planned: in-app help assistant follow-up turns (ADR 0014), package tree not mounted | AS-09
-internal/helpassist/service | planned: in-app help assistant service (ADR 0014), wired into nebula-server by the AS-09 wiring ticket | AS-09
 internal/helpcmd | planned: deterministic command checks of the in-app help, no caller wired | AS-05
 internal/helpfacts | planned: minimised inventory facts for the in-app help, no caller wired | AS-06
 internal/integritystore | planned: integrity findings store (ADR 0015 D9), no caller wired | IG-03
