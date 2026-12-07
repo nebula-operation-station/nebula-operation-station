@@ -194,7 +194,7 @@ func (f inventoryFacts) Input(ctx context.Context, user string) (helpfacts.Sourc
 	if user == "" {
 		return nil, nil, errors.New("assistant facts: no user")
 	}
-	src := inventorySource{list: f.list}
+	src := inventorySource(f)
 	visible := func(ctx context.Context, hostID string) (bool, error) {
 		hosts, err := f.list(ctx)
 		if err != nil {
