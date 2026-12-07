@@ -234,6 +234,10 @@ type Options struct {
 	// settings_opsagent.go). Nil hides the section and makes its routes
 	// answer 404.
 	OpsAgent OpsAgentSettings
+	// Assistant serves the settings section "Help assistant – LLM"
+	// (ADR 0014 D5, row AS-08; settings_assistant.go). Nil hides the
+	// section and makes its routes answer 404.
+	Assistant AssistantSettings
 	// RegistryReads is the server's caller of executor private registry
 	// reads (cu06 part 1, G13; leases_registry.go): the registry scope of
 	// the lease form, registry leases on the lease pages and executor-read
@@ -325,6 +329,10 @@ type Handler struct {
 	// (settings_opsagent.go).
 	opsAgent        OpsAgentSettings
 	opsAgentPending *opsAgentPendingTable
+	// assistantSettings and assistantPending serve the help assistant
+	// settings (settings_assistant.go).
+	assistantSettings AssistantSettings
+	assistantPending  *assistantPendingTable
 	// registryReads serves private registry leases and digests; nil hides
 	// them.
 	registryReads RegistryReads
@@ -444,6 +452,8 @@ func New(o Options) (*Handler, error) {
 		vulnAgentPending:     newVulnAgentPendingTable(),
 		opsAgent:             o.OpsAgent,
 		opsAgentPending:      newOpsAgentPendingTable(),
+		assistantSettings:    o.Assistant,
+		assistantPending:     newAssistantPendingTable(),
 		now:                  o.Now,
 
 		guestPowerProposals: newGuestPowerProposals(),
@@ -703,6 +713,8 @@ func (h *Handler) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/vuln-agent/commit", h.handleVulnAgentCommit)
 	mux.HandleFunc("POST /settings/ops-agent/begin", h.handleOpsAgentBegin)
 	mux.HandleFunc("POST /settings/ops-agent/commit", h.handleOpsAgentCommit)
+	mux.HandleFunc("POST /settings/assistant/begin", h.handleAssistantBegin)
+	mux.HandleFunc("POST /settings/assistant/commit", h.handleAssistantCommit)
 	mux.HandleFunc("POST /ui/nav", h.handleNav)
 	h.registerTables(mux)
 	// Network: assets and IPAM-light (M9-1).

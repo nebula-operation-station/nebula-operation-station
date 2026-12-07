@@ -1,0 +1,428 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package ui_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/nebula-operation-station/nebula-operation-station/internal/serverconfig"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/vulnstore"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui"
+)
+
+// assistantRef is the credential reference the stored settings carry; no
+// rendered page may ever contain it.
+const assistantRef = "vault/nebula/assistant-llm-credential"
+
+type fakeAssistantSettings struct {
+	mu         sync.Mutex
+	cfg        serverconfig.AssistantSettings
+	admin      bool
+	getErr     error
+	commitErr  error
+	challenges int
+	begun      []ui.AssistantChange
+	committed  []ui.AssistantChange
+	assertions []string
+}
+
+func (f *fakeAssistantSettings) AssistantConfig(context.Context) (serverconfig.AssistantSettings, error) {
+	return f.cfg, f.getErr
+}
+
+func (f *fakeAssistantSettings) AssistantAdmin(context.Context, string) (bool, error) {
+	return f.admin, nil
+}
+
+func (f *fakeAssistantSettings) BeginAssistantChange(_ context.Context, _ string, c ui.AssistantChange) (ui.VulnChallenge, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.begun = append(f.begun, c)
+	f.challenges++
+	return ui.VulnChallenge{ID: fmt.Sprintf("assistant-challenge-%06d", f.challenges), Options: []byte(`{"publicKey":{"challenge":"AAAA"}}`)}, nil
+}
+
+func (f *fakeAssistantSettings) CommitAssistantChange(_ context.Context, _ string, _ string, c ui.AssistantChange, assertion []byte) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.commitErr != nil {
+		return f.commitErr
+	}
+	f.committed = append(f.committed, c)
+	f.assertions = append(f.assertions, string(assertion))
+	return nil
+}
+
+func assistantFixture(admin bool) *fakeAssistantSettings {
+	return &fakeAssistantSettings{admin: admin, cfg: serverconfig.AssistantSettings{
+		Enabled: true, URL: "http://llm.lab:11434/v1", Model: "qwen3.5-9b-64k",
+		CredentialRef: assistantRef, AllowPlainHTTP: true, SourceAddresses: []string{"10.77.0.0/24"}}}
+}
+
+func assistantHandler(t *testing.T, f *fakeAssistantSettings, vuln *fakeVulnAgent) http.Handler {
+	t.Helper()
+	opts := ui.Options{PublicOrigin: leaseOrigin, Assistant: f,
+		Now: func() time.Time { return vulnNow }}
+	if vuln != nil {
+		// Assigning a nil *fakeVulnAgent to the interface field would
+		// make the handler see a non-nil interface with a nil pointer.
+		opts.VulnAgent = vuln
+	}
+	return newTestHandler(t, opts).Handler()
+}
+
+func assistantBody(mod func(m map[string]any)) string {
+	m := map[string]any{"enabled": true, "url": "http://llm.lab:11434/v1", "model": "llama3.1-8b",
+		"credential_ref": "", "allow_plain_http": true, "source_addresses": []string{"10.77.0.0/24"},
+		"confirm_url_change": false}
+	if mod != nil {
+		mod(m)
+	}
+	b, _ := json.Marshal(m)
+	return string(b)
+}
+
+const (
+	assistantBegin  = "/settings/assistant/begin"
+	assistantCommit = "/settings/assistant/commit"
+)
+
+func TestAssistantSettingsHiddenWithoutBackend(t *testing.T) {
+	h := newTestHandler(t, ui.Options{PublicOrigin: leaseOrigin}).Handler()
+	if body := getBody(t, h, "/settings"); strings.Contains(body, "assistant-form") {
+		t.Fatal("settings page shows the assistant section without a backend")
+	}
+	for _, p := range []string{assistantBegin, assistantCommit} {
+		if code, _ := vulnPost(t, h, p, `{}`); code != http.StatusNotFound {
+			t.Errorf("POST %s without backend = %d, want 404", p, code)
+		}
+	}
+}
+
+func TestAssistantSettingsRenderedWithoutTheCredential(t *testing.T) {
+	f := assistantFixture(true)
+	h := assistantHandler(t, f, agentFixture(true))
+	body := getBody(t, h, "/settings")
+	for _, want := range []string{
+		"Help assistant – LLM", `id="assistant-form"`, `value="http://llm.lab:11434/v1"`, `value="qwen3.5-9b-64k"`,
+		`id="assistant-enabled"`, `id="assistant-plain"`, `id="assistant-sources"`,
+		`id="assistant-submit"`, "at most 4",
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("settings page lacks %q", want)
+		}
+	}
+	if !strings.Contains(body, "10.77.0.0/24") {
+		t.Error("settings page lacks the stored source address")
+	}
+	// The credential reference is never rendered back: the credential
+	// input starts empty.
+	if strings.Contains(body, assistantRef) {
+		t.Fatal("the stored credential reference is rendered")
+	}
+	if !strings.Contains(body, `id="assistant-credential"`) || !strings.Contains(body, `value=""`) {
+		t.Error("the credential input is missing or carries a value")
+	}
+	if strings.Contains(body, "<script>") || strings.Contains(body, `<b>`) {
+		t.Fatal("untrusted text rendered as HTML")
+	}
+}
+
+func TestAssistantSettingsCopyButtonMirrorsVulnAgent(t *testing.T) {
+	f := assistantFixture(true)
+	h := assistantHandler(t, f, agentFixture(true))
+	body := getBody(t, h, "/settings")
+	if !strings.Contains(body, "Vom Schwachstellen-Agenten übernehmen / Copy from vulnerability agent") {
+		t.Error("settings page lacks the copy button label")
+	}
+	if !strings.Contains(body, `data-copy-url="http://llm.lab:11434/v1"`) ||
+		!strings.Contains(body, `data-copy-model="qwen3.5-9b-64k"`) {
+		t.Error("copy button does not carry the vulnerability agent's URL and model")
+	}
+	if len(f.begun)+len(f.committed) != 0 {
+		t.Fatal("rendering the page reached the backend for a write")
+	}
+	// Without a vulnerability agent there is nothing to copy.
+	h2 := assistantHandler(t, f, nil)
+	if body := getBody(t, h2, "/settings"); strings.Contains(body, "assistant-copy") {
+		t.Error("copy button shown without a vulnerability agent backend")
+	}
+}
+
+func TestAssistantSettingsReadOnlyAndForbiddenForNonAdmin(t *testing.T) {
+	f := assistantFixture(false)
+	h := assistantHandler(t, f, nil)
+	body := getBody(t, h, "/settings")
+	if strings.Contains(body, `id="assistant-submit"`) {
+		t.Error("non-admin sees the save button")
+	}
+	if strings.Contains(body, "Only the admin") {
+		// The hint explains why the section is read-only.
+	} else {
+		t.Error("non-admin is not told why the section is read-only")
+	}
+	if code, _ := vulnPost(t, h, assistantBegin, assistantBody(nil)); code != http.StatusForbidden {
+		t.Errorf("begin as non-admin = %d, want 403", code)
+	}
+	if code, _ := vulnPost(t, h, assistantCommit, `{"id":"assistant-challenge-000001","assertion":{"id":"cred"}}`); code != http.StatusForbidden {
+		t.Errorf("commit as non-admin = %d, want 403", code)
+	}
+	if len(f.begun)+len(f.committed) != 0 {
+		t.Fatal("backend reached for a non-admin")
+	}
+}
+
+func TestAssistantSettingsNeedFreshSingleUseAssertion(t *testing.T) {
+	f := assistantFixture(true)
+	h := assistantHandler(t, f, nil)
+	code, out := vulnPost(t, h, assistantBegin, assistantBody(nil))
+	if code != http.StatusOK {
+		t.Fatalf("begin = %d %v", code, out)
+	}
+	id, _ := out["id"].(string)
+	if id == "" || out["options"] == nil {
+		t.Fatalf("begin answer %v", out)
+	}
+	for _, body := range []string{`{"id":"` + id + `"}`, `{"id":"` + id + `","assertion":null}`} {
+		if code, _ := vulnPost(t, h, assistantCommit, body); code != http.StatusForbidden {
+			t.Errorf("commit %s = %d, want 403", body, code)
+		}
+	}
+	if len(f.committed) != 0 {
+		t.Fatal("change committed without an assertion")
+	}
+	if code, out := vulnPost(t, h, assistantCommit, `{"id":"`+id+`","assertion":{"id":"cred"}}`); code != http.StatusOK {
+		t.Fatalf("commit = %d %v", code, out)
+	}
+	if len(f.committed) != 1 || f.committed[0].Digest() != f.begun[0].Digest() || f.assertions[0] != `{"id":"cred"}` {
+		t.Fatalf("committed %+v (begun %+v), assertions %v", f.committed, f.begun, f.assertions)
+	}
+	if code, _ := vulnPost(t, h, assistantCommit, `{"id":"`+id+`","assertion":{"id":"cred"}}`); code != http.StatusNotFound {
+		t.Errorf("replayed commit = %d, want 404", code)
+	}
+	// A begun change expires.
+	now := vulnNow
+	h2 := newTestHandler(t, ui.Options{PublicOrigin: leaseOrigin, Assistant: f, Now: func() time.Time { return now }}).Handler()
+	_, out = vulnPost(t, h2, assistantBegin, assistantBody(nil))
+	now = now.Add(6 * time.Minute)
+	if code, _ := vulnPost(t, h2, assistantCommit, `{"id":"`+out["id"].(string)+`","assertion":{"id":"cred"}}`); code != http.StatusNotFound {
+		t.Errorf("expired commit = %d, want 404", code)
+	}
+}
+
+func TestAssistantSettingsRejectInvalidInput(t *testing.T) {
+	for name, mod := range map[string]func(m map[string]any){
+		"javascript url": func(m map[string]any) {
+			m["url"] = "javascript:alert(1)"
+			m["allow_plain_http"] = false
+			m["confirm_url_change"] = true
+		},
+		"file url": func(m map[string]any) {
+			m["url"] = "file:///etc/shadow"
+			m["allow_plain_http"] = false
+			m["confirm_url_change"] = true
+		},
+		"userinfo": func(m map[string]any) { m["url"] = "http://u:***@llm.lab/v1"; m["confirm_url_change"] = true },
+		"query":    func(m map[string]any) { m["url"] = "http://llm.lab/v1?x=1"; m["confirm_url_change"] = true },
+		"overlong url": func(m map[string]any) {
+			m["url"] = "http://llm.lab/" + strings.Repeat("a", vulnstore.MaxAgentLLMURL)
+			m["confirm_url_change"] = true
+		},
+		"plain http needs flag": func(m map[string]any) { m["allow_plain_http"] = false },
+		"plain http with credential": func(m map[string]any) {
+			m["credential_ref"] = "vault/x"
+			m["allow_plain_http"] = false
+			m["confirm_url_change"] = true
+		},
+		"model":            func(m map[string]any) { m["model"] = strings.Repeat("m", vulnstore.MaxAgentLLMModel+1) },
+		"model with space": func(m map[string]any) { m["model"] = "a b" },
+		"credential long": func(m map[string]any) {
+			m["credential_ref"] = strings.Repeat("c", serverconfig.MaxAssistantCredentialRef+1)
+		},
+		"credential chars": func(m map[string]any) { m["credential_ref"] = "ref with spaces!" },
+		"too many sources": func(m map[string]any) {
+			m["source_addresses"] = []string{"10.77.0.0/24", "10.78.0.0/24", "10.79.0.0/24", "10.80.0.0/24", "10.81.0.0/24"}
+		},
+		"duplicate source": func(m map[string]any) {
+			m["source_addresses"] = []string{"10.77.0.0/24", "10.77.0.0/24"}
+		},
+		"contained source": func(m map[string]any) {
+			m["source_addresses"] = []string{"10.77.0.0/24", "10.77.0.128/25"}
+		},
+		"malformed source":  func(m map[string]any) { m["source_addresses"] = []string{"not-an-address"} },
+		"unknown field":     func(m map[string]any) { m["api_key"] = "sk-123" },
+		"missing enable":    func(m map[string]any) { delete(m, "enabled") },
+		"missing sources":   func(m map[string]any) { delete(m, "source_addresses") },
+		"enabled needs url": func(m map[string]any) { m["url"] = "" },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := assistantFixture(true)
+			code, out := vulnPost(t, assistantHandler(t, f, nil), assistantBegin, assistantBody(mod))
+			if code != http.StatusBadRequest {
+				t.Fatalf("status %d %v, want 400", code, out)
+			}
+			if msg, _ := out["error"].(string); msg == "" || strings.Contains(msg, "sk-123") || strings.Contains(msg, assistantRef) {
+				t.Fatalf("error message %q", msg)
+			}
+			if len(f.begun) != 0 {
+				t.Fatal("backend reached with invalid input")
+			}
+		})
+	}
+}
+
+func TestAssistantSettingsURLChangeNeedsExplicitConfirmation(t *testing.T) {
+	f := assistantFixture(true)
+	h := assistantHandler(t, f, nil)
+	changed := func(confirm bool) string {
+		return assistantBody(func(m map[string]any) { m["url"] = "https://other.lab/v1"; m["confirm_url_change"] = confirm })
+	}
+	code, out := vulnPost(t, h, assistantBegin, changed(false))
+	if code != http.StatusBadRequest || !strings.Contains(out["error"].(string), "security-relevant") {
+		t.Fatalf("unconfirmed URL change = %d %v", code, out)
+	}
+	if code, _ := vulnPost(t, h, assistantBegin, changed(true)); code != http.StatusOK {
+		t.Fatalf("confirmed URL change = %d", code)
+	}
+	if len(f.begun) != 1 || !f.begun[0].URLChanged {
+		t.Fatalf("begun %+v", f.begun)
+	}
+	// An unchanged URL needs no confirmation.
+	if code, _ := vulnPost(t, h, assistantBegin, assistantBody(nil)); code != http.StatusOK {
+		t.Fatalf("unchanged URL = %d", code)
+	}
+}
+
+func TestAssistantSettingsSwitchesStayIndependent(t *testing.T) {
+	// The assistant change commits only through the assistant backend: the
+	// vulnerability agent's switch and settings stay untouched, and vice
+	// versa. Copying (a browser-side fill of URL and model) never changes
+	// either switch.
+	asst := assistantFixture(true)
+	vuln := agentFixture(true)
+	h := assistantHandler(t, asst, vuln)
+	_, out := vulnPost(t, h, assistantBegin, assistantBody(func(m map[string]any) { m["enabled"] = false }))
+	if code, _ := vulnPost(t, h, assistantCommit, `{"id":"`+out["id"].(string)+`","assertion":{"id":"cred"}}`); code != http.StatusOK {
+		t.Fatalf("commit = %d", code)
+	}
+	if len(asst.committed) != 1 || asst.committed[0].Settings.Enabled {
+		t.Fatalf("assistant committed %+v", asst.committed)
+	}
+	if len(vuln.begun)+len(vuln.committed) != 0 {
+		t.Fatal("an assistant change reached the vulnerability agent backend")
+	}
+	if !vuln.cfg.LLMEnabled {
+		t.Fatal("the vulnerability agent switch changed with the assistant's")
+	}
+	// The reverse direction: a vulnerability agent change leaves the
+	// assistant settings alone.
+	_, out = vulnPost(t, h, agentBegin, agentBody(nil))
+	if code, _ := vulnPost(t, h, agentCommit, `{"id":"`+out["id"].(string)+`","assertion":{"id":"cred"}}`); code != http.StatusOK {
+		t.Fatalf("vuln commit = %d", code)
+	}
+	if len(asst.committed) != 1 {
+		t.Fatalf("a vulnerability agent change reached the assistant backend: %+v", asst.committed)
+	}
+}
+
+func TestAssistantSettingsBackendErrorMapping(t *testing.T) {
+	f := assistantFixture(true)
+	h := assistantHandler(t, f, nil)
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{
+		{ui.ErrAssistantAssertionRefused, http.StatusForbidden},
+		{ui.ErrAssistantNotAdmin, http.StatusForbidden},
+		{errors.New("audit log /var/lib/nebula/audit.log: disk full"), http.StatusBadGateway},
+	} {
+		f.commitErr = tc.err
+		_, out := vulnPost(t, h, assistantBegin, assistantBody(nil))
+		code, out := vulnPost(t, h, assistantCommit, `{"id":"`+out["id"].(string)+`","assertion":{"id":"cred"}}`)
+		if code != tc.want || strings.Contains(fmt.Sprint(out), "audit.log") {
+			t.Errorf("%v: %d %v, want %d", tc.err, code, out, tc.want)
+		}
+	}
+	f.commitErr = nil
+	f.getErr = errors.New("db")
+	if code, _ := vulnPost(t, h, assistantBegin, assistantBody(nil)); code != http.StatusBadGateway {
+		t.Fatalf("config read error = %d", code)
+	}
+	if body := getBody(t, h, "/settings"); !strings.Contains(body, "could not be loaded") {
+		t.Fatal("page hides the read error")
+	}
+}
+
+func TestAssistantChangeDigestCoversEveryField(t *testing.T) {
+	base := ui.AssistantChange{Settings: serverconfig.AssistantSettings{Enabled: true,
+		URL: "http://a/v1", Model: "m", CredentialRef: "ref", AllowPlainHTTP: false,
+		SourceAddresses: []string{"10.77.0.0/24"}}}
+	seen := map[string]bool{base.Digest(): true}
+	for _, mod := range []func(c *ui.AssistantChange){
+		func(c *ui.AssistantChange) { c.Settings.Enabled = false },
+		func(c *ui.AssistantChange) { c.Settings.URL = "http://b/v1" },
+		func(c *ui.AssistantChange) { c.Settings.Model = "n" },
+		func(c *ui.AssistantChange) { c.Settings.CredentialRef = "ref2" },
+		func(c *ui.AssistantChange) { c.Settings.AllowPlainHTTP = true },
+		func(c *ui.AssistantChange) { c.Settings.SourceAddresses = []string{"10.78.0.0/24"} },
+		func(c *ui.AssistantChange) { c.URLChanged = true },
+	} {
+		c := base
+		mod(&c)
+		d := c.Digest()
+		if seen[d] {
+			t.Fatalf("digest does not cover %+v", c)
+		}
+		seen[d] = true
+	}
+}
+
+func TestAssistantSettingsCSRFThroughMiddleware(t *testing.T) {
+	f := assistantFixture(true)
+	u := newTestHandler(t, ui.Options{PublicOrigin: leaseOrigin, Assistant: f, Now: func() time.Time { return vulnNow }})
+	srv, err := u.Server()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv.Handler)
+	t.Cleanup(ts.Close)
+	for _, tc := range []struct {
+		name, origin, ctype string
+		want                int
+	}{
+		{"no origin", "", "application/json", http.StatusForbidden},
+		{"foreign origin", "https://evil.example", "application/json", http.StatusForbidden},
+		{"form post", leaseOrigin, "application/x-www-form-urlencoded", http.StatusUnsupportedMediaType},
+		{"same origin json", leaseOrigin, "application/json", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, _ := http.NewRequest(http.MethodPost, ts.URL+assistantBegin, strings.NewReader(assistantBody(nil)))
+			req.Header.Set("Content-Type", tc.ctype)
+			if tc.origin != "" {
+				req.Header.Set("Origin", tc.origin)
+			}
+			res, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_, _ = io.Copy(io.Discard, res.Body)
+			res.Body.Close()
+			if res.StatusCode != tc.want {
+				t.Errorf("status %d, want %d", res.StatusCode, tc.want)
+			}
+		})
+	}
+	if len(f.begun) != 1 {
+		t.Errorf("backend saw %d begins, want 1", len(f.begun))
+	}
+}
