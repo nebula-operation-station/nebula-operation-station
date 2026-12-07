@@ -176,6 +176,24 @@ func TestRefusalsHappenBeforeAnyLLMCall(t *testing.T) {
 			req:     Request{User: "alice", Question: marker + strings.Repeat(" backup", helpsearch.MaxQueryBytes/7+1), Lang: "de"},
 			want:    helpsearch.ErrQueryTooLarge,
 		},
+		{
+			name:    "query over the token limit within the byte limit",
+			enabled: true,
+			req:     Request{User: "alice", Question: marker + strings.Repeat(" backup", helpsearch.MaxQueryTokens), Lang: "de"},
+			want:    helpsearch.ErrQueryTooLarge,
+		},
+		{
+			name:    "question that expands past the prompt limit when escaped",
+			enabled: true,
+			req:     Request{User: "alice", Question: marker + strings.Repeat("[", prompt.MaxQuestionBytes/len("&#91;")+1), Lang: "de"},
+			want:    prompt.ErrInvalidQuestion,
+		},
+		{
+			name:    "question without search terms",
+			enabled: true,
+			req:     Request{User: "alice", Question: "the and ich will", Lang: "de"},
+			want:    helpsearch.ErrEmptyQuery,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -361,6 +379,57 @@ func TestInvalidRequestsDoNotUseTheBudget(t *testing.T) {
 	}
 	if n := f.callCount(); n != ratelimit.GlobalPerDay {
 		t.Errorf("LLM was called %d times, want %d", n, ratelimit.GlobalPerDay)
+	}
+}
+
+// TestRequestChecksRunBeforeTheRateLimit: a question refused by a request
+// check (too many tokens, too large once escaped, no search terms, empty
+// user) never reaches the rate limit. It uses no slot of the user or of the
+// installation, and the LLM is never called for it.
+func TestRequestChecksRunBeforeTheRateLimit(t *testing.T) {
+	f := &fakeLLM{content: "antwort"}
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	s, err := New(Config{Enabled: true, LLM: f, Docs: docsIndex(), Now: func() time.Time { return now }})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	ctx := context.Background()
+	const question = "Wie erstelle ich Backups mit nebula?"
+	refused := []struct {
+		req  Request
+		want error
+	}{
+		{Request{User: "alice", Question: strings.Repeat(" backup", helpsearch.MaxQueryTokens+1), Lang: "de"}, helpsearch.ErrQueryTooLarge},
+		{Request{User: "alice", Question: strings.Repeat("[", prompt.MaxQuestionBytes/len("&#91;")+1), Lang: "de"}, prompt.ErrInvalidQuestion},
+		{Request{User: "alice", Question: "the and ich will", Lang: "de"}, helpsearch.ErrEmptyQuery},
+		{Request{User: "", Question: question, Lang: "de"}, ratelimit.ErrEmptyUser},
+	}
+	for i := 0; i < ratelimit.PerUserPerHour; i++ {
+		for _, r := range refused {
+			if _, err := s.Ask(ctx, r.req); !errors.Is(err, r.want) {
+				t.Fatalf("request %d: error %v, want %v", i+1, err, r.want)
+			}
+		}
+	}
+	if n := f.callCount(); n != 0 {
+		t.Fatalf("LLM was called %d times for refused requests, want 0", n)
+	}
+	// alice's hourly budget is intact: all 20 valid questions pass.
+	for i := 0; i < ratelimit.PerUserPerHour; i++ {
+		if _, err := s.Ask(ctx, Request{User: "alice", Question: question, Lang: "de"}); err != nil {
+			t.Fatalf("valid question %d of alice: %v, want nil", i+1, err)
+		}
+	}
+	// The daily budget is intact too: exactly GlobalPerDay-PerUserPerHour
+	// questions of other users pass before the global limit applies.
+	for u := 0; u < ratelimit.GlobalPerDay-ratelimit.PerUserPerHour; u++ {
+		user := fmt.Sprintf("user-%03d", u)
+		if _, err := s.Ask(ctx, Request{User: user, Question: question, Lang: "de"}); err != nil {
+			t.Fatalf("question of %s: %v, want nil", user, err)
+		}
+	}
+	if _, err := s.Ask(ctx, Request{User: "bob", Question: question, Lang: "de"}); !errors.Is(err, ratelimit.ErrGlobalLimit) {
+		t.Fatalf("question after %d accepted: %v, want ratelimit.ErrGlobalLimit", ratelimit.GlobalPerDay, err)
 	}
 }
 

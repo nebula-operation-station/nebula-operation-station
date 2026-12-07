@@ -13,7 +13,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/helpassist/prompt"
@@ -46,13 +45,6 @@ var ErrUserTooLong = errors.New("help assistant: user name too long")
 // maxUserBytes is the longest user name accepted. The rate limit keeps one
 // entry per user name, so the bound also bounds the memory per user.
 const maxUserBytes = 256
-
-// Answer languages the prompt package accepts. They are checked here so an
-// invalid language is refused before the rate limit and never echoed.
-const (
-	langDE = "de"
-	langEN = "en"
-)
 
 // Config is the startup configuration of the Service. New refuses an
 // unfit configuration: an enabled service without an LLM, or a prompt
@@ -150,11 +142,16 @@ func (s *Service) Ask(ctx context.Context, req Request) (Answer, error) {
 // the assembled prompt plus the rate-limit release function. On error the
 // release function is nil and no question was counted against the LLM.
 //
-// Refusals before step 3 never touch the rate limit. A question that fails
-// in step 4 or 5 (for example a query with too many tokens, or a prompt
-// over the budget) has already been counted: the limiter has no way to
-// return a slot, so such a question uses one slot of the user and of the
-// day, and it still never reaches the LLM.
+// Every check that depends only on the request runs before the rate limit
+// (step 3): the user name, the answer language, the escaped size and the
+// blank check of the question (prompt.CheckQuestion), and the byte, UTF-8,
+// token and search-term limits of the query (helpsearch.CheckQuery). A
+// refused request therefore uses no slot of the user or of the day.
+//
+// Only retrieval (step 5) and the prompt budget (step 6) run after the
+// slot is taken. They depend on the help index as well as on the question,
+// so a question that fails there is counted: the limiter has no way to
+// return a slot. Such a question still never reaches the LLM.
 func (s *Service) prepare(req Request) (prompt.Prompt, func(), error) {
 	// 1. Secret pattern guard: a question that carries a secret is
 	// refused before anything else, and before any counter moves.
@@ -165,9 +162,8 @@ func (s *Service) prepare(req Request) (prompt.Prompt, func(), error) {
 	if !s.enabled {
 		return prompt.Prompt{}, nil, ErrDisabled
 	}
-	// 3. Request checks: an empty question, an unsupported language or an
-	// oversized user name is refused before the rate limit, so it uses
-	// no slot of the user or of the installation.
+	// 3. Request checks, no state: refused before the rate limit, so a
+	// refused question uses no slot of the user or of the installation.
 	if err := validateRequest(req); err != nil {
 		return prompt.Prompt{}, nil, err
 	}
@@ -200,21 +196,27 @@ func (s *Service) prepare(req Request) (prompt.Prompt, func(), error) {
 	return p, release, nil
 }
 
-// validateRequest checks the fields of a request that can be refused
-// without any state. The error texts are fixed or carry only sizes and
+// validateRequest runs the request checks that need no state, in the order
+// user, language, question, query. Each rule is owned by one package and
+// applied here through its exported check (ratelimit.CheckUser,
+// prompt.CheckLanguage, prompt.CheckQuestion, helpsearch.CheckQuery), so
+// no limit is written twice. The error texts are fixed or carry only
 // sentinel names, never the question, the user or the language value.
 func validateRequest(req Request) error {
+	if err := ratelimit.CheckUser(req.User); err != nil {
+		return fmt.Errorf("help assistant: user: %w", err)
+	}
 	if len(req.User) > maxUserBytes {
 		return ErrUserTooLong
 	}
-	if strings.TrimSpace(req.Question) == "" {
-		return fmt.Errorf("help assistant: question is empty: %w", prompt.ErrInvalidQuestion)
+	if err := prompt.CheckLanguage(req.Lang); err != nil {
+		return fmt.Errorf("help assistant: answer language is not supported: %w", err)
 	}
-	if req.Lang != langDE && req.Lang != langEN {
-		return fmt.Errorf("help assistant: answer language is not supported: %w", prompt.ErrInvalidLanguage)
+	if err := prompt.CheckQuestion(req.Question); err != nil {
+		return fmt.Errorf("help assistant: question: %w", err)
 	}
-	if len(req.Question) > helpsearch.MaxQueryBytes {
-		return fmt.Errorf("help assistant: question is longer than %d bytes: %w", helpsearch.MaxQueryBytes, helpsearch.ErrQueryTooLarge)
+	if err := helpsearch.CheckQuery(req.Question); err != nil {
+		return fmt.Errorf("help assistant: question: %w", err)
 	}
 	return nil
 }
