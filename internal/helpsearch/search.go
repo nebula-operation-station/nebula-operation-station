@@ -223,6 +223,17 @@ func atxHeading(line string) bool {
 	return n == len(s) || s[n] == ' ' || s[n] == '\t'
 }
 
+// CheckQuery reports whether q is an accepted question: at most
+// MaxQueryBytes bytes, valid UTF-8, at most MaxQueryTokens tokens, and at
+// least one term left after stop-word removal. It runs the same checks as
+// Search and needs no index, so a caller can refuse a question before it
+// spends any budget. The error wraps ErrQueryTooLarge, ErrInvalidQuery or
+// ErrEmptyQuery.
+func CheckQuery(q string) error {
+	_, err := parseQuery(q)
+	return err
+}
+
 // Search ranks the chunks for question q. It returns at most TopK hits
 // whose Text adds up to at most MaxContextDocBytes, best first; equal
 // scores are ordered by chunk ID. Chunks matching no query term are

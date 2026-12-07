@@ -91,8 +91,8 @@ type Prompt struct {
 // the facts or a chunk; it takes whole chunks from the front of the rank
 // order and stops at the first chunk that does not fit.
 func Build(in Input) (Prompt, error) {
-	if in.Language != langDE && in.Language != langEN {
-		return Prompt{}, fmt.Errorf("language %q: %w", in.Language, ErrInvalidLanguage)
+	if err := CheckLanguage(in.Language); err != nil {
+		return Prompt{}, err
 	}
 	question, err := encodeQuestion(in.Question)
 	if err != nil {
@@ -128,6 +128,24 @@ func Build(in Input) (Prompt, error) {
 		return Prompt{}, err
 	}
 	return p, nil
+}
+
+// CheckQuestion reports whether q is an accepted question for Build: valid
+// UTF-8, not blank, and at most MaxQuestionBytes after escaping. It needs
+// no chunks, so a caller can refuse a question before it spends any budget.
+// The error wraps ErrInvalidQuestion.
+func CheckQuestion(q string) error {
+	_, err := encodeQuestion(q)
+	return err
+}
+
+// CheckLanguage reports whether lang is an answer language Build accepts,
+// "de" or "en". The error wraps ErrInvalidLanguage and never contains lang.
+func CheckLanguage(lang string) error {
+	if lang != langDE && lang != langEN {
+		return ErrInvalidLanguage
+	}
+	return nil
 }
 
 // encodeQuestion validates the question and returns it escaped.

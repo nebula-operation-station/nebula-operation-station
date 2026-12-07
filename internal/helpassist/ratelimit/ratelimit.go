@@ -80,13 +80,22 @@ func New(now func() time.Time) *Limiter {
 	}
 }
 
+// CheckUser reports whether user may ask a question: it must not be empty.
+// It reads no state and counts nothing. The error wraps ErrEmptyUser.
+func CheckUser(user string) error {
+	if user == "" {
+		return ErrEmptyUser
+	}
+	return nil
+}
+
 // Acquire asks for permission to run one question of user. On success it
 // counts the question and returns a release function that must be called
 // when the question ends, on every path. Release is idempotent. On error no
 // question is counted and the returned release is nil.
 func (l *Limiter) Acquire(user string) (func(), error) {
-	if user == "" {
-		return nil, ErrEmptyUser
+	if err := CheckUser(user); err != nil {
+		return nil, err
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
