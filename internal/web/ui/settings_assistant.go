@@ -232,16 +232,31 @@ func newAssistantPendingTable() *assistantPendingTable {
 	return &assistantPendingTable{m: map[string]assistantPending{}}
 }
 
-// put stores a pending change; false when the table is full of live
-// entries.
-func (t *assistantPendingTable) put(id string, p assistantPending, now time.Time) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+// pruneLocked drops the expired entries; the caller holds mu.
+func (t *assistantPendingTable) pruneLocked(now time.Time) {
 	for k, v := range t.m {
 		if !now.Before(v.expires) {
 			delete(t.m, k)
 		}
 	}
+}
+
+// hasRoom reports whether a put would be accepted now. Begin checks it
+// before it asks the backend for a challenge, so a full table never leaves
+// an issued but unusable challenge behind.
+func (t *assistantPendingTable) hasRoom(now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.pruneLocked(now)
+	return len(t.m) < maxAssistantPending
+}
+
+// put stores a pending change; false when the table is full of live
+// entries.
+func (t *assistantPendingTable) put(id string, p assistantPending, now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.pruneLocked(now)
 	if len(t.m) >= maxAssistantPending {
 		return false
 	}
@@ -301,6 +316,13 @@ func (h *Handler) handleAssistantBegin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	user := webUser(r)
+	now := h.clockNow()
+	// The capacity check comes before the backend issues a challenge: a
+	// full table must not leave an issued but unusable challenge behind.
+	if !h.assistantPending.hasRoom(now) {
+		writeJSONError(w, http.StatusTooManyRequests, "too many changes in progress; try again in a few minutes")
+		return
+	}
 	ch, err := h.assistantSettings.BeginAssistantChange(ctx, user, c)
 	if err != nil {
 		h.assistantError(w, "begin", err)
@@ -311,7 +333,8 @@ func (h *Handler) handleAssistantBegin(w http.ResponseWriter, r *http.Request) {
 		writeJSONError(w, http.StatusBadGateway, "security key challenge unavailable")
 		return
 	}
-	now := h.clockNow()
+	// put repeats the check: another begin may have filled the last slot
+	// while the backend was answering.
 	if !h.assistantPending.put(ch.ID, assistantPending{user: user, change: c, expires: now.Add(assistantPendingTTL)}, now) {
 		writeJSONError(w, http.StatusTooManyRequests, "too many changes in progress; try again in a few minutes")
 		return

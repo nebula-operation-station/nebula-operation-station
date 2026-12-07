@@ -489,6 +489,49 @@ func TestAssistantSettingsSwitchesStayIndependent(t *testing.T) {
 	}
 }
 
+func TestAssistantSettingsBeginRefusedBeforeChallengeWhenPendingFull(t *testing.T) {
+	// maxAssistantPending begun changes fill the table; the next begin is
+	// refused before the backend issues a challenge.
+	f := assistantFixture(true)
+	h := assistantHandler(t, f, nil)
+	for i := 0; i < 16; i++ {
+		if code, out := vulnPost(t, h, assistantBegin, assistantBody(nil)); code != http.StatusOK {
+			t.Fatalf("begin %d = %d %v", i, code, out)
+		}
+	}
+	challenges := f.challenges
+	code, out := vulnPost(t, h, assistantBegin, assistantBody(nil))
+	if code != http.StatusTooManyRequests {
+		t.Fatalf("begin with a full table = %d %v, want 429", code, out)
+	}
+	if f.challenges != challenges {
+		t.Fatalf("backend issued %d challenges for a refused begin", f.challenges-challenges)
+	}
+}
+
+func TestAssistantSettingsCommitRetriesAfterRefusedAssertion(t *testing.T) {
+	// A refused assertion consumes the begun change: the same challenge
+	// cannot be retried, but a fresh begin and commit succeed.
+	f := assistantFixture(true)
+	h := assistantHandler(t, f, nil)
+	_, out := vulnPost(t, h, assistantBegin, assistantBody(nil))
+	oldID := out["id"].(string)
+	f.commitErr = ui.ErrAssistantAssertionRefused
+	if code, _ := vulnPost(t, h, assistantCommit, `{"id":"`+oldID+`","assertion":{"id":"bad"}}`); code != http.StatusForbidden {
+		t.Fatalf("refused commit = %d, want 403", code)
+	}
+	f.commitErr = nil
+	if code, _ := vulnPost(t, h, assistantCommit, `{"id":"`+oldID+`","assertion":{"id":"good"}}`); code != http.StatusNotFound {
+		t.Fatalf("retry on the consumed challenge = %d, want 404", code)
+	}
+	if code := assistantSave(t, h, assistantBody(nil)); code != http.StatusOK {
+		t.Fatalf("fresh begin and commit = %d, want 200", code)
+	}
+	if len(f.committed) != 1 {
+		t.Fatalf("committed %d changes, want 1", len(f.committed))
+	}
+}
+
 func TestAssistantSettingsBackendErrorMapping(t *testing.T) {
 	f := assistantFixture(true)
 	h := assistantHandler(t, f, nil)
