@@ -63,10 +63,13 @@ func (f *fakeAssistantSettings) CommitAssistantChange(_ context.Context, _ strin
 	return nil
 }
 
+// assistantFixture stores a credential reference over https: the model
+// refuses plain http together with a credential, so the stored settings
+// and every default begin body must be https.
 func assistantFixture(admin bool) *fakeAssistantSettings {
 	return &fakeAssistantSettings{admin: admin, cfg: serverconfig.AssistantSettings{
-		Enabled: true, URL: "http://llm.lab:11434/v1", Model: "qwen3.5-9b-64k",
-		CredentialRef: assistantRef, AllowPlainHTTP: true, SourceAddresses: []string{"10.77.0.0/24"}}}
+		Enabled: true, URL: "https://llm.lab/v1", Model: "qwen3.5-9b-64k",
+		CredentialRef: assistantRef, AllowPlainHTTP: false, SourceAddresses: []string{"10.77.0.0/24"}}}
 }
 
 func assistantHandler(t *testing.T, f *fakeAssistantSettings, vuln *fakeVulnAgent) http.Handler {
@@ -82,8 +85,8 @@ func assistantHandler(t *testing.T, f *fakeAssistantSettings, vuln *fakeVulnAgen
 }
 
 func assistantBody(mod func(m map[string]any)) string {
-	m := map[string]any{"enabled": true, "url": "http://llm.lab:11434/v1", "model": "llama3.1-8b",
-		"credential_ref": "", "allow_plain_http": true, "source_addresses": []string{"10.77.0.0/24"},
+	m := map[string]any{"enabled": true, "url": "https://llm.lab/v1", "model": "llama3.1-8b",
+		"credential_ref": "", "allow_plain_http": false, "source_addresses": []string{"10.77.0.0/24"},
 		"confirm_url_change": false}
 	if mod != nil {
 		mod(m)
@@ -114,7 +117,7 @@ func TestAssistantSettingsRenderedWithoutTheCredential(t *testing.T) {
 	h := assistantHandler(t, f, agentFixture(true))
 	body := getBody(t, h, "/settings")
 	for _, want := range []string{
-		"Help assistant – LLM", `id="assistant-form"`, `value="http://llm.lab:11434/v1"`, `value="qwen3.5-9b-64k"`,
+		"Help assistant – LLM", `id="assistant-form"`, `value="https://llm.lab/v1"`, `value="qwen3.5-9b-64k"`,
 		`id="assistant-enabled"`, `id="assistant-plain"`, `id="assistant-sources"`,
 		`id="assistant-submit"`, "at most 4",
 	} {
@@ -145,9 +148,8 @@ func TestAssistantSettingsCopyButtonMirrorsVulnAgent(t *testing.T) {
 	if !strings.Contains(body, "Vom Schwachstellen-Agenten übernehmen / Copy from vulnerability agent") {
 		t.Error("settings page lacks the copy button label")
 	}
-	if !strings.Contains(body, `data-copy-url="http://llm.lab:11434/v1"`) ||
-		!strings.Contains(body, `data-copy-model="qwen3.5-9b-64k"`) {
-		t.Error("copy button does not carry the vulnerability agent's URL and model")
+	if !strings.Contains(body, `data-copy-path="/settings/assistant/copy"`) {
+		t.Error("copy button does not fetch the server-side copy")
 	}
 	if len(f.begun)+len(f.committed) != 0 {
 		t.Fatal("rendering the page reached the backend for a write")
@@ -156,6 +158,59 @@ func TestAssistantSettingsCopyButtonMirrorsVulnAgent(t *testing.T) {
 	h2 := assistantHandler(t, f, nil)
 	if body := getBody(t, h2, "/settings"); strings.Contains(body, "assistant-copy") {
 		t.Error("copy button shown without a vulnerability agent backend")
+	}
+}
+
+// getStatus serves a GET and returns the status and the decoded JSON body.
+func getStatus(t *testing.T, h http.Handler, path string) (int, map[string]any) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	var out map[string]any
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	return rec.Code, out
+}
+
+func TestAssistantSettingsCopyAnswersURLAndModelOnly(t *testing.T) {
+	f := assistantFixture(true)
+	vuln := agentFixture(true)
+	h := assistantHandler(t, f, vuln)
+	code, out := getStatus(t, h, "/settings/assistant/copy")
+	if code != http.StatusOK {
+		t.Fatalf("copy = %d %v", code, out)
+	}
+	if len(out) != 2 || out["url"] != "http://llm.lab:11434/v1" || out["model"] != "qwen3.5-9b-64k" {
+		t.Fatalf("copy answer %v, want exactly the vulnerability agent's url and model", out)
+	}
+	if strings.Contains(fmt.Sprint(out), assistantRef) || strings.Contains(fmt.Sprint(out), "enabled") {
+		t.Fatalf("copy answer carries a switch or the credential: %v", out)
+	}
+	if len(f.begun)+len(f.committed) != 0 || f.cfg.URL != "https://llm.lab/v1" {
+		t.Fatal("copying wrote the assistant settings")
+	}
+	if !vuln.cfg.LLMEnabled {
+		t.Fatal("copying changed the vulnerability agent switch")
+	}
+}
+
+func TestAssistantSettingsCopyNeedsAdminAndBackends(t *testing.T) {
+	// Non-admins get 403, and a copy without a vulnerability agent backend
+	// or without an assistant backend is not found.
+	if code, _ := getStatus(t, assistantHandler(t, assistantFixture(false), agentFixture(true)), "/settings/assistant/copy"); code != http.StatusForbidden {
+		t.Errorf("copy as non-admin = %d, want 403", code)
+	}
+	if code, _ := getStatus(t, assistantHandler(t, assistantFixture(true), nil), "/settings/assistant/copy"); code != http.StatusNotFound {
+		t.Errorf("copy without vulnerability agent = %d, want 404", code)
+	}
+	noAssistant := newTestHandler(t, ui.Options{PublicOrigin: leaseOrigin, VulnAgent: agentFixture(true)}).Handler()
+	if code, _ := getStatus(t, noAssistant, "/settings/assistant/copy"); code != http.StatusNotFound {
+		t.Errorf("copy without assistant backend = %d, want 404", code)
+	}
+	failing := agentFixture(true)
+	failing.getErr = errors.New("db: /var/lib/nebula/vuln.db locked")
+	code, out := getStatus(t, assistantHandler(t, assistantFixture(true), failing), "/settings/assistant/copy")
+	if code != http.StatusBadGateway || strings.Contains(fmt.Sprint(out), "vuln.db") {
+		t.Errorf("copy on read error = %d %v, want 502 without the detail", code, out)
 	}
 }
 
@@ -238,10 +293,15 @@ func TestAssistantSettingsRejectInvalidInput(t *testing.T) {
 			m["url"] = "http://llm.lab/" + strings.Repeat("a", vulnstore.MaxAgentLLMURL)
 			m["confirm_url_change"] = true
 		},
-		"plain http needs flag": func(m map[string]any) { m["allow_plain_http"] = false },
-		"plain http with credential": func(m map[string]any) {
-			m["credential_ref"] = "vault/x"
+		"plain http needs flag": func(m map[string]any) {
+			m["url"] = "http://llm.lab:11434/v1"
 			m["allow_plain_http"] = false
+			m["confirm_url_change"] = true
+		},
+		"plain http with credential": func(m map[string]any) {
+			m["url"] = "http://llm.lab:11434/v1"
+			m["credential_ref"] = "vault/x"
+			m["allow_plain_http"] = true
 			m["confirm_url_change"] = true
 		},
 		"model":            func(m map[string]any) { m["model"] = strings.Repeat("m", vulnstore.MaxAgentLLMModel+1) },
@@ -300,6 +360,100 @@ func TestAssistantSettingsURLChangeNeedsExplicitConfirmation(t *testing.T) {
 	// An unchanged URL needs no confirmation.
 	if code, _ := vulnPost(t, h, assistantBegin, assistantBody(nil)); code != http.StatusOK {
 		t.Fatalf("unchanged URL = %d", code)
+	}
+}
+
+// assistantSave begins and commits a change; it returns the commit status.
+func assistantSave(t *testing.T, h http.Handler, body string) int {
+	t.Helper()
+	code, out := vulnPost(t, h, assistantBegin, body)
+	if code != http.StatusOK {
+		return code
+	}
+	code, _ = vulnPost(t, h, assistantCommit, `{"id":"`+out["id"].(string)+`","assertion":{"id":"cred"}}`)
+	return code
+}
+
+func TestAssistantSettingsUnrelatedSaveKeepsStoredCredentialReference(t *testing.T) {
+	// The credential input is empty, as the page always renders it. Saving
+	// an unrelated change must not wipe the stored reference.
+	for name, mod := range map[string]func(m map[string]any){
+		"enabled only": func(m map[string]any) { m["enabled"] = false },
+		"model only":   func(m map[string]any) { m["model"] = "llama3.1-8b-instruct" },
+		"sources only": func(m map[string]any) { m["source_addresses"] = []string{"10.78.0.0/24"} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := assistantFixture(true)
+			h := assistantHandler(t, f, nil)
+			if code := assistantSave(t, h, assistantBody(mod)); code != http.StatusOK {
+				t.Fatalf("save = %d", code)
+			}
+			if len(f.committed) != 1 {
+				t.Fatalf("committed %d changes, want 1", len(f.committed))
+			}
+			if got := f.committed[0].Settings.CredentialRef; got != assistantRef {
+				t.Fatalf("stored credential reference became %q, want it kept", got)
+			}
+		})
+	}
+}
+
+func TestAssistantSettingsRemoveControlClearsCredentialReference(t *testing.T) {
+	f := assistantFixture(true)
+	h := assistantHandler(t, f, nil)
+	body := assistantBody(func(m map[string]any) { m["clear_credential"] = true })
+	if code := assistantSave(t, h, body); code != http.StatusOK {
+		t.Fatalf("remove save = %d", code)
+	}
+	if len(f.committed) != 1 || f.committed[0].Settings.CredentialRef != "" {
+		t.Fatalf("committed %+v, want the reference removed", f.committed)
+	}
+	if f.committed[0].URLChanged {
+		t.Error("removing the credential reference reported a URL change")
+	}
+}
+
+func TestAssistantSettingsRemoveAndNewNameTogetherAreRejected(t *testing.T) {
+	f := assistantFixture(true)
+	h := assistantHandler(t, f, nil)
+	body := assistantBody(func(m map[string]any) {
+		m["clear_credential"] = true
+		m["credential_ref"] = "vault/new-llm-key"
+	})
+	code, out := vulnPost(t, h, assistantBegin, body)
+	if code != http.StatusBadRequest {
+		t.Fatalf("status %d %v, want 400", code, out)
+	}
+	if msg, _ := out["error"].(string); strings.Contains(msg, "vault/") || strings.Contains(msg, assistantRef) {
+		t.Fatalf("error message quotes a credential name: %q", msg)
+	}
+	if len(f.begun) != 0 {
+		t.Fatal("backend reached with conflicting credential input")
+	}
+}
+
+func TestAssistantSettingsNewCredentialNameReplacesStoredOne(t *testing.T) {
+	f := assistantFixture(true)
+	h := assistantHandler(t, f, nil)
+	if code := assistantSave(t, h, assistantBody(func(m map[string]any) { m["credential_ref"] = "vault/new-llm-key" })); code != http.StatusOK {
+		t.Fatalf("replace save = %d", code)
+	}
+	if len(f.committed) != 1 || f.committed[0].Settings.CredentialRef != "vault/new-llm-key" {
+		t.Fatalf("committed %+v, want the new reference", f.committed)
+	}
+}
+
+func TestAssistantSettingsRemoveControlShownOnlyWhenStored(t *testing.T) {
+	// The page offers the remove control only while a reference is stored.
+	withRef := getBody(t, assistantHandler(t, assistantFixture(true), nil), "/settings")
+	if !strings.Contains(withRef, `id="assistant-clear-credential"`) || !strings.Contains(withRef, "A credential reference is stored") {
+		t.Error("stored reference has no remove control or hint")
+	}
+	f := assistantFixture(true)
+	f.cfg.CredentialRef = ""
+	without := getBody(t, assistantHandler(t, f, nil), "/settings")
+	if strings.Contains(without, `id="assistant-clear-credential"`) {
+		t.Error("remove control shown without a stored reference")
 	}
 }
 

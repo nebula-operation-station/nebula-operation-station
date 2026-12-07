@@ -113,12 +113,14 @@ type assistantView struct {
 	// MaxURL, MaxModel, MaxCredentialRef, MaxSourceAddresses and
 	// MaxSourceAddressLen are the field limits.
 	MaxURL, MaxModel, MaxCredentialRef, MaxSourceAddresses, MaxSourceAddressLen int
-	// CanCopy reports that the vulnerability agent has an LLM configured
-	// whose URL and model the copy button can fill.
+	// CredentialStored reports that a credential reference is stored; the
+	// form then offers the explicit remove control. The name itself is
+	// never rendered.
+	CredentialStored bool
+	// CanCopy reports that the vulnerability agent backend is wired; the
+	// copy button asks the server for the URL and model (see
+	// handleAssistantCopy).
 	CanCopy bool
-	// CopyURL and CopyModel are what CopyFromVulnAgent fills: the URL and
-	// model only, never either enable switch.
-	CopyURL, CopyModel string
 }
 
 // assistantSection builds the section; nil without a backend.
@@ -139,20 +141,15 @@ func (h *Handler) assistantSection(r *http.Request) *assistantView {
 		v.Error = "Assistant settings could not be loaded."
 		return v
 	}
-	// The credential is never rendered back: the input starts empty and
-	// only ever holds what the admin types now.
+	// The credential is never rendered back: the input starts empty. An
+	// empty input keeps the stored reference; only the explicit remove
+	// control clears it.
+	v.CredentialStored = c.CredentialRef != ""
 	c.CredentialRef = ""
 	v.Settings = c
 	v.SourceAddressesText = strings.Join(c.SourceAddresses, "\n")
 	v.Admin = h.assistantAdmin(ctx, r)
-	if h.vulnAgent != nil {
-		if vc, err := h.vulnAgent.VulnAgentConfig(ctx); err == nil {
-			copied := serverconfig.AssistantSettings{}.CopyFromVulnAgent(vc.AgentSettings)
-			v.CanCopy = true
-			v.CopyURL = copied.URL
-			v.CopyModel = copied.Model
-		}
-	}
+	v.CanCopy = h.vulnAgent != nil && v.Admin
 	return v
 }
 
@@ -170,10 +167,15 @@ func (h *Handler) assistantAdmin(ctx context.Context, r *http.Request) bool {
 // assistantInput is the begin request body. Pointers make a missing field
 // an error instead of a silent zero.
 type assistantInput struct {
-	Enabled          *bool     `json:"enabled"`
-	URL              *string   `json:"url"`
-	Model            *string   `json:"model"`
-	CredentialRef    *string   `json:"credential_ref"`
+	Enabled *bool   `json:"enabled"`
+	URL     *string `json:"url"`
+	Model   *string `json:"model"`
+	// CredentialRef is the new credential reference. Empty keeps the
+	// stored one; a new name replaces it.
+	CredentialRef *string `json:"credential_ref"`
+	// ClearCredential removes the stored credential reference. It is a
+	// separate, explicit control and cannot be combined with a new name.
+	ClearCredential  bool      `json:"clear_credential"`
 	AllowPlainHTTP   *bool     `json:"allow_plain_http"`
 	SourceAddresses  *[]string `json:"source_addresses"`
 	ConfirmURLChange bool      `json:"confirm_url_change"`
@@ -188,8 +190,20 @@ func validateAssistantInput(in assistantInput, cur serverconfig.AssistantSetting
 		in.AllowPlainHTTP == nil || in.SourceAddresses == nil {
 		return AssistantChange{}, vulnInputError("every setting is required")
 	}
+	if in.ClearCredential && *in.CredentialRef != "" {
+		return AssistantChange{}, vulnInputError("enter a new credential reference or remove the stored one, not both")
+	}
+	// An empty credential field keeps the stored reference, so saving an
+	// unrelated change never wipes it; the explicit clear removes it.
+	credential := cur.CredentialRef
+	switch {
+	case in.ClearCredential:
+		credential = ""
+	case *in.CredentialRef != "":
+		credential = *in.CredentialRef
+	}
 	c := AssistantChange{Settings: serverconfig.AssistantSettings{
-		Enabled: *in.Enabled, URL: *in.URL, Model: *in.Model, CredentialRef: *in.CredentialRef,
+		Enabled: *in.Enabled, URL: *in.URL, Model: *in.Model, CredentialRef: credential,
 		AllowPlainHTTP: *in.AllowPlainHTTP, SourceAddresses: append([]string(nil), *in.SourceAddresses...)}}
 	if problems := c.Settings.Problems(); len(problems) > 0 {
 		return c, vulnInputError(strings.Join(problems, "; "))
@@ -338,6 +352,31 @@ func (h *Handler) handleAssistantCommit(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]bool{"done": true})
+}
+
+// handleAssistantCopy serves GET /settings/assistant/copy: the vulnerability
+// agent's LLM URL and model, which the copy button fills into the form. The
+// answer carries no enable switch and no credential, and it saves nothing;
+// the admin still submits the form through begin and commit.
+func (h *Handler) handleAssistantCopy(w http.ResponseWriter, r *http.Request) {
+	if h.assistantSettings == nil || h.vulnAgent == nil {
+		http.NotFound(w, r)
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), vulnCallTimeout)
+	defer cancel()
+	if !h.assistantAdmin(ctx, r) {
+		writeJSONError(w, http.StatusForbidden, ErrAssistantNotAdmin.Error())
+		return
+	}
+	vc, err := h.vulnAgent.VulnAgentConfig(ctx)
+	if err != nil {
+		h.log.Error("settings: copy vulnerability agent settings", "error", err)
+		writeJSONError(w, http.StatusBadGateway, "the vulnerability agent settings could not be read")
+		return
+	}
+	copied := serverconfig.AssistantSettings{}.CopyFromVulnAgent(vc.AgentSettings)
+	writeJSON(w, http.StatusOK, map[string]string{"url": copied.URL, "model": copied.Model})
 }
 
 // assistantError maps a backend error to a fixed message.

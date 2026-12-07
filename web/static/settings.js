@@ -207,10 +207,10 @@
 })();
 
 // Help assistant – LLM (ADR 0014 row AS-08). "Vom Schwachstellen-Agenten
-// übernehmen / Copy from vulnerability agent" fills only the URL and model
-// fields from the data attributes the server rendered (that is what
-// CopyFromVulnAgent does server-side: neither enable switch changes); it
-// saves nothing. The change is posted to /settings/assistant/begin, signed
+// übernehmen / Copy from vulnerability agent" GETs the URL and model from
+// /settings/assistant/copy (CopyFromVulnAgent server-side: neither enable
+// switch and no credential is ever part of it) and fills only those two
+// fields; it saves nothing. The change is posted to /settings/assistant/begin, signed
 // with a fresh WebAuthn assertion and committed through
 // /settings/assistant/commit. A changed LLM URL needs the confirmation box
 // (the server enforces it too). The credential field always starts empty
@@ -220,18 +220,35 @@
   'use strict';
 
   var copy = document.getElementById('assistant-copy');
-  if (copy) {
+  var form = document.getElementById('assistant-form');
+  var message = document.getElementById('assistant-message');
+
+  if (copy && form) {
     copy.addEventListener('click', function () {
-      document.getElementById('assistant-url').value = copy.dataset.copyUrl || '';
-      document.getElementById('assistant-model').value = copy.dataset.copyModel || '';
+      // The server answers the vulnerability agent's URL and model only.
+      fetch(copy.dataset.copyPath, { credentials: 'same-origin', headers: { Accept: 'application/json' } })
+        .then(function (res) {
+          if (!res.ok) throw new Error('The vulnerability agent settings could not be copied.');
+          return res.json();
+        })
+        .then(function (v) {
+          document.getElementById('assistant-url').value = v.url || '';
+          document.getElementById('assistant-model').value = v.model || '';
+          message.textContent = 'Copied the URL and model. Save with a security key to apply them.';
+          message.classList.remove('message--error');
+        })
+        .catch(function (err) {
+          message.textContent = err.message || 'The vulnerability agent settings could not be copied.';
+          message.classList.add('message--error');
+        });
     });
   }
 
-  var form = document.getElementById('assistant-form');
+
   var btn = document.getElementById('assistant-submit');
   if (!form || !btn || typeof nebulaWebAuthn === 'undefined') return;
   var w = nebulaWebAuthn;
-  var message = document.getElementById('assistant-message');
+  var clearCredential = document.getElementById('assistant-clear-credential');
 
   function show(text, isError) {
     message.textContent = text;
@@ -251,7 +268,10 @@
       enabled: document.getElementById('assistant-enabled').checked,
       url: document.getElementById('assistant-url').value.trim(),
       model: document.getElementById('assistant-model').value.trim(),
+      // An empty name keeps the stored reference; the remove box is the
+      // only way to clear it (the server rejects both at once).
       credential_ref: document.getElementById('assistant-credential').value.trim(),
+      clear_credential: clearCredential ? clearCredential.checked : false,
       allow_plain_http: document.getElementById('assistant-plain').checked,
       source_addresses: sources,
       confirm_url_change: document.getElementById('assistant-confirm-url').checked,

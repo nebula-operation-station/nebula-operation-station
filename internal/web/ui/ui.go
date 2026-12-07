@@ -715,6 +715,7 @@ func (h *Handler) Handler() http.Handler {
 	mux.HandleFunc("POST /settings/ops-agent/commit", h.handleOpsAgentCommit)
 	mux.HandleFunc("POST /settings/assistant/begin", h.handleAssistantBegin)
 	mux.HandleFunc("POST /settings/assistant/commit", h.handleAssistantCommit)
+	mux.HandleFunc("GET /settings/assistant/copy", h.handleAssistantCopy)
 	mux.HandleFunc("POST /ui/nav", h.handleNav)
 	h.registerTables(mux)
 	// Network: assets and IPAM-light (M9-1).
