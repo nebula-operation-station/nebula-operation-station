@@ -45,6 +45,10 @@ func assistantValid() AssistantSettings {
 	}
 }
 
+// credRefCharProblem is the problem text for a credential reference with a
+// character outside the name charset.
+const credRefCharProblem = "assistant.credential_ref: may only contain letters, digits and . _ / : -"
+
 // TestAssistantValidation pins every rule with its exact problem text.
 // The URL and model rules come from vulnstore (MaxAgentLLMURL,
 // MaxAgentLLMModel, ValidateAgentLLMURL), so their problem texts are the
@@ -61,18 +65,22 @@ func TestAssistantValidation(t *testing.T) {
 		{"valid https", assistantValid(), nil},
 		{"valid disabled with empty url and model", AssistantSettings{}, nil},
 		{"disabled may keep an empty model", AssistantSettings{Enabled: false}, nil},
-		// An empty URL is valid even while the settings are enabled —
-		// exactly like the vulnerability agent's settings, where the
-		// empty URL leaves the agent's own configuration in charge.
-		{"enabled with an empty url is fine, like the vuln agent", AssistantSettings{Enabled: true, Model: "qwen3.5-9b-64k"}, nil},
+		// An enabled assistant needs its own URL: ADR 0014 D5 gives it no
+		// fallback endpoint (the vulnerability agent's URL is not one).
+		{"enabled with an empty url is refused", AssistantSettings{Enabled: true, Model: "qwen3.5-9b-64k"}, []string{"assistant.url: required while the assistant is enabled"}},
+		{"enabled with an empty url and an empty model", AssistantSettings{Enabled: true}, []string{"assistant.url: required while the assistant is enabled", "assistant.model: required while the assistant is enabled"}},
 		{"http needs allow_plain_http", AssistantSettings{URL: "http://192.168.0.26:11434/v1"}, []string{"assistant.url: plain http requires allow_plain_http"}},
 		{"http with allow_plain_http and no credential", AssistantSettings{URL: "http://192.168.0.26:11434/v1", AllowPlainHTTP: true}, nil},
 		{"plain http never with a credential", AssistantSettings{URL: "http://192.168.0.26:11434/v1", AllowPlainHTTP: true, CredentialRef: "vault:llm:x"}, []string{"assistant.url: plain http must not be combined with a credential reference"}},
 		{"https with a credential", AssistantSettings{URL: "https://192.168.0.26:11434/v1", CredentialRef: "vault:llm:x"}, nil},
 		{"model may be empty while disabled", AssistantSettings{Enabled: false}, nil},
 		{"source addresses: four are fine", AssistantSettings{SourceAddresses: []string{"10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4"}}, nil},
-		{"source addresses: v4-in-v6 is fine", AssistantSettings{SourceAddresses: []string{"::ffff:10.0.0.1"}}, nil},
+		{"source addresses: the spec's accepted set", AssistantSettings{SourceAddresses: []string{"192.168.22.0/24", "192.168.23.5", "fd00:1::/64", "fd00:ffff:ffff:ffff:ffff:ffff:ffff:ffff/128"}}, nil},
+		{"source addresses: a /24 IPv4 prefix is the shortest allowed", AssistantSettings{SourceAddresses: []string{"10.0.0.0/24"}}, nil},
+		{"source addresses: a /64 IPv6 prefix is the shortest allowed", AssistantSettings{SourceAddresses: []string{"fd00:1::/64"}}, nil},
+		{"source addresses: an IPv6 host address is fine", AssistantSettings{SourceAddresses: []string{"::1"}}, nil},
 		{"credential ref at the boundary length", AssistantSettings{CredentialRef: strings.Repeat("r", MaxAssistantCredentialRef)}, nil},
+		{"credential ref with dots, dashes and slashes is fine", AssistantSettings{CredentialRef: "vault/llm.host_1-a"}, nil},
 		// URL rules (vulnstore.ValidateAgentLLMURL).
 		{"scheme must be http or https", AssistantSettings{URL: "ftp://192.168.0.26/v1"}, []string{"llm base url: scheme must be http or https: invalid input"}},
 		{"no scheme", AssistantSettings{URL: "192.168.0.26:11434/v1"}, []string{"llm base url: does not parse: invalid input"}},
@@ -94,19 +102,57 @@ func TestAssistantValidation(t *testing.T) {
 		{"model too long", AssistantSettings{Enabled: true, Model: strings.Repeat("m", vulnstore.MaxAgentLLMModel+1), URL: "https://192.168.0.26/v1"}, []string{"assistant.model: at most 128 bytes"}},
 		// Credential reference rules.
 		{"credential ref one over the bound", AssistantSettings{CredentialRef: strings.Repeat("r", MaxAssistantCredentialRef+1)}, []string{"assistant.credential_ref: at most 64 bytes"}},
-		{"credential ref with a space refused", AssistantSettings{CredentialRef: "vault:llm:my ref"}, []string{"assistant.credential_ref: must be printable ASCII without spaces"}},
-		{"credential ref with a control character refused", AssistantSettings{CredentialRef: "vault:llm:\x01"}, []string{"assistant.credential_ref: must be printable ASCII without spaces"}},
-		{"credential ref non-ascii refused", AssistantSettings{CredentialRef: "vault:llm:härte"}, []string{"assistant.credential_ref: must be printable ASCII without spaces"}},
-		{"credential ref invalid utf-8 refused", AssistantSettings{CredentialRef: "vault:llm:\xff\xfe"}, []string{"assistant.credential_ref: must be printable ASCII without spaces"}},
-		{"credential ref too long and with a space", AssistantSettings{CredentialRef: strings.Repeat("r", MaxAssistantCredentialRef+1) + " x"}, []string{"assistant.credential_ref: at most 64 bytes", "assistant.credential_ref: must be printable ASCII without spaces"}},
-		// Source address rules.
+		{"credential ref with a space refused", AssistantSettings{CredentialRef: "vault:llm:my ref"}, []string{credRefCharProblem}},
+		{"credential ref with a control character refused", AssistantSettings{CredentialRef: "vault:llm:\x01"}, []string{credRefCharProblem}},
+		{"credential ref non-ascii refused", AssistantSettings{CredentialRef: "vault:llm:härte"}, []string{credRefCharProblem}},
+		{"credential ref invalid utf-8 refused", AssistantSettings{CredentialRef: "vault:llm:\xff\xfe"}, []string{credRefCharProblem}},
+		{"credential ref key-like characters refused", AssistantSettings{CredentialRef: "sk-ab=cd+ef%12"}, []string{credRefCharProblem}},
+		{"credential ref with an at sign refused", AssistantSettings{CredentialRef: "vault@llm"}, []string{credRefCharProblem}},
+		{"credential ref too long and with a space", AssistantSettings{CredentialRef: strings.Repeat("r", MaxAssistantCredentialRef+1) + " x"}, []string{"assistant.credential_ref: at most 64 bytes", credRefCharProblem}},
+		// Source address rules: count, then one case per rule of spec 03.
 		{"source addresses: at most four", AssistantSettings{SourceAddresses: []string{"10.0.0.1", "10.0.0.2", "10.0.0.3", "10.0.0.4", "10.0.0.5"}}, []string{"assistant.source_addresses: at most 4 addresses"}},
-		{"source addresses: not an address", AssistantSettings{SourceAddresses: []string{"10.0.0.1", "nope"}}, []string{"assistant.source_addresses[1]: is not an IP address"}},
+		// Shape: not an address, zone, canonical form, length.
+		{"source addresses: not an address", AssistantSettings{SourceAddresses: []string{"10.0.0.1", "nope"}}, []string{"assistant.source_addresses[1]: is not an IP address or CIDR prefix"}},
 		{"source addresses: a zone is refused", AssistantSettings{SourceAddresses: []string{"fe80::1%eth0"}}, []string{"assistant.source_addresses[0]: must not carry a zone"}},
-		{"source addresses: a prefix is refused", AssistantSettings{SourceAddresses: []string{"10.0.0.0/24"}}, []string{"assistant.source_addresses[0]: is not an IP address"}},
-		{"source addresses: v4-in-v6 duplicates the plain form", AssistantSettings{SourceAddresses: []string{"10.0.0.1", "::ffff:10.0.0.1"}}, []string{"assistant.source_addresses[1]: duplicates [0]"}},
-		{"source addresses: the reverse order is a duplicate too", AssistantSettings{SourceAddresses: []string{"::ffff:10.0.0.1", "10.0.0.1"}}, []string{"assistant.source_addresses[1]: duplicates [0]"}},
+		{"source addresses: a zone in a prefix is refused", AssistantSettings{SourceAddresses: []string{"fe80::%eth0/64"}}, []string{"assistant.source_addresses[0]: is not an IP address or CIDR prefix"}},
+		{"source addresses: 44 bytes is refused before parsing", AssistantSettings{SourceAddresses: []string{"fd00:ffff:ffff:ffff:ffff:ffff:ffff:ffff/1280"}}, []string{"assistant.source_addresses[0]: is longer than 43 bytes"}},
+		{"source addresses: leading space refused", AssistantSettings{SourceAddresses: []string{" 192.168.22.0/24"}}, []string{"assistant.source_addresses[0]: is not an IP address or CIDR prefix"}},
+		{"source addresses: leading zero refused", AssistantSettings{SourceAddresses: []string{"192.168.022.0/24"}}, []string{"assistant.source_addresses[0]: is not an IP address or CIDR prefix"}},
+		{"source addresses: upper-case IPv6 is not canonical", AssistantSettings{SourceAddresses: []string{"FD00:1::/64"}}, []string{"assistant.source_addresses[0]: is not in canonical form"}},
+		{"source addresses: zero group is not canonical", AssistantSettings{SourceAddresses: []string{"fd00:1:0::/64"}}, []string{"assistant.source_addresses[0]: is not in canonical form"}},
+		{"source addresses: IPv4-mapped prefix is refused", AssistantSettings{SourceAddresses: []string{"::ffff:192.168.22.0/120"}}, []string{"assistant.source_addresses[0]: is not in canonical form (IPv4-mapped IPv6)"}},
+		{"source addresses: IPv4-mapped address is refused", AssistantSettings{SourceAddresses: []string{"::ffff:10.0.0.1"}}, []string{"assistant.source_addresses[0]: is not in canonical form (IPv4-mapped IPv6)"}},
+		// Host bits.
+		{"source addresses: IPv4 host bits refused", AssistantSettings{SourceAddresses: []string{"192.168.22.1/24"}}, []string{"assistant.source_addresses[0]: has host bits set"}},
+		{"source addresses: IPv6 host bits refused", AssistantSettings{SourceAddresses: []string{"fd00:1::1/64"}}, []string{"assistant.source_addresses[0]: has host bits set"}},
+		// Prefix minimums.
+		{"source addresses: zero IPv4 prefix refused", AssistantSettings{SourceAddresses: []string{"0.0.0.0/0"}}, []string{"assistant.source_addresses[0]: IPv4 prefix shorter than /24"}},
+		{"source addresses: zero IPv6 prefix refused", AssistantSettings{SourceAddresses: []string{"::/0"}}, []string{"assistant.source_addresses[0]: IPv6 prefix shorter than /64"}},
+		{"source addresses: IPv4 /8 refused", AssistantSettings{SourceAddresses: []string{"10.0.0.0/8"}}, []string{"assistant.source_addresses[0]: IPv4 prefix shorter than /24"}},
+		{"source addresses: IPv4 /23 refused", AssistantSettings{SourceAddresses: []string{"192.168.0.0/23"}}, []string{"assistant.source_addresses[0]: IPv4 prefix shorter than /24"}},
+		{"source addresses: IPv6 /48 refused", AssistantSettings{SourceAddresses: []string{"fd00:1::/48"}}, []string{"assistant.source_addresses[0]: IPv6 prefix shorter than /64"}},
+		{"source addresses: IPv6 /63 refused", AssistantSettings{SourceAddresses: []string{"fd00:1::/63"}}, []string{"assistant.source_addresses[0]: IPv6 prefix shorter than /64"}},
+		// Unspecified.
+		{"source addresses: 0.0.0.0 is unspecified", AssistantSettings{SourceAddresses: []string{"0.0.0.0"}}, []string{"assistant.source_addresses[0]: is unspecified"}},
+		{"source addresses: :: is unspecified", AssistantSettings{SourceAddresses: []string{"::"}}, []string{"assistant.source_addresses[0]: is unspecified"}},
+		// Multicast.
+		{"source addresses: IPv4 multicast prefix refused", AssistantSettings{SourceAddresses: []string{"224.0.0.0/24"}}, []string{"assistant.source_addresses[0]: is multicast"}},
+		{"source addresses: IPv4 multicast address refused", AssistantSettings{SourceAddresses: []string{"239.1.2.3"}}, []string{"assistant.source_addresses[0]: is multicast"}},
+		{"source addresses: IPv6 multicast refused", AssistantSettings{SourceAddresses: []string{"ff02::1"}}, []string{"assistant.source_addresses[0]: is multicast"}},
+		// Limited broadcast and 0.0.0.0/8.
+		{"source addresses: limited broadcast refused", AssistantSettings{SourceAddresses: []string{"255.255.255.255"}}, []string{"assistant.source_addresses[0]: is or contains the limited broadcast address 255.255.255.255"}},
+		{"source addresses: prefix containing broadcast refused", AssistantSettings{SourceAddresses: []string{"255.255.255.0/24"}}, []string{"assistant.source_addresses[0]: is or contains the limited broadcast address 255.255.255.255"}},
+		{"source addresses: 0.0.0.0/8 prefix refused", AssistantSettings{SourceAddresses: []string{"0.1.2.0/24"}}, []string{"assistant.source_addresses[0]: is inside 0.0.0.0/8"}},
+		{"source addresses: 0.0.0.1 refused", AssistantSettings{SourceAddresses: []string{"0.0.0.1"}}, []string{"assistant.source_addresses[0]: is inside 0.0.0.0/8"}},
+		// Duplicates and containment.
 		{"source addresses: an exact duplicate is refused", AssistantSettings{SourceAddresses: []string{"10.0.0.1", "10.0.0.1"}}, []string{"assistant.source_addresses[1]: duplicates [0]"}},
+		{"source addresses: a duplicate prefix is refused", AssistantSettings{SourceAddresses: []string{"192.168.22.0/24", "192.168.22.0/24"}}, []string{"assistant.source_addresses[1]: duplicates [0]"}},
+		{"source addresses: host inside a prefix is refused", AssistantSettings{SourceAddresses: []string{"192.168.22.0/24", "192.168.22.5"}}, []string{"assistant.source_addresses[1]: is contained in [0]"}},
+		{"source addresses: host inside a prefix, reverse order", AssistantSettings{SourceAddresses: []string{"192.168.22.5", "192.168.22.0/24"}}, []string{"assistant.source_addresses[1]: contains [0]"}},
+		{"source addresses: sub-prefix inside a prefix is refused", AssistantSettings{SourceAddresses: []string{"192.168.22.0/24", "192.168.22.128/25"}}, []string{"assistant.source_addresses[1]: is contained in [0]"}},
+		{"source addresses: IPv6 host inside a prefix is refused", AssistantSettings{SourceAddresses: []string{"fd00:1::/64", "fd00:1::5"}}, []string{"assistant.source_addresses[1]: is contained in [0]"}},
+		{"source addresses: IPv6 host inside a prefix, reverse order", AssistantSettings{SourceAddresses: []string{"fd00:1::5", "fd00:1::/64"}}, []string{"assistant.source_addresses[1]: contains [0]"}},
+		{"source addresses: a refused entry does not count as a duplicate", AssistantSettings{SourceAddresses: []string{"0.0.0.0", "0.0.0.0"}}, []string{"assistant.source_addresses[0]: is unspecified", "assistant.source_addresses[1]: is unspecified"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

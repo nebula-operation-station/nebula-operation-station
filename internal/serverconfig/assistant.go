@@ -22,20 +22,36 @@ import (
 	"net/netip"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/vulnstore"
 )
 
 const (
-	// MaxAssistantCredentialRef bounds the credential reference in
-	// bytes; the executor's credential references carry the same bound
-	// (internal/executordb: at most 64 bytes). A reference is not a
-	// secret, so its charset rule is the one the URL and model rules
-	// apply: printable ASCII without spaces.
+	// MaxAssistantCredentialRef bounds the credential reference in bytes.
+	// A reference is a name (ADR 0014 D5, spec 03 settings row), never the
+	// credential: see assistantCredentialRefChar for its charset.
 	MaxAssistantCredentialRef = 64
 	// MaxAssistantSourceAddresses bounds the NOS source addresses the
 	// assistant may present with --from (ADR 0014 Q6: at most four).
 	MaxAssistantSourceAddresses = 4
+	// MaxAssistantSourceAddressLen bounds one source address entry in
+	// bytes; it is checked before parsing (spec 03, NOS source addresses:
+	// 43 bytes, enough for a full IPv6 address with a /128 prefix).
+	MaxAssistantSourceAddressLen = 43
+	// MinSourcePrefixIPv4 is the shortest IPv4 prefix a NOS source
+	// address entry may use (spec 03: /24). Single addresses are /32.
+	MinSourcePrefixIPv4 = 24
+	// MinSourcePrefixIPv6 is the shortest IPv6 prefix a NOS source
+	// address entry may use (spec 03: /64). Single addresses are /128.
+	MinSourcePrefixIPv6 = 64
+)
+
+var (
+	// ipv4ThisNetwork is 0.0.0.0/8, which no NOS source address may touch.
+	ipv4ThisNetwork = netip.MustParsePrefix("0.0.0.0/8")
+	// ipv4LimitedBroadcast is 255.255.255.255.
+	ipv4LimitedBroadcast = netip.AddrFrom4([4]byte{255, 255, 255, 255})
 )
 
 // AssistantSettings are the LLM settings of the advisory help assistant
@@ -47,10 +63,9 @@ const (
 // Config.Validate; the credential itself never lives here.
 type AssistantSettings struct {
 	// URL is the OpenAI-compatible base URL of the assistant's LLM, e.g.
-	// "https://192.168.0.26:11434/v1". Empty means no endpoint is set;
-	// like the vulnerability agent's settings, an empty URL is valid even
-	// while the settings are enabled, and the consumer's own configuration
-	// then wins. See Problems for the rules.
+	// "https://192.168.0.26:11434/v1". Empty means no endpoint is set and
+	// is refused while Enabled is true: the assistant has no fallback
+	// endpoint of its own (ADR 0014 D5). See Problems for the rules.
 	URL string `json:"url"`
 	// Model is the model name the assistant asks for. It must not be
 	// empty while Enabled is true.
@@ -58,8 +73,9 @@ type AssistantSettings struct {
 	// CredentialRef is a reference to the stored credential (for example
 	// a vault path), never the credential itself. Empty means no
 	// credential is configured; otherwise at most
-	// MaxAssistantCredentialRef bytes of printable ASCII without spaces.
-	// A plain-HTTP URL is refused together with a credential reference.
+	// MaxAssistantCredentialRef bytes from the name charset (see
+	// assistantCredentialRefChar). A plain-HTTP URL is refused together
+	// with a credential reference.
 	CredentialRef string `json:"credential_ref,omitempty"`
 	// AllowPlainHTTP permits an http:// URL. Like the ops agent's
 	// setting of the same name (ADR 0016), it is off by default and only
@@ -71,9 +87,9 @@ type AssistantSettings struct {
 	Enabled bool `json:"enabled"`
 	// SourceAddresses are the NOS source addresses the assistant presents
 	// with --from (ADR 0014 Q6: admin-set, never inferred, at most
-	// MaxAssistantSourceAddresses of them). Each entry is a bare IP
-	// address, validated with net/netip; duplicates are refused after
-	// canonicalising with netip.Addr.Unmap.
+	// MaxAssistantSourceAddresses of them). Each entry is a single IP
+	// address or a CIDR prefix in canonical form; the rules are in
+	// sourceAddressProblems.
 	SourceAddresses []string `json:"source_addresses,omitempty"`
 }
 
@@ -89,11 +105,10 @@ func (a AssistantSettings) Problems() []string {
 	return problems
 }
 
-// urlProblems validates the base URL. Empty is allowed — exactly like the
-// vulnerability agent's settings, where an empty URL is valid even while
-// the agent is enabled and the agent's own configuration then wins; the
-// assistant does the same, so an empty URL is fine while the assistant is
-// enabled too. Otherwise the vulnerability agent's rules apply verbatim
+// urlProblems validates the base URL. Empty is allowed only while the
+// assistant is disabled: ADR 0014 D5 gives the assistant its own endpoint
+// and no fallback, so an enabled assistant without a URL has no endpoint
+// and is refused. Otherwise the vulnerability agent's rules apply verbatim
 // (vulnstore.ValidateAgentLLMURL): at most vulnstore.MaxAgentLLMURL
 // bytes, printable ASCII without spaces or backslashes, no userinfo,
 // query or fragment, an absolute http or https URL with a host and an
@@ -102,6 +117,9 @@ func (a AssistantSettings) Problems() []string {
 // CredentialRef.
 func (a AssistantSettings) urlProblems() []string {
 	if a.URL == "" {
+		if a.Enabled {
+			return []string{"assistant.url: required while the assistant is enabled"}
+		}
 		return nil
 	}
 	var problems []string
@@ -145,10 +163,10 @@ func (a AssistantSettings) modelProblems() []string {
 
 // credentialRefProblems validates the credential reference: empty means
 // no credential is configured; otherwise at most
-// MaxAssistantCredentialRef bytes of printable ASCII without spaces —
-// the same charset rule the vulnerability agent's URL and model rules
-// apply. The problem texts are fixed; the value itself never appears in
-// one (a reference must stay a short, fixed-shape token, and secrets
+// MaxAssistantCredentialRef bytes, each from the name charset
+// (assistantCredentialRefChar). A key pasted by mistake usually carries
+// characters such as '=', '+' or '%', which the charset refuses. The
+// problem texts are fixed; the value itself never appears in one (secrets
 // never appear in problems, errors or logs).
 func (a AssistantSettings) credentialRefProblems() []string {
 	if a.CredentialRef == "" {
@@ -158,40 +176,149 @@ func (a AssistantSettings) credentialRefProblems() []string {
 	if len(a.CredentialRef) > MaxAssistantCredentialRef {
 		problems = append(problems, fmt.Sprintf("assistant.credential_ref: at most %d bytes", MaxAssistantCredentialRef))
 	}
-	if !isPrintableASCII(a.CredentialRef) {
-		problems = append(problems, "assistant.credential_ref: must be printable ASCII without spaces")
+	for i := 0; i < len(a.CredentialRef); i++ {
+		if !assistantCredentialRefChar(a.CredentialRef[i]) {
+			problems = append(problems, "assistant.credential_ref: may only contain letters, digits and . _ / : -")
+			break
+		}
 	}
 	return problems
 }
 
-// sourceAddressProblems validates the NOS source addresses (ADR 0014 Q6):
-// at most MaxAssistantSourceAddresses of them, each a bare IP address
-// parsed with net/netip; a zone ID and a network prefix are refused.
-// Every address is canonicalised with netip.Addr.Unmap for the duplicate
-// check, so "10.0.0.1" plus "::ffff:10.0.0.1" is refused as a duplicate.
+// assistantCredentialRefChar reports whether c may appear in a credential
+// reference: ASCII letters, digits and the separators . _ / : -. That
+// covers vault-style names such as "vault:llm:assistant" and excludes
+// spaces, control characters, non-ASCII bytes and key-like characters.
+func assistantCredentialRefChar(c byte) bool {
+	switch {
+	case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		return true
+	case c == '.', c == '_', c == '/', c == ':', c == '-':
+		return true
+	}
+	return false
+}
+
+// sourceAddressProblems validates the NOS source addresses (ADR 0014 Q6,
+// spec 03 "NOS source addresses"): at most MaxAssistantSourceAddresses
+// entries. Each entry is checked by checkSourceAddress, which applies the
+// per-entry rules. Entries that pass are then compared with the earlier
+// valid entries: an exact duplicate, or one entry contained in another, is
+// refused. A refused entry does not take part in the later comparisons.
+// Every problem names the entry index and the rule.
 func (a AssistantSettings) sourceAddressProblems() []string {
 	if len(a.SourceAddresses) > MaxAssistantSourceAddresses {
 		return []string{fmt.Sprintf("assistant.source_addresses: at most %d addresses", MaxAssistantSourceAddresses)}
 	}
 	var problems []string
-	seen := make(map[netip.Addr]int, len(a.SourceAddresses))
+	type accepted struct {
+		prefix netip.Prefix
+		index  int
+	}
+	var ok []accepted
 	for i, s := range a.SourceAddresses {
-		addr, err := netip.ParseAddr(s)
-		if err != nil {
-			problems = append(problems, fmt.Sprintf("assistant.source_addresses[%d]: is not an IP address", i))
+		p, rule := checkSourceAddress(s)
+		if rule != "" {
+			problems = append(problems, fmt.Sprintf("assistant.source_addresses[%d]: %s", i, rule))
 			continue
 		}
-		if addr.Zone() != "" {
-			problems = append(problems, fmt.Sprintf("assistant.source_addresses[%d]: must not carry a zone", i))
+		dup := false
+		for _, q := range ok {
+			switch {
+			case q.prefix == p:
+				problems = append(problems, fmt.Sprintf("assistant.source_addresses[%d]: duplicates [%d]", i, q.index))
+			case q.prefix.Overlaps(p) && q.prefix.Bits() <= p.Bits():
+				problems = append(problems, fmt.Sprintf("assistant.source_addresses[%d]: is contained in [%d]", i, q.index))
+			case q.prefix.Overlaps(p):
+				problems = append(problems, fmt.Sprintf("assistant.source_addresses[%d]: contains [%d]", i, q.index))
+			default:
+				continue
+			}
+			dup = true
+			break
 		}
-		addr = addr.Unmap()
-		if first, dup := seen[addr]; dup {
-			problems = append(problems, fmt.Sprintf("assistant.source_addresses[%d]: duplicates [%d]", i, first))
-			continue
+		if !dup {
+			ok = append(ok, accepted{prefix: p, index: i})
 		}
-		seen[addr] = i
 	}
 	return problems
+}
+
+// checkSourceAddress applies the per-entry rules of spec 03 to one NOS
+// source address entry, which is a single IP address or a CIDR prefix. It
+// returns the entry as a prefix (a single address becomes a /32 or /128)
+// and the first broken rule, or an empty rule when the entry is valid. The
+// rule text does not repeat the entry; the caller adds the index.
+//
+// The rules, in order: at most MaxAssistantSourceAddressLen bytes (checked
+// before parsing); parseable by net/netip; no zone; canonical form (the
+// text must equal netip's own rendering, which refuses leading zeros,
+// upper-case hex, non-canonical zero compression and IPv4-mapped IPv6);
+// no host bits; the prefix length minimum; not unspecified; not multicast;
+// not inside 0.0.0.0/8; not the limited broadcast address 255.255.255.255
+// and not a prefix that contains it. The duplicate and containment checks
+// run in sourceAddressProblems.
+func checkSourceAddress(s string) (netip.Prefix, string) {
+	if len(s) > MaxAssistantSourceAddressLen {
+		return netip.Prefix{}, fmt.Sprintf("is longer than %d bytes", MaxAssistantSourceAddressLen)
+	}
+	isPrefix := strings.Contains(s, "/")
+	var p netip.Prefix
+	if isPrefix {
+		pp, err := netip.ParsePrefix(s)
+		if err != nil {
+			return netip.Prefix{}, "is not an IP address or CIDR prefix"
+		}
+		p = pp
+	} else {
+		addr, err := netip.ParseAddr(s)
+		if err != nil {
+			return netip.Prefix{}, "is not an IP address or CIDR prefix"
+		}
+		// Checked here, before PrefixFrom: it drops the zone.
+		if addr.Zone() != "" {
+			return netip.Prefix{}, "must not carry a zone"
+		}
+		p = netip.PrefixFrom(addr, addr.BitLen())
+	}
+	if p.Addr().Zone() != "" {
+		return netip.Prefix{}, "must not carry a zone"
+	}
+	// Canonical form: the text must equal netip's rendering. This refuses
+	// IPv4-mapped IPv6 ("::ffff:10.0.0.1" renders the same, so it is refused
+	// explicitly), upper-case hex and any other non-canonical spelling.
+	if p.Addr().Is4In6() {
+		return netip.Prefix{}, "is not in canonical form (IPv4-mapped IPv6)"
+	}
+	want := p.Addr().String()
+	if isPrefix {
+		want = p.String()
+	}
+	if s != want {
+		return netip.Prefix{}, "is not in canonical form"
+	}
+	if isPrefix && p.Masked() != p {
+		return netip.Prefix{}, "has host bits set"
+	}
+	if p.Addr().Is4() && p.Bits() < MinSourcePrefixIPv4 {
+		return netip.Prefix{}, fmt.Sprintf("IPv4 prefix shorter than /%d", MinSourcePrefixIPv4)
+	}
+	if p.Addr().Is6() && p.Bits() < MinSourcePrefixIPv6 {
+		return netip.Prefix{}, fmt.Sprintf("IPv6 prefix shorter than /%d", MinSourcePrefixIPv6)
+	}
+	if p.Contains(netip.IPv4Unspecified()) || p.Contains(netip.IPv6Unspecified()) {
+		return netip.Prefix{}, "is unspecified"
+	}
+	if p.Addr().IsMulticast() {
+		return netip.Prefix{}, "is multicast"
+	}
+	if ipv4ThisNetwork.Overlaps(p) {
+		return netip.Prefix{}, "is inside 0.0.0.0/8"
+	}
+	if p.Contains(ipv4LimitedBroadcast) {
+		return netip.Prefix{}, "is or contains the limited broadcast address 255.255.255.255"
+	}
+	return p, ""
 }
 
 // CopyFromVulnAgent returns the assistant settings seeded from the
