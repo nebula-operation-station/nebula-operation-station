@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"time"
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/helpassist/answer"
@@ -24,6 +25,7 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/helpassist/secretguard"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/helpassist/turns"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/helpdocs"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/helpfacts"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/helpsearch"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/llmclient"
 )
@@ -131,6 +133,18 @@ type Config struct {
 	// the secret pattern guard is recorded with the zero hash instead.
 	// A nil value records nothing.
 	Audit func(user string, questionSHA256 [32]byte, outcome string)
+	// Facts supplies the inventory data of the opt-in questions of
+	// ADR 0014 D3. It may be nil: a question with Request.FactsOptIn
+	// is then refused with ErrFactsUnavailable, never silently
+	// answered without facts.
+	Facts Facts
+	// SourceAddresses are the admin-set NOS source addresses (ADR
+	// 0014 Q6), at most helpfacts.MaxSourceAddresses of them. They
+	// join the V5 trusted host set of every question and go to the
+	// fact projector when the user opts in. New refuses a longer list
+	// or an invalid address with a fixed error that never echoes an
+	// address.
+	SourceAddresses []netip.Addr
 }
 
 // Request is one question of one user. The fields are data only; the
@@ -147,18 +161,29 @@ type Request struct {
 	Question string
 	// Lang is the answer language, "de" or "en".
 	Lang string
+	// FactsOptIn opts this one question into the inventory facts of
+	// ADR 0014 D3. The default is false: without the opt-in the
+	// Config.Facts interface is never called, no host of the inventory
+	// is looked up and the prompt holds no facts block. With the
+	// opt-in the host tokens of the question select the hosts the user
+	// may see, and their fixed facts are passed to the prompt as an
+	// untrusted data block.
+	FactsOptIn bool
 }
 
 // Service answers help questions. Its zero value is not usable; create
 // one with New.
 type Service struct {
-	enabled   bool
-	llm       LLM
-	search    *helpsearch.Index
-	limiter   *ratelimit.Limiter
-	docs      *helpdocs.Index
-	turnStore *turns.Store
-	audit     func(user string, questionSHA256 [32]byte, outcome string)
+	enabled         bool
+	llm             LLM
+	search          *helpsearch.Index
+	limiter         *ratelimit.Limiter
+	docs            *helpdocs.Index
+	turnStore       *turns.Store
+	audit           func(user string, questionSHA256 [32]byte, outcome string)
+	facts           Facts
+	sourceAddresses []string
+	now             func() time.Time
 }
 
 // New checks the configuration and returns a Service. It refuses an
@@ -175,15 +200,45 @@ func New(cfg Config) (*Service, error) {
 	if turnStore == nil {
 		turnStore = turns.New(cfg.Now)
 	}
+	sourceAddresses, err := checkSourceAddresses(cfg.SourceAddresses)
+	if err != nil {
+		return nil, err
+	}
+	now := cfg.Now
+	if now == nil {
+		now = time.Now
+	}
 	return &Service{
-		enabled:   cfg.Enabled,
-		llm:       cfg.LLM,
-		search:    helpsearch.New(cfg.Docs),
-		limiter:   ratelimit.New(cfg.Now),
-		docs:      cfg.Docs,
-		turnStore: turnStore,
-		audit:     cfg.Audit,
+		enabled:         cfg.Enabled,
+		llm:             cfg.LLM,
+		search:          helpsearch.New(cfg.Docs),
+		limiter:         ratelimit.New(cfg.Now),
+		docs:            cfg.Docs,
+		turnStore:       turnStore,
+		audit:           cfg.Audit,
+		facts:           cfg.Facts,
+		sourceAddresses: sourceAddresses,
+		now:             now,
 	}, nil
+}
+
+// checkSourceAddresses validates the admin-set NOS source addresses of
+// the configuration: at most helpfacts.MaxSourceAddresses of them, each a
+// valid IP address. It returns their canonical text form. The error texts
+// are fixed and never echo an address, so a misconfigured value cannot
+// reach a log line.
+func checkSourceAddresses(addrs []netip.Addr) ([]string, error) {
+	if len(addrs) > helpfacts.MaxSourceAddresses {
+		return nil, ErrTooManySourceAddresses
+	}
+	out := make([]string, 0, len(addrs))
+	for _, a := range addrs {
+		if !a.IsValid() {
+			return nil, ErrInvalidSourceAddress
+		}
+		out = append(out, a.String())
+	}
+	return out, nil
 }
 
 // Ask runs the guard chain, asks the language model once and checks the
@@ -193,7 +248,7 @@ func New(cfg Config) (*Service, error) {
 // question or the answer. A model answer that does not match the schema
 // of ADR 0014 D4 fails with the fixed answer.ErrInvalidAnswer text.
 func (s *Service) Ask(ctx context.Context, req Request) (Answer, error) {
-	p, release, err := s.prepare(req)
+	prep, release, err := s.prepare(ctx, req)
 	if err != nil {
 		if isSecretGuardRefusal(err) {
 			s.auditSecretRefusal(req)
@@ -203,6 +258,7 @@ func (s *Service) Ask(ctx context.Context, req Request) (Answer, error) {
 		return Answer{}, err
 	}
 	defer release()
+	p := prep.prompt
 	// The epoch is read before the call: a logout while the call runs
 	// makes the turn append fail, and the turn is then not stored.
 	epoch := s.turnStore.Epoch(req.User)
@@ -228,7 +284,7 @@ func (s *Service) Ask(ctx context.Context, req Request) (Answer, error) {
 		s.auditAsk(req, OutcomeInvalidAnswer)
 		return Answer{}, err
 	}
-	got := s.checkAnswer(a, p)
+	got := s.checkAnswer(a, p, prep.hosts)
 	s.auditAsk(req, OutcomeAnswered)
 	s.appendTurn(req, epoch, got)
 	return got, nil
@@ -242,9 +298,17 @@ func (s *Service) History(session, user string) []turns.Turn {
 	return s.turnStore.History(session, user)
 }
 
+// prepared is the result of prepare: the assembled prompt and the V5
+// trusted host set of the question (ADR 0014 D4).
+type prepared struct {
+	prompt prompt.Prompt
+	hosts  hostSet
+}
+
 // prepare runs the guard chain of ADR 0014 in its fixed order and returns
-// the assembled prompt plus the rate-limit release function. On error the
-// release function is nil and no question was counted against the LLM.
+// the assembled prompt, the trusted host set and the rate-limit release
+// function. On error the release function is nil and no question was
+// counted against the LLM.
 //
 // Every check that depends only on the request runs before the rate limit
 // (step 3): the user name, the answer language, the escaped size and the
@@ -252,52 +316,99 @@ func (s *Service) History(session, user string) []turns.Turn {
 // token and search-term limits of the query (helpsearch.CheckQuery). A
 // refused request therefore uses no slot of the user or of the day.
 //
-// Only retrieval (step 5) and the prompt budget (step 6) run after the
-// slot is taken. They depend on the help index as well as on the question,
-// so a question that fails there is counted: the limiter has no way to
-// return a slot. Such a question still never reaches the LLM.
-func (s *Service) prepare(req Request) (prompt.Prompt, func(), error) {
+// Only retrieval (step 5), the opt-in inventory facts (step 5b) and the
+// prompt budget (step 6) run after the slot is taken. They depend on the
+// help index as well as on the question, so a question that fails there
+// is counted: the limiter has no way to return a slot. Such a question
+// still never reaches the LLM.
+func (s *Service) prepare(ctx context.Context, req Request) (prepared, func(), error) {
 	// 1. Secret pattern guard: a question that carries a secret is
 	// refused before anything else, and before any counter moves.
 	if err := secretguard.Check(req.Question); err != nil {
-		return prompt.Prompt{}, nil, fmt.Errorf("help assistant: question guard: %w", err)
+		return prepared{}, nil, fmt.Errorf("help assistant: question guard: %w", err)
 	}
 	// 2. Kill switch.
 	if !s.enabled {
-		return prompt.Prompt{}, nil, ErrDisabled
+		return prepared{}, nil, ErrDisabled
 	}
 	// 3. Request checks, no state: refused before the rate limit, so a
 	// refused question uses no slot of the user or of the installation.
 	if err := validateRequest(req); err != nil {
-		return prompt.Prompt{}, nil, err
+		return prepared{}, nil, err
 	}
 	// 4. Per-user rate limit: the question counts against the hourly
 	// and the in-flight limit only when it is let through.
 	release, err := s.limiter.Acquire(req.User)
 	if err != nil {
-		return prompt.Prompt{}, nil, fmt.Errorf("help assistant: rate limit: %w", err)
+		return prepared{}, nil, fmt.Errorf("help assistant: rate limit: %w", err)
 	}
 	// 5. Retrieval over the help index.
 	hits, err := s.search.Search(req.Question)
 	if err != nil {
 		release()
-		return prompt.Prompt{}, nil, fmt.Errorf("help assistant: retrieval: %w", err)
+		return prepared{}, nil, fmt.Errorf("help assistant: retrieval: %w", err)
 	}
 	chunks := make([]helpdocs.Chunk, 0, len(hits))
 	for _, h := range hits {
 		chunks = append(chunks, h.Chunk)
+	}
+	// 5b. The V5 trusted host set and, only with the per-question
+	// opt-in, the inventory facts of ADR 0014 D3. Without the opt-in
+	// the Facts interface is never called; the set still holds the
+	// question's host literals and the configured source addresses,
+	// so V5 fails closed on any other host value.
+	hosts := newHostSet()
+	hosts.addSourceAddresses(s.sourceAddresses)
+	hosts.addQuestionTokens(req.Question)
+	var facts *helpfacts.Result
+	if req.FactsOptIn {
+		facts, err = s.projectFacts(ctx, req)
+		if err != nil {
+			release()
+			return prepared{}, nil, err
+		}
+		hosts.addFacts(facts)
 	}
 	// 6. Prompt assembly with the token budget.
 	p, err := prompt.Build(prompt.Input{
 		Chunks:   chunks,
 		Question: req.Question,
 		Language: req.Lang,
+		Facts:    facts,
 	})
 	if err != nil {
 		release()
-		return prompt.Prompt{}, nil, fmt.Errorf("help assistant: prompt: %w", err)
+		return prepared{}, nil, fmt.Errorf("help assistant: prompt: %w", err)
 	}
-	return p, release, nil
+	return prepared{prompt: p, hosts: hosts}, release, nil
+}
+
+// projectFacts projects the opt-in inventory facts of one question with
+// internal/helpfacts (ADR 0014 D3): the hosts the question names (name,
+// address or CIDR literal) are selected from the inventory, checked
+// against the visibility of the asker and returned as their fixed fact
+// struct. Every failure is a refusal of the question: the error text is
+// fixed or wraps only the sentinel of the failing check, never the
+// question.
+func (s *Service) projectFacts(ctx context.Context, req Request) (*helpfacts.Result, error) {
+	if s.facts == nil {
+		return nil, ErrFactsUnavailable
+	}
+	source, visible, err := s.facts.Input(ctx, req.User)
+	if err != nil {
+		return nil, fmt.Errorf("help assistant: inventory facts: %w", err)
+	}
+	res, err := helpfacts.Project(ctx, helpfacts.Request{
+		Question:        req.Question,
+		Source:          source,
+		Visible:         visible,
+		SourceAddresses: s.sourceAddresses,
+		Now:             s.now,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("help assistant: inventory facts: %w", err)
+	}
+	return &res, nil
 }
 
 // isSecretGuardRefusal reports whether err is a refusal of step 1, the

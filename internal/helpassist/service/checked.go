@@ -150,8 +150,9 @@ type Answer struct {
 // checkAnswer turns a decoded model answer into the checked Answer of
 // ADR 0014 D4. It maps the citations against the prompt only, cleans
 // every text field and flags every command deterministically. The command
-// bytes are never touched.
-func (s *Service) checkAnswer(a answer.Answer, p prompt.Prompt) Answer {
+// bytes are never touched. hosts is the V5 trusted host set of the
+// question (ADR 0014 D4).
+func (s *Service) checkAnswer(a answer.Answer, p prompt.Prompt, hosts hostSet) Answer {
 	if !a.InScope {
 		return Answer{InScope: false, Notice: outOfScopeText(a.Language)}
 	}
@@ -179,7 +180,7 @@ func (s *Service) checkAnswer(a answer.Answer, p prompt.Prompt) Answer {
 	for i, st := range a.Steps {
 		flag := FlagNone
 		if st.Command != "" {
-			flag = flagCommand(st.Command, shapes)
+			flag = flagCommand(st.Command, shapes, hosts)
 		}
 		steps[i] = CheckedStep{
 			Text:    answer.CleanText(st.Text),
@@ -260,16 +261,18 @@ func (s *Service) citedChunks(valid []string, refChunk map[string]string) ([]Cit
 
 // flagCommand applies the deterministic checks of ADR 0014 D4 to one
 // command: V1 (printable ASCII, one line), V3 (a shape of a cited
-// documentation section covers it) and V6 (harmless allowlist). The first
-// red result decides; the command text is never changed. The V2 catalog
-// and the V4/V5 value checks arrive with the command catalog of AS-05;
-// until then a command no cited shape covers is red (fail closed).
-func flagCommand(cmd string, shapes []string) Flag {
+// documentation section covers it), V5 (every host-class value is in the
+// trusted host set of the question) and V6 (harmless allowlist). The
+// first red result decides; the command text is never changed. The V2
+// catalog and the V4 value check arrive with the command catalog of
+// AS-05; until then a command no cited shape covers is red (fail closed).
+func flagCommand(cmd string, shapes []string, hosts hostSet) Flag {
 	if err := helpcmd.CheckASCII(cmd); err != nil {
 		return FlagRed
 	}
 	matched := false
 	unchanged := false
+	untrustedHost := false
 	for _, doc := range shapes {
 		m, err := helpcmd.MatchShape(doc, cmd)
 		if err != nil {
@@ -279,8 +282,11 @@ func flagCommand(cmd string, shapes []string) Flag {
 		if m.Unchanged() {
 			unchanged = true
 		}
+		if !hosts.admits(m.HostValues()) {
+			untrustedHost = true
+		}
 	}
-	if !matched {
+	if !matched || untrustedHost {
 		return FlagRed
 	}
 	if unchanged || helpcmd.Assess(cmd).NeedsConfirmation() {
