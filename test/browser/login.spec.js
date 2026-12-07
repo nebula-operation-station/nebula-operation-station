@@ -378,10 +378,13 @@ function check(cond, what) {
     'host added from the inventory dialog; its page points to enrollment');
   const row = () => page.locator('tr[data-id="web-01"]');
   await page.goto(base + '/hosts/web-01?tab=settings');
-  check(await page.inputValue('textarea[name="tags"]') === 'role=web' && await page.$eval('form[action$="/settings"] input[name="id"]', (e) => e.readOnly),
+  check(await page.inputValue('textarea[name="tags"]') === 'role=web' && await page.$eval('#host-settings-form input[name="id"]', (e) => e.readOnly),
     'the settings tab shows the host and locks the ID');
-  await page.fill('input[name="display_name"]', 'Web one');
-  await Promise.all([page.waitForNavigation({ timeout: 15000 }), page.click('form[action$="/settings"] button[type="submit"]')]);
+  // The Endpoints section posts to the same /settings action (one form per
+  // move/remove button), so address the settings form by its id: a bare
+  // form[action$="/settings"] selector clicks the first endpoint button.
+  await page.fill('#host-settings-form input[name="display_name"]', 'Web one');
+  await Promise.all([page.waitForNavigation({ timeout: 15000 }), page.click('#host-settings-submit')]);
   await page.goto(base + '/inventory');
   check(/Web one/.test(await row().textContent()), 'host edited');
   await page.click('a.add-host');

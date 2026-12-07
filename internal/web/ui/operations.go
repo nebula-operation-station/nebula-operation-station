@@ -234,7 +234,7 @@ func (h *Handler) operationsEnabled(w http.ResponseWriter, r *http.Request) bool
 }
 
 func (h *Handler) handleOperations(w http.ResponseWriter, r *http.Request) {
-	data := pageData{Title: "Operations", Active: "operations", Content: "operations", Scripts: []string{"operations.js"}}
+	data := pageData{Title: "Operations", Active: "operations", Content: "operations", Scripts: []string{"webauthn.js", "operations.js"}}
 	if h.operations == nil {
 		data.Content = "empty"
 		h.render(w, r, data)
