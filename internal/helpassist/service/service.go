@@ -47,6 +47,60 @@ var ErrNoLLM = errors.New("help assistant is enabled but no language model is co
 // fixed; it never names the user.
 var ErrUserTooLong = errors.New("help assistant: user name too long")
 
+// ErrLLMCall reports that the language model call failed. The text is
+// fixed: the provider body and the question never appear in it. The
+// error kind of the cause (context cancellation, llmclient.ErrCall and
+// the other llmclient kinds) still matches with errors.Is; see
+// llmFailure.
+var ErrLLMCall = errors.New("help assistant: language model call failed")
+
+// llmFailureKinds are the causes of a failed language model call that a
+// caller may branch on. llmFailure keeps the ones that match and drops
+// the rest, including every provider body.
+var llmFailureKinds = []error{
+	context.Canceled,
+	context.DeadlineExceeded,
+	llmclient.ErrConfig,
+	llmclient.ErrCall,
+	llmclient.ErrNotLabAddress,
+}
+
+// llmFailureError is the error of a failed model call. Its text is fixed;
+// it holds no reference to the cause, so no provider text can leak into
+// it. It matches ErrLLMCall and the kinds of llmFailureKinds that the
+// cause matched.
+type llmFailureError struct {
+	kinds []error
+}
+
+// Error returns the fixed text of ErrLLMCall.
+func (*llmFailureError) Error() string { return ErrLLMCall.Error() }
+
+// Is reports whether target is ErrLLMCall or one of the kept causes.
+func (e *llmFailureError) Is(target error) bool {
+	if target == ErrLLMCall {
+		return true
+	}
+	for _, k := range e.kinds {
+		if target == k {
+			return true
+		}
+	}
+	return false
+}
+
+// llmFailure returns the fixed error of a failed model call that keeps
+// only the error kinds of cause. The text of cause is never copied.
+func llmFailure(cause error) error {
+	e := &llmFailureError{}
+	for _, k := range llmFailureKinds {
+		if errors.Is(cause, k) {
+			e.kinds = append(e.kinds, k)
+		}
+	}
+	return e
+}
+
 // maxUserBytes is the longest user name accepted. The rate limit keeps one
 // entry per user name, so the bound also bounds the memory per user.
 const maxUserBytes = 256
@@ -73,8 +127,9 @@ type Config struct {
 	Turns *turns.Store
 	// Audit records one entry per question: the user, the SHA-256 of
 	// the question and one of the fixed Outcome* strings. The question
-	// and the answer text are never passed to it. A nil value records
-	// nothing.
+	// and the answer text are never passed to it. A question refused by
+	// the secret pattern guard is recorded with the zero hash instead.
+	// A nil value records nothing.
 	Audit func(user string, questionSHA256 [32]byte, outcome string)
 }
 
@@ -140,7 +195,11 @@ func New(cfg Config) (*Service, error) {
 func (s *Service) Ask(ctx context.Context, req Request) (Answer, error) {
 	p, release, err := s.prepare(req)
 	if err != nil {
-		s.auditAsk(req, OutcomeRefused)
+		if isSecretGuardRefusal(err) {
+			s.auditSecretRefusal(req)
+		} else {
+			s.auditAsk(req, OutcomeRefused)
+		}
 		return Answer{}, err
 	}
 	defer release()
@@ -160,7 +219,7 @@ func (s *Service) Ask(ctx context.Context, req Request) (Answer, error) {
 	})
 	if err != nil {
 		s.auditAsk(req, OutcomeLLMError)
-		return Answer{}, fmt.Errorf("help assistant: language model call failed: %w", err)
+		return Answer{}, llmFailure(err)
 	}
 	// Any decode error is the fixed error text of the answer package
 	// and nothing else; the raw content never appears in an error.
@@ -239,6 +298,16 @@ func (s *Service) prepare(req Request) (prompt.Prompt, func(), error) {
 		return prompt.Prompt{}, nil, fmt.Errorf("help assistant: prompt: %w", err)
 	}
 	return p, release, nil
+}
+
+// isSecretGuardRefusal reports whether err is a refusal of step 1, the
+// secret pattern guard. Every refusal of that step counts, the size and
+// UTF-8 checks included, so the audit never hashes a question the guard
+// has refused.
+func isSecretGuardRefusal(err error) bool {
+	return errors.Is(err, secretguard.ErrTooLong) ||
+		errors.Is(err, secretguard.ErrInvalidText) ||
+		errors.Is(err, secretguard.ErrLooksLikeSecret)
 }
 
 // validateRequest runs the request checks that need no state, in the order

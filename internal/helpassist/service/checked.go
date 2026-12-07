@@ -132,8 +132,9 @@ type Answer struct {
 	// the fixed NOS text; Steps and Citations are then empty.
 	InScope bool
 	// Supported reports that at least one citation of the answer names a
-	// chunk of the prompt. When it is false, Notice holds the fixed
-	// text and every command is flagged red.
+	// chunk of the prompt that the docs index returns. When it is false,
+	// Notice holds the fixed text, Summary and Citations are empty and
+	// every command is flagged red.
 	Supported bool
 	// Notice is the fixed text shown instead of the model's answer, or
 	// the empty string for a supported answer.
@@ -164,18 +165,16 @@ func (s *Service) checkAnswer(a answer.Answer, p prompt.Prompt) Answer {
 	}
 	valid, supported := answer.MapCitations(a, refs)
 	if !supported {
-		steps := make([]CheckedStep, len(a.Steps))
-		for i, st := range a.Steps {
-			steps[i] = CheckedStep{
-				Text:    answer.CleanText(st.Text),
-				Command: st.Command,
-				Where:   st.Where,
-				Flag:    FlagRed,
-			}
-		}
-		return Answer{InScope: true, Notice: UnsupportedText, Steps: steps}
+		return unsupportedAnswer(a)
 	}
+	// MapCitations only sees the prompt. The index decides what exists: a
+	// valid ref whose chunk cannot be looked up (or a nil index) yields no
+	// citation, and an answer without an index-backed citation is not
+	// supported, whatever the prompt offered.
 	citations, shapes := s.citedChunks(valid, refChunk)
+	if len(citations) == 0 {
+		return unsupportedAnswer(a)
+	}
 	steps := make([]CheckedStep, len(a.Steps))
 	for i, st := range a.Steps {
 		flag := FlagNone
@@ -196,6 +195,22 @@ func (s *Service) checkAnswer(a answer.Answer, p prompt.Prompt) Answer {
 		Steps:     steps,
 		Citations: citations,
 	}
+}
+
+// unsupportedAnswer is the fixed path of rule A3 and ADR 0014 D2: the
+// fixed text replaces the model summary and the citations, and every
+// command is flagged red. The command bytes are kept unchanged.
+func unsupportedAnswer(a answer.Answer) Answer {
+	steps := make([]CheckedStep, len(a.Steps))
+	for i, st := range a.Steps {
+		steps[i] = CheckedStep{
+			Text:    answer.CleanText(st.Text),
+			Command: st.Command,
+			Where:   st.Where,
+			Flag:    FlagRed,
+		}
+	}
+	return Answer{InScope: true, Notice: UnsupportedText, Steps: steps}
 }
 
 // outOfScopeText returns the fixed NOS text of the answer language.
@@ -295,7 +310,11 @@ func (s *Service) appendTurn(req Request, epoch uint64, got Answer) {
 
 // renderAnswer renders the checked answer as deterministic text for the
 // turn store: the fixed notice when there is one, then the summary and
-// the numbered steps with their commands. It holds no flag colors.
+// the numbered steps. A command is stored as "[flag: text]", with the
+// flag name of its check and the command text after answer.CleanText, so
+// a history view never shows a command without its flag or with
+// uncleaned bytes. The command bytes in Answer stay exact; only this
+// stored copy is cleaned.
 func renderAnswer(got Answer) string {
 	var b strings.Builder
 	if got.Notice != "" {
@@ -313,7 +332,9 @@ func renderAnswer(got Answer) string {
 			b.WriteString(st.Text)
 			if st.Command != "" {
 				b.WriteString(" [")
-				b.WriteString(st.Command)
+				b.WriteString(st.Flag.String())
+				b.WriteString(": ")
+				b.WriteString(answer.CleanText(st.Command))
 				b.WriteByte(']')
 			}
 		}
@@ -343,4 +364,15 @@ func (s *Service) auditAsk(req Request, outcome string) {
 	}
 	sum := sha256.Sum256([]byte(req.Question))
 	s.audit(req.User, sum, outcome)
+}
+
+// auditSecretRefusal records a question the secret guard refused. The
+// hash is the zero value, not the SHA-256 of the question: a refused
+// secret is often low-entropy, and a hash of it could be checked offline
+// against guesses. The entry keeps the user and the outcome.
+func (s *Service) auditSecretRefusal(req Request) {
+	if s.audit == nil {
+		return
+	}
+	s.audit(req.User, [32]byte{}, OutcomeRefused)
 }
