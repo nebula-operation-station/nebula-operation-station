@@ -240,6 +240,60 @@ func TestInvalidQuestionIsRejected(t *testing.T) {
 	}
 }
 
+// TestCheckQuestionMatchesBuild: CheckQuestion is the stateless part of the
+// question check of Build. A question that CheckQuestion accepts is never
+// refused by Build for its own content, and one it refuses is always refused
+// by Build, so the service can refuse it before the rate limit.
+func TestCheckQuestionMatchesBuild(t *testing.T) {
+	tests := []struct {
+		name string
+		q    string
+		ok   bool
+	}{
+		{"empty", "", false},
+		{"blank", "   \n", false},
+		{"invalid utf-8", "Wie\xffgeht", false},
+		{"too long", strings.Repeat("a", MaxQuestionBytes+1), false},
+		{"escaped too long", strings.Repeat("<", MaxQuestionBytes/4+1), false},
+		{"expands past the limit", strings.Repeat("[", MaxQuestionBytes/len("&#91;")+1), false},
+		{"at the escaped limit", strings.Repeat("a", MaxQuestionBytes), true},
+		{"markup within the limit", "Was ist <host-address>?", true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckQuestion(tt.q)
+			if tt.ok != (err == nil) {
+				t.Fatalf("CheckQuestion error = %v, want accepted=%v", err, tt.ok)
+			}
+			if !tt.ok && !errors.Is(err, ErrInvalidQuestion) {
+				t.Errorf("CheckQuestion error = %v, want ErrInvalidQuestion", err)
+			}
+			in := testInput(testChunk(1, "text"))
+			in.Question = tt.q
+			if _, berr := Build(in); tt.ok && berr != nil {
+				t.Errorf("Build refused a question CheckQuestion accepted: %v", berr)
+			} else if !tt.ok && !errors.Is(berr, ErrInvalidQuestion) {
+				t.Errorf("Build error = %v, want ErrInvalidQuestion", berr)
+			}
+		})
+	}
+}
+
+// TestCheckLanguageAcceptsOnlyDeAndEn: the answer languages of Build, as a
+// stateless check that echoes nothing of its input.
+func TestCheckLanguageAcceptsOnlyDeAndEn(t *testing.T) {
+	for _, lang := range []string{"de", "en"} {
+		if err := CheckLanguage(lang); err != nil {
+			t.Errorf("CheckLanguage(%q) = %v, want nil", lang, err)
+		}
+	}
+	for _, lang := range []string{"", "fr", "DE", "de-DE", " en"} {
+		if err := CheckLanguage(lang); !errors.Is(err, ErrInvalidLanguage) {
+			t.Errorf("CheckLanguage(%q) = %v, want ErrInvalidLanguage", lang, err)
+		}
+	}
+}
+
 func TestValidQuestionWithMarkupIsAccepted(t *testing.T) {
 	in := testInput(testChunk(1, "text"))
 	in.Question = "Was ist <host-address>?"

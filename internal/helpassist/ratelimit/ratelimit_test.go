@@ -28,6 +28,25 @@ func ask(l *Limiter, user string) error {
 	return nil
 }
 
+// TestCheckUserMatchesAcquire: CheckUser refuses the empty user with the
+// same sentinel Acquire uses, and it counts nothing. A caller can therefore
+// run it before any other request check without moving a counter.
+func TestCheckUserMatchesAcquire(t *testing.T) {
+	l := New(newClock().now)
+	if err := CheckUser(""); !errors.Is(err, ErrEmptyUser) {
+		t.Fatalf("CheckUser(\"\") = %v, want ErrEmptyUser", err)
+	}
+	if _, err := l.Acquire(""); !errors.Is(err, ErrEmptyUser) {
+		t.Fatalf("Acquire(\"\") = %v, want ErrEmptyUser", err)
+	}
+	if err := CheckUser("alice"); err != nil {
+		t.Fatalf("CheckUser(\"alice\") = %v, want nil", err)
+	}
+	if err := ask(l, "alice"); err != nil {
+		t.Fatalf("Acquire after CheckUser: %v", err)
+	}
+}
+
 // TestConstantsMatchADR0014 pins the limits of ADR 0014 D5 and Q9.
 func TestConstantsMatchADR0014(t *testing.T) {
 	if PerUserPerHour != 20 {

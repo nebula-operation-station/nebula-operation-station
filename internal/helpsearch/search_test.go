@@ -66,6 +66,37 @@ func TestSearchAcceptsQueriesAtTheLimits(t *testing.T) {
 	}
 }
 
+// TestCheckQueryMatchesSearch: CheckQuery is the stateless half of Search.
+// For every query it reports the error Search reports, so a caller can
+// refuse a question before it spends any budget and never meets a refusal
+// that only Search would have raised.
+func TestCheckQueryMatchesSearch(t *testing.T) {
+	s := index(chunk("a", "Backup", "back up the database"))
+	tests := []struct {
+		name string
+		q    string
+		want error
+	}{
+		{"empty", "", ErrEmptyQuery},
+		{"stop words only", "the and ich will", ErrEmptyQuery},
+		{"too many bytes", strings.Repeat("a", MaxQueryBytes+1), ErrQueryTooLarge},
+		{"too many tokens", strings.Repeat(" backup", MaxQueryTokens+1), ErrQueryTooLarge},
+		{"invalid utf-8", "backup \xff", ErrInvalidQuery},
+		{"at the token limit", "backup" + strings.Repeat(" x", MaxQueryTokens-1), nil},
+		{"at the byte limit", "backup" + strings.Repeat(" ", MaxQueryBytes-len("backup")), nil},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if err := CheckQuery(tt.q); !errors.Is(err, tt.want) {
+				t.Errorf("CheckQuery error = %v, want %v", err, tt.want)
+			}
+			if _, err := s.Search(tt.q); !errors.Is(err, tt.want) {
+				t.Errorf("Search error = %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
 func TestSearchReturnsNoHitForUnknownTerms(t *testing.T) {
 	s := index(chunk("a", "Backup", "back up the database"))
 	hits, err := s.Search("kubernetes")
