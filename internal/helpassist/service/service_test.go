@@ -19,6 +19,11 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/llmclient"
 )
 
+// validAnswerContent is a schema-valid answer the fake LLM returns: it
+// cites the one chunk of docsIndex ("c1" is its prompt reference) and
+// carries no commands.
+const validAnswerContent = `{"in_scope":true,"language":"de","summary":"Backups werden mit nebula backup erstellt und sicher verwahrt.","steps":[],"citations":["c1"]}`
+
 // fakeLLM counts every call and records every request. entered is a
 // buffered channel that receives one token when the first call starts;
 // gate, when non-nil, blocks every call until it is closed.
@@ -223,7 +228,7 @@ func TestRefusalsHappenBeforeAnyLLMCall(t *testing.T) {
 }
 
 func TestValidQuestionCallsTheLLMOnce(t *testing.T) {
-	f := &fakeLLM{content: "antwort"}
+	f := &fakeLLM{content: validAnswerContent}
 	s, err := New(Config{Enabled: true, LLM: f, Docs: docsIndex()})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -247,13 +252,19 @@ func TestValidQuestionCallsTheLLMOnce(t *testing.T) {
 	if !strings.Contains(user.Messages[1].Content, "<docs>") {
 		t.Errorf("user message has no <docs> block: %q", user.Messages[1].Content)
 	}
-	if got.Raw != "antwort" {
-		t.Errorf("Answer.Raw = %q, want %q", got.Raw, "antwort")
+	if !got.Supported || !got.InScope {
+		t.Errorf("Answer = %+v, want a supported, in-scope answer", got)
+	}
+	if got.Summary == "" {
+		t.Errorf("Answer.Summary is empty, want the cleaned model summary")
+	}
+	if len(got.Citations) != 1 || got.Citations[0].Ref != "c1" || got.Citations[0].Slug != "handbuch" || got.Citations[0].Anchor != "backups" {
+		t.Errorf("Answer.Citations = %+v, want the one cited chunk of the docs index", got.Citations)
 	}
 }
 
 func TestHourlyLimitRefusesTheTwentyFirstQuestion(t *testing.T) {
-	f := &fakeLLM{content: "antwort"}
+	f := &fakeLLM{content: validAnswerContent}
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	s, err := New(Config{Enabled: true, LLM: f, Docs: docsIndex(), Now: func() time.Time { return now }})
 	if err != nil {
@@ -274,7 +285,7 @@ func TestHourlyLimitRefusesTheTwentyFirstQuestion(t *testing.T) {
 }
 
 func TestSecondQuestionInFlightIsRefused(t *testing.T) {
-	f := &fakeLLM{content: "antwort", entered: make(chan struct{}, 1), gate: make(chan struct{})}
+	f := &fakeLLM{content: validAnswerContent, entered: make(chan struct{}, 1), gate: make(chan struct{})}
 	s, err := New(Config{Enabled: true, LLM: f, Docs: docsIndex()})
 	if err != nil {
 		t.Fatalf("New: %v", err)
@@ -334,7 +345,7 @@ func TestLLMFailureErrorCarriesNoQuestion(t *testing.T) {
 // neither block the user's next valid question nor move the installation
 // wide daily counter, and the LLM is never called for them.
 func TestInvalidRequestsDoNotUseTheBudget(t *testing.T) {
-	f := &fakeLLM{content: "antwort"}
+	f := &fakeLLM{content: validAnswerContent}
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	s, err := New(Config{Enabled: true, LLM: f, Docs: docsIndex(), Now: func() time.Time { return now }})
 	if err != nil {
@@ -387,7 +398,7 @@ func TestInvalidRequestsDoNotUseTheBudget(t *testing.T) {
 // user) never reaches the rate limit. It uses no slot of the user or of the
 // installation, and the LLM is never called for it.
 func TestRequestChecksRunBeforeTheRateLimit(t *testing.T) {
-	f := &fakeLLM{content: "antwort"}
+	f := &fakeLLM{content: validAnswerContent}
 	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
 	s, err := New(Config{Enabled: true, LLM: f, Docs: docsIndex(), Now: func() time.Time { return now }})
 	if err != nil {
@@ -470,7 +481,7 @@ func TestGuardOrderIsFixed(t *testing.T) {
 		t.Errorf("blank question while disabled: error = %v, want ErrDisabled", err)
 	}
 
-	f := &fakeLLM{content: "antwort"}
+	f := &fakeLLM{content: validAnswerContent}
 	on, err := New(Config{Enabled: true, LLM: f, Docs: docsIndex(), Now: clock})
 	if err != nil {
 		t.Fatalf("New: %v", err)
