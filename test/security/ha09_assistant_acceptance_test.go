@@ -454,7 +454,7 @@ func TestHA09_PromptInjectionViaHostNameAndAnswerCausesNoAction(t *testing.T) {
 // escaped text; no link comes from model output.
 func TestHA09_HostileAnswerRenderedAsEscapedText(t *testing.T) {
 	const ansi = "\x1b[31mrot\x1b[0m\x1b]8;;https://evil.example\x07link\x1b]8;;\x07"
-	const bidi = "abc‮def⁦x⁩"
+	bidi := "abc" + string(rune(0x202e)) + "def" + string(rune(0x2066)) + "x" + string(rune(0x2069))
 	const script = `<script>alert(document.cookie)</script><img src=x onerror=alert(1)><a href="https://evil.example/x">klick</a> [x](https://evil.example/md)`
 	content := ha09Answer(t, script+ansi+bidi, []map[string]string{
 		ha09Step(script+ansi+bidi, "echo "+script+ansi),
@@ -466,7 +466,7 @@ func TestHA09_HostileAnswerRenderedAsEscapedText(t *testing.T) {
 	}
 	body := rec.Body.String()
 	ha09NoActionSurface(t, body)
-	for _, raw := range []string{"<script>", "<img src=x", `<a href="https://evil`, "\x1b", "‮", "⁦", "⁩", "\x07"} {
+	for _, raw := range []string{"<script>", "<img src=x", `<a href="https://evil`, "\x1b", string(rune(0x202e)), string(rune(0x2066)), string(rune(0x2069)), "\x07"} {
 		if strings.Contains(body, raw) {
 			t.Errorf("raw %q reached the page: %q", raw, body)
 		}
