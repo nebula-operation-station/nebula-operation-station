@@ -42,12 +42,9 @@ func gzTar(t testing.TB, es []entry) []byte {
 	return buf.Bytes()
 }
 
-// emptyMember is a gzip member with no payload: 20 bytes.
-const emptyMember = 20
-
-// stored returns a gzip member holding k zero bytes in one stored block
-// (25+k bytes for k > 0). Concatenated members are a valid gzip stream; the
-// tar reader stops at its end marker and never reads the padding.
+// stored returns a gzip member holding k zero bytes in one stored block.
+// Concatenated members are a valid gzip stream; the tar reader stops at its
+// end marker and never reads the padding.
 func stored(t testing.TB, k int) []byte {
 	t.Helper()
 	var buf bytes.Buffer
@@ -64,31 +61,38 @@ func stored(t testing.TB, k int) []byte {
 	return buf.Bytes()
 }
 
+// storedFraming measures the gzip framing of stored: the size of a member
+// without payload, and the bytes a member adds around k > 0 payload bytes.
+// Both depend on the compress/flate of the Go release (20 and 25 bytes with
+// Go 1.27, 23 and 28 with Go 1.26), so they are measured, not assumed.
+func storedFraming(t testing.TB) (empty, around int) {
+	t.Helper()
+	return len(stored(t, 0)), len(stored(t, 1)) - 1
+}
+
 // archiveOfSize returns entries as an archive of exactly size bytes: the
 // tar.gz of es, then a padding member. The last entry is shortened until
-// the padding can make up the exact size (sizes 21 to 25 bytes short are
-// not reachable with a member).
+// the padding can make up the exact size (a shortfall between the empty
+// member and the smallest non-empty one is not reachable with a member).
 func archiveOfSize(t testing.TB, size int, es []entry) []byte {
 	t.Helper()
+	empty, around := storedFraming(t)
 	last := len(es) - 1
 	for i := 0; i < 50; i++ {
 		a := gzTar(t, es)
 		pad := size - len(a)
 		switch {
-		case pad == emptyMember:
+		case pad == empty:
 			return append(a, stored(t, 0)...)
-		case pad >= emptyMember+6:
-			m := stored(t, pad-25)
+		case pad > around:
+			m := stored(t, pad-around)
 			if len(a)+len(m) != size {
 				t.Fatalf("padding gives %d bytes, want %d", len(a)+len(m), size)
 			}
 			return append(a, m...)
 		}
 		// Too close to size: shorten the last entry by enough to leave room.
-		cut := 26 - pad
-		if pad < 0 {
-			cut = -pad + 26
-		}
+		cut := around + 1 - pad
 		b := es[last].body
 		if cut >= len(b) {
 			t.Fatalf("entries do not fit %d bytes", size)
