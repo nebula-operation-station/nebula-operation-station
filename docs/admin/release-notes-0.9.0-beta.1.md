@@ -1,6 +1,6 @@
 # Release notes: Nebula Operation Station 0.9.0-beta.1
 
-> **Draft, not published.** Maintainer review required before the GitHub draft release `v0.9.0-beta.1` is published. Statements are checked against the repository state on `main` as of 2026-11-12; each one names its source in brackets.
+> **Draft, not published.** Maintainer review required before the GitHub draft release `v0.9.0-beta.1` is published. Statements are checked against the repository state on `main` as of 2026-12-08 (commit `8c9ba0b7`); each one names its source in brackets. Where [docs/status.md](../status.md) (dated 2026-12-07) lags behind `main`, this draft follows `main` and says so.
 
 This is a **pre-release (beta)**. Read the open items before you install it. Several parts of the release trust chain are not finished, and this release does not provide the checks described in the final design.
 
@@ -46,11 +46,52 @@ The [README](../../README.md) roadmap says "Release 0.9 (milestones 0–10): cod
 
 This draft does not change the README. The lab run on real hosts is pending.
 
-Not finished, per the status lines and the README:
+Not finished, per the status page and the code on `main`:
 
-- **Network devices.** [network-devices.md](../implementation/network-devices.md) records ND-01 and ND-18 part 1 as done. The README records the collector, deployment, store and device pages as merged, and ingest, the firewall view and the IPAM and traffic-map integration as in progress. The CBS parsers exist (`internal/cbsparse`). The beta therefore contains read-only network device code, but the server-side ingest and the firewall view are not finished.
-- **Vulnerability management.** [vulnerability-management.md](../implementation/vulnerability-management.md) records only VU-01 as done. The code on `main` is further along: the server-side packages (`internal/vuln*`) are wired into the `nebula-server` binary ([vuln.go](../../cmd/nebula-server/vuln.go)), and `cmd/nebula-vuln-agent` exists. The README says "the server side of vulnerability management is merged" and that the in-repo vulnerability agent is in progress. The beta therefore ships server-side vulnerability code. The plan does not record which steps are complete, so these notes do not list a feature set for it.
+- **Network devices.** The read chain (nx, 11/11) and the device read chain (nd23, 3/3) are complete, and the PAN-OS firewall view is wired ([status](../status.md), "Where we are"). The IPAM integration is not covered by the status page, and these notes make no claim about it. The CBS parser's known gap is listed under Known gaps.
+- **Vulnerability management.** The chains iv (12/12), img (9/9) and va (6/6) are complete on `main`, and the server side is wired into `nebula-server` ([vuln.go](../../cmd/nebula-server/vuln.go)). The reference lab still needs an approved read lease and an upgrade before package reads work there (see Known gaps).
 - **Container updates with rollback** (ADR 0006 P2-03 to P2-05), as described above.
+
+## Feature areas on main
+
+One or two sentences per area. "Wired" means `nebula-server` uses the code; code that is merged but not wired is labelled as such. Sources: [docs/status.md](../status.md) ("Where we are" and "Wired in nebula-server"), checked against `main`.
+
+- **Proxmox VE, phases 1 and 2 ([ADR 0006](../adr/0006-proxmox-integration.md)).** Phase 1 (read-only `/pve` pages and inventory) is wired. Guest power and snapshot controls are wired in nebula-server; they are not yet checked in a browser. Backup now, migration and node reboot exist as executor code only, with no RPC, so they are **not wired** and not available in the UI.
+- **Approval ergonomics ([ADR 0007](../adr/0007-approval-ergonomics.md)).** Rejecting pending proposals is complete. Read grants with network device targets compare those targets, and they need CLI approval in every mode.
+- **Guest provisioning ([ADR 0008](../adr/0008-guest-provisioning.md)).** Image preparation is available on the Images page, and the chain pi is complete. The per-remote opt-in permission profile "Gast-Provisionierung" is merged. The ADR is still **proposed**, and its amendment 1 (preset guest host keys) is **proposed** too.
+- **Traffic map ([ADR 0009](../adr/0009-traffic-map.md)).** The map API, page and connections tab are mounted in nebula-server. The firewall layer, built from the firewall log aggregates, is merged with an admin-only toggle that is off when the map opens. The ADR is still **proposed**.
+- **Network devices ([ADR 0010](../adr/0010-network-devices.md)).** Accepted. The spool importer and the device and PAN-OS firewall pages are wired. The executor serves PAN-OS and CBS device reads.
+- **Vulnerability management ([ADR 0011](../adr/0011-vulnerability-management.md)).** Accepted. The package inventory is stored on the server and exported. Attack paths are computed every 15 minutes, and host criticality counts in the vulnerability tier.
+- **Network security advisor ([ADR 0012](../adr/0012-network-security-advisor.md)).** Accepted. The firewall log chain is wired: typed PAN-OS log reads, hourly aggregates kept for 30 days, and `budget_exhausted` for hours cut by the lease budget. The advisor libraries (netreach, netadvisor, edl, reputation) are merged but **not wired**: nothing in nebula-server imports them.
+- **One-step enrollment ([ADR 0013](../adr/0013-one-step-enrollment.md)).** Wired: the enrollment dialog, the executor's installation of the loaded configuration, and the public `GET /enroll/<offer-id>` route. The NetBird option is still open.
+- **Help assistant ([ADR 0014](../adr/0014-help-assistant.md)).** Accepted and wired into nebula-server, **off by default**: no question reaches a model until the admin enables it in the `assistant` block of `server.json` (see the admin guide, 10.7). The panel is wired; the settings page is in the code but not mounted in this release. Security acceptance tests (AS-12) and the admin guide and FAQ sections (AS-13) are included; a browser end-to-end spec for the panel is not.
+- **Integrity monitoring ([ADR 0015](../adr/0015-integrity-monitoring.md)).** Accepted. The `fim.scan` chain is complete (15/15, with an end-to-end test): the executor proposes the baseline, it is approved from the CLI or the UI, and the server keeps the approved list. The I1 self-check runs in nebula-server; see Ships open for what it cannot yet do.
+- **Post-quantum readiness.** Chain pq is complete: a cryptographic inventory ([crypto-inventory.md](../implementation/crypto-inventory.md)), TLS 1.3 required between agents and the server, the executor's SSH client negotiates `mlkem768x25519-sha256`, and event keys and records carry a signature algorithm identifier (a missing identifier means ed25519). This is readiness, not a claim that every key is post-quantum.
+- **Ops agent ([ADR 0016](../adr/0016-ops-agent.md)).** Accepted and wired: the Ops tab, findings and listeners from stored facts, and an end-to-end test.
+- **Web UI look and tables.** Chain nl is complete: theme, page headers, sidebar navigation, filter bar, per-user table layout and column menu. The read-lease mismatch notice (`artifact_mismatch`, with a Refresh offer) is shown in the UI, and quickstart can use an operator-provided certificate instead of Caddy's internal CA.
+- **Segment watch and management address directory ([ADR 0017](../adr/0017-segment-watch.md)).** **Proposed; not implemented.**
+
+## Known gaps and limits
+
+Factual list. Sources: [m0.md](../implementation/m0.md) "Known gaps", [status.md](../status.md) "Blocked / needs maintainer". Items with a second source in "Ships open" or "Testing gaps" are only cross-referenced.
+
+- **Real OpenSSH** is tested only on the test VMs (Debian 12, Ubuntu 22.04 and 24.04), not in CI. The run against the three VMs and the full install in the reference lab are not yet recorded (Testing gaps, 13).
+- **Reference lab integration run** for milestone 10 is pending (Testing gaps, 14). The lab still runs the previous build and must be upgraded before image package reads can run there.
+- **Branch protection** with required code-owner review is not confirmed. The protected-path checks are tripwires until it is configured on GitHub (maintainer; Ships open, 15).
+- **Read lease for `package.list_installed`** on the reference lab needs approval; until then the vulnerability agent reports 0 subjects.
+- **Release 0.9 beta.2** and when to cut and sign it are the maintainer's decision (YubiKey).
+- **Proposed ADRs:** ADR 0008 (and amendment 1, preset host keys), ADR 0009 (traffic map), ADR 0017 (segment watch).
+- **Help assistant:** configured in `server.json` only (the settings page is not mounted); no browser end-to-end spec for the panel yet; it stays off until the admin enables it.
+- **Proxmox VE backup now, migration and node reboot:** executor code only, no RPC, not wired.
+- **Network security advisor libraries:** merged, not wired (see Feature areas).
+- **CBS `show vlan` parsing (ND-06):** a VLAN name that ends fewer than three runes before the end of its column is dropped and the dataset marked incomplete. Real names of 15 runes or more in a row with ports or a type can be dropped with the synthetic fixture's widths. This is to be confirmed against real CBS250/350 output from the lab (ND-03).
+- **Re-pinning from the UI** covers only a block with a presented key of the pinned type; other cases are re-pinned on the executor host.
+- **Attached timeouts:** a remote process can outlive the closed session, because OpenSSH may ignore the signal. Durable jobs need `sudo -n` and systemd on the host.
+- **Standalone container updates** stay unavailable: there is no `docker.update` batch planner yet. The container tree shows a standalone container's definition status as unknown, with a pointer to `nebula container definition list`.
+- **TOTP secret** is stored unencrypted in `executor.db`, readable only by the executor user (decision 42); backups hold it only age-encrypted.
+- **Web unlock** is not implemented; unlock is CLI only.
+- **Container installs** are backed up by copying the volumes with the stack stopped; `nebula backup` covers host installs.
+- **Root-2** is not generated or enrolled, and no `root-rotation.json` ships with this release (Ships open, 1 and 2).
 
 ## Ships open
 
@@ -61,7 +102,7 @@ These items are open in this release. Items 3, 4 and 6 are partly closed in code
 Sources: [release-signing.md](release-signing.md) "Missing" list and [release-0.9.md](release-0.9.md) items marked **OPEN**.
 
 1. **Root-2 is not generated or enrolled.** `rootkeys.txt` holds an empty `root-2` placeholder. If root-1 or its key handle is lost, there is no recovery path ([release-0.9.md](release-0.9.md) section 6).
-2. **Rotation admission is missing.** `trust.Store.ApplyRotation` exists, but no RPC or command calls it. An installation cannot admit a `root-rotation.json`, so this release ships without one ([release-signing.md](release-signing.md) "Missing" item 6).
+2. **No rotation is shipped.** Admission exists on `main`: the executor's admin-only `ReviewRootRotation` and `CommitRootRotation` RPCs verify a local `root-rotation.json` against the durable root state and apply it once the admin confirms the digest ([executor.proto](../../proto/nebula/executor/v1/executor.proto), "Release root rotation"). Root-2 is not enrolled yet, so this release ships without a `root-rotation.json` ([release-signing.md](release-signing.md) "Missing" item 6, which is out of date on this point).
 3. **`builtins.tar`: a builder exists in code, but the offline signing around it stays manual.** `nebula-release-stage` builds `builtins.tar` from the module tree (`internal/release/stage/builtins.go`) and is run by `make release-stage` in the release workflow. The output is checked and signed by hand ([release-signing.md](release-signing.md) "Build and review the release manifest"). [release-signing.md](release-signing.md) "Missing" item 1 and [release-0.9.md](release-0.9.md) section 3 say that no builder exists; they are out of date on this point.
 4. **`installed-files.json`: a producer exists in code, and it covers all five flavours.** `expectedFlavours` lists `container:amd64`, `deb:amd64`, `deb:arm64`, `tarball:amd64` and `tarball:arm64` ([flavours.go](../../internal/release/stage/flavours.go), lines 99-106). `nebula-release-stage` fails when any of their files is missing, stages each one's tree under `installed/`, and calls `release.GenerateInstalledFiles` ([stage.go](../../internal/release/stage/stage.go), `stageAll` and `installedFiles`). `installedFiles` fails unless the generated flavours equal those five. `make release-stage` always exports the container tar ([Makefile](../../Makefile), line 108), so the container flavour is required today; item 18 covers whether the image is published. Still open: nothing in this review has run the staging on a built release or compared the generated list with the packages, a maintainer has not yet reviewed the staged trees, and the offline recheck (`check-installed-files.py` in [release-signing.md](release-signing.md)) has not been run for this release. [release-signing.md](release-signing.md) "Missing" item 2 and [release-0.9.md](release-0.9.md) section 3 say that no producer exists; they are out of date on this point.
 5. **Manifest completeness is not enforced.** Spec 10 makes `installed-files.json` mandatory, but `ParseManifest` and `make-manifest.py` require only `builtins.tar`. The release maintainer checks its presence by hand ([release-signing.md](release-signing.md) "Missing" item 5).
@@ -73,7 +114,7 @@ Sources: [release-signing.md](release-signing.md) "Missing" list and [release-0.
 
 Source: [release-signing.md](release-signing.md) "Missing" item 7; [ADR 0015](../adr/0015-integrity-monitoring.md) IG-03, IG-04, IG-11.
 
-9. **The I1 self-check is not running.** `internal/integrity` is a library that no process calls.
+9. **The I1 self-check reports `incomplete` on release builds.** `nebula-server` runs it at start and every 60 minutes and serves the result at `/integrity/status` (session only). It does not react to findings yet (IG-04). It checks only against an executor-admitted copy of `installed-files.json`, and nothing admits that copy yet, so every release build reports `incomplete` / `no-admitted-reference` at ERROR and hashes no file. It is never `ok` on a release build.
 10. **`nebula verify` does not exist.** There is no such command in `cmd/nebula`. Installations cannot check their installed files against `installed-files.json` (IG-04).
 11. **Admission of `installed-files.json` during upgrade does not exist.**
 12. **Reproducible builds are not done** (IG-11).
@@ -102,6 +143,8 @@ Source: [m0.md](../implementation/m0.md) "Known gaps", rows with risk Medium.
 ## Install and verify
 
 - Install instructions: [operator handbook](guide.md), section 3 "Installation" (3.3 "In containers" and section 12.4 "Container installs" for container installs).
+- **How the payloads are built:** the GitHub-hosted release workflow `.github/workflows/release.yml` (runner `ubuntu-24.04`) builds the unsigned payloads on a `v*` tag and attaches them to a draft release. It never signs and never publishes. Signing is offline with a security key, and publication is manual ([release-signing.md](release-signing.md), "Release workflow (source of the payloads)" and "Sign offline and verify").
+- **Upgrades:** the `.deb` postinst on an upgrade of a host that `install.sh` has already configured refreshes the server drop-in and provisions the PVE and netdev spool directories and their collector users. It never writes to `/usr/share/nebula/release`. A first install only points to `install.sh`.
 - Offline release signing and the verification steps: [release-signing.md](release-signing.md).
 
 This draft adds no new commands. An installation can run `nebula artifact trust-builtins` to check the manifest signature (user presence required) against its durable root state, which is bootstrapped from the compiled anchors, and `builtins.tar` against the manifest. This works only if the three bundle files were placed in `/usr/share/nebula/release` (see Trust above). This is not a check of a downloaded release: it covers only the bundle in `/usr/share/nebula/release`, not `installed-files.json` or the other payloads. The maintainer's offline check of a staged release is `cmd/nebula-release-check` (see Trust above). The repository does not yet define an end-user command that verifies a whole downloaded release against the compiled root keys (see items 6 and 10 above). Until it does, that verification is the maintainer procedure in [release-signing.md](release-signing.md) with `cmd/nebula-release-check`.
