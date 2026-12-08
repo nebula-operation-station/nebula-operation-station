@@ -11,10 +11,34 @@
     {{end}}
   </nav>
   <div class="assistant-body" id="assistant-body" role="tabpanel">
-    {{with .Help}}{{template "assistant_help" .}}{{end}}
+    {{with .Help}}
+      {{with $.Ask}}{{template "assistant_ask_help" .}}{{else}}<p class="assistant-off muted">{{/* The text is fixed; the search below is the only help. */}}The help assistant is off. Use the FAQ or search the handbook. / Der Hilfe-Assistent ist aus. Bitte FAQ lesen oder das Handbuch durchsuchen.</p>{{end}}
+      {{template "assistant_help" .}}
+    {{end}}
     {{with .Ops}}{{template "assistant_ops" .}}{{end}}
   </div>
 </div>
+{{end}}
+
+{{/* The question form of the Help tab (ADR 0014 AS-10). Only shown when the
+     assistant is on. The answer replaces #assistant-answer; the script
+     (Copy, error display) is loaded with this fragment, so it is fetched
+     only when the panel is opened. */}}
+{{define "assistant_ask_help"}}
+<form class="assistant-ask-help" action="/assistant/help/ask" method="post"
+  hx-post="/assistant/help/ask" hx-target="#assistant-answer" hx-swap="innerHTML">
+  <label for="assistant-help-question">Question / Frage</label>
+  <textarea id="assistant-help-question" name="question" maxlength="{{.MaxQuestion}}" required></textarea>
+  <label for="assistant-help-lang">Answer language / Antwortsprache</label>
+  <select id="assistant-help-lang" name="lang">
+    <option value="en" selected>English</option>
+    <option value="de">Deutsch</option>
+  </select>
+  <label class="choice"><input type="checkbox" id="assistant-help-facts" name="facts"> Inventardaten einbeziehen / include inventory facts</label>
+  <button type="submit">Ask / Fragen</button>
+</form>
+<div id="assistant-answer" aria-live="polite"></div>
+<script src="/static/assistant.js"></script>
 {{end}}
 
 {{define "assistant_help"}}
