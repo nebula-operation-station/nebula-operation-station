@@ -30,6 +30,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/nebula-operation-station/nebula-operation-station/internal/helpassist/secretguard"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/web/ui/assistanthelp"
 	"github.com/nebula-operation-station/nebula-operation-station/web/templates"
 )
@@ -57,6 +58,15 @@ type assistantPanelView struct {
 	Help *assistanthelp.View
 	// Ops is the Ops body when the Ops tab is active.
 	Ops *assistantOpsView
+	// Ask is the question form of the Help tab; nil when the help
+	// assistant is off (the panel then offers the search only).
+	Ask *assistantAskView
+}
+
+// assistantAskView is the data of the Help tab's question form.
+type assistantAskView struct {
+	// MaxQuestion is the byte limit of the question field.
+	MaxQuestion int
 }
 
 // assistantPanelPage is the layout data of a full-page panel.
@@ -154,6 +164,9 @@ func (h *Handler) serveAssistantHelp(w http.ResponseWriter, r *http.Request, wit
 		return
 	}
 	view := &assistantPanelView{Tabs: assistantTabs(assistantTabHelp, h.assistantOpsAllowed(r)), Help: v}
+	if h.helpAssistantOn() {
+		view.Ask = &assistantAskView{MaxQuestion: secretguard.MaxQuestionBytes}
+	}
 	writeAssistantPanel(w, r, h.log, h.assistantPageData, view)
 }
 
