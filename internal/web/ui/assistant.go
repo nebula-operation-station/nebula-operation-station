@@ -240,6 +240,7 @@ func (h *Handler) assistantPageData(r *http.Request, title string) pageData {
 func (h *Handler) registerAssistant(mux *http.ServeMux) {
 	mux.HandleFunc("GET /assistant/panel", h.handleAssistantPanel)
 	mux.HandleFunc("GET /assistant/help", h.handleAssistantHelp)
+	mux.HandleFunc("POST /assistant/help/ask", h.handleHelpAsk)
 	mux.HandleFunc("GET /assistant/ops", h.handleAssistantOps)
 	mux.HandleFunc("GET /assistant/ops/notes/{id}", h.handleAssistantOpsNote)
 	mux.HandleFunc("GET /assistant/ops/questions", h.handleAssistantOpsQuestions)
