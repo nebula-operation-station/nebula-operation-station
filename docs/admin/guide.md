@@ -3245,23 +3245,33 @@ vulnerability agent and the ops agent, with its own endpoint.
 
 - **Off by default.** While it is off, Nebula makes no call to any
   model, and the panel offers the handbook search only.
-- **Admin only.** Only the admin can edit the settings (settings, "Help
-  assistant – LLM"). Other users see the values read-only.
-- **Fresh WebAuthn assertion for every save.** Saving the form takes two
-  steps: the page shows the new values, then you confirm them with your
-  authenticator. Each save needs its own assertion.
-- **Audit and notification.** Each save writes an audit entry and sends
-  the `assistant.settings_changed` notification.
-- **Fields.** The switch, the LLM base URL, the model, plain `http`
-  (off by default), an optional credential reference, and up to four NOS
-  source addresses.
-- **Copy from the vulnerability agent.** If the vulnerability agent's LLM
-  is set, the form's copy button fills in its URL and model. You still
-  submit the form and confirm it.
-- **Applies at start.** Nebula builds the assistant from the saved
-  settings at start, so restart `nebula-server` after saving. If the
-  settings are invalid or the credential cannot be read, the assistant
-  stays off; Nebula logs a fixed message and keeps running.
+- **Configured in `server.json`.** In this release the assistant is set
+  in the `assistant` block of `/etc/nebula/server.json`
+  ([6.1](#61-etcnebulaserverjson)):
+
+  ```json
+  "assistant": {
+    "enabled": true,
+    "url": "https://<lab-llm-host>:11434/v1",
+    "model": "<model>",
+    "allow_plain_http": false,
+    "credential_ref": "<file name>",
+    "source_addresses": ["<NOS address>"]
+  }
+  ```
+
+  `enabled` is `false` by default; `credential_ref` and
+  `source_addresses` (up to four) are optional.
+- **Applies at start.** Nebula reads the block at start, so restart
+  `nebula-server` after editing it. An invalid block stops
+  `nebula-server` from starting, like any other configuration error. If
+  only the credential file cannot be read, the assistant stays off;
+  Nebula logs a fixed message and keeps running.
+- **Settings page not mounted yet.** The settings section "Help
+  assistant – LLM" (admin only, a fresh WebAuthn assertion for every
+  save, an audit entry and the `assistant.settings_changed` notification,
+  copy from the vulnerability agent) is in the code but not mounted in
+  this release. Until it is, edit `server.json`.
 
 #### LLM endpoint rules
 
