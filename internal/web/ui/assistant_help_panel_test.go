@@ -361,11 +361,15 @@ func TestHelpPanelScriptIsEmbedded(t *testing.T) {
 // until the panel is opened.
 func TestHelpPanelNotLoadedOnOrdinaryPages(t *testing.T) {
 	fake := &fakeHelpAssistant{enabled: true}
-	h, _ := helpPanelServer(t, fake)
-	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	h, c := helpPanelServer(t, fake)
+	req := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+	req.AddCookie(c)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	body := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(body, `id="assistant-root"`) {
+		t.Fatalf("status %d: not the layout page with the side panel container", rec.Code)
+	}
 	if strings.Contains(body, "assistant.js") || strings.Contains(body, "assistant-answer") {
 		t.Fatalf("ordinary page loads the assistant panel script or answer markup")
 	}
