@@ -3,7 +3,7 @@
 GO            ?= go
 GOBIN         ?= $(shell $(GO) env GOPATH)/bin
 # staticcheck 2026.2.1 cannot read Go 1.27 export data yet.
-LINT_TOOLCHAIN ?= go1.26.9
+LINT_TOOLCHAIN ?= go1.26.11
 STATICCHECK_VERSION ?= v0.8.1
 # Slow test binaries run in their own go test call with SERVER_TEST_TIMEOUT
 # instead of the shared 40m per-binary timeout of `make test`:

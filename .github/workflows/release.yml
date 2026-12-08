@@ -40,7 +40,7 @@ env:
   # newest patch of the go.mod minor version, check-latest). Its minor
   # version must match go.mod; raise it by a reviewed change, for example
   # when govulncheck in make check reports a standard library fix.
-  GO_VERSION: "1.26.9"
+  GO_VERSION: "1.26.11"
   GORELEASER_VERSION: v2.12.0
   PROTOC_GEN_GO_VERSION: v1.36.12
   PROTOC_GEN_GO_GRPC_VERSION: v1.6.2
