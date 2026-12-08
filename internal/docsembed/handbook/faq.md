@@ -296,3 +296,12 @@ too, never in a notification. It comes only while the ops agent is
 enabled, which a default install is not (admin guide
 [10.6](../admin/guide.md#106-ops-agent), "Admin questions"). See
 [Notifications](notifications.md).
+
+## What does the assistant send to the LLM?
+
+The question, the documentation chunks found for it and the earlier turns
+of that conversation. Inventory facts go along only if you tick the
+per-question opt-in, and only for hosts you can see. Secrets, vault
+contents, keys, fingerprints, the audit log, logs, findings and flows are
+never sent. The model must be one in your lab. See admin guide
+[10.7](../admin/guide.md#107-help-assistant).
