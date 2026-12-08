@@ -41,12 +41,12 @@ const helpLLMLabel = "Von einem LLM erzeugt – vor dem Ausführen prüfen / gen
 // Fixed error texts of the question route (ADR 0014 AS-10). Each is
 // German and English.
 const (
-	helpTextOff         = "The help assistant is off. Use the FAQ or search the handbook. / Der Hilfe-Assistent ist aus. Bitte FAQ lesen oder das Handbuch durchsuchen."
-	helpTextRateLimit   = "Too many questions, try again later. / Zu viele Fragen, bitte später erneut versuchen."
-	helpTextSecret      = "This looks like a secret; remove it and ask again. / Das sieht nach einem Geheimnis aus; bitte entfernen und erneut fragen."
-	helpTextLLM         = "The assistant could not answer. / Der Assistent konnte nicht antworten."
-	helpTextFacts       = "Inventory facts are not available. / Inventardaten sind nicht verfügbar."
-	helpTextRefused     = "The question was refused. / Die Frage wurde abgelehnt."
+	helpTextOff       = "The help assistant is off. Use the FAQ or search the handbook. / Der Hilfe-Assistent ist aus. Bitte FAQ lesen oder das Handbuch durchsuchen."
+	helpTextRateLimit = "Too many questions, try again later. / Zu viele Fragen, bitte später erneut versuchen."
+	helpTextSecret    = "This looks like a secret; remove it and ask again. / Das sieht nach einem Geheimnis aus; bitte entfernen und erneut fragen."
+	helpTextLLM       = "The assistant could not answer. / Der Assistent konnte nicht antworten."
+	helpTextFacts     = "Inventory facts are not available. / Inventardaten sind nicht verfügbar."
+	helpTextRefused   = "The question was refused. / Die Frage wurde abgelehnt."
 )
 
 // HelpAssistant answers one help question. *service.Service satisfies it.
