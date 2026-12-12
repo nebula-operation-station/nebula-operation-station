@@ -11,7 +11,7 @@ this file records what the code does today and decides nothing.
   `//go:debug` directive anywhere in the tree. The `go` line fixes the
   GODEBUG defaults of every binary, so the Go 1.26 defaults apply
   regardless of the newer toolchain used to build (development uses 1.27).
-- Cryptographic modules from `go.mod`: `golang.org/x/crypto v0.59.0`,
+- Cryptographic modules from `go.mod`: `golang.org/x/crypto v0.60.0`,
   `filippo.io/age v1.3.2`, `github.com/go-webauthn/webauthn v0.18.2`,
   `github.com/ProtonMail/go-crypto v1.5.2`. Everything else is the Go
   standard library (`crypto/*`).
@@ -23,7 +23,7 @@ this file records what the code does today and decides nothing.
   which every client below still allows (`MinVersion: tls.VersionTLS12`),
   and with a TLS 1.3 server that does not support a hybrid group, the key
   exchange is classical (ECDHE).
-- **SSH key exchange default (`x/crypto v0.59.0`, `KeyExchanges` unset).**
+- **SSH key exchange default (`x/crypto v0.60.0`, `KeyExchanges` unset).**
   The client offers, in this order: `mlkem768x25519-sha256`,
   `curve25519-sha256` (and `curve25519-sha256@libssh.org`),
   `ecdh-sha2-nistp256`, `ecdh-sha2-nistp384`, `ecdh-sha2-nistp521`,
