@@ -250,9 +250,14 @@ func (p *parser) document() error {
 			return invalid("missing member " + m)
 		}
 	}
-	// Nothing may follow the document but whitespace.
+	// Nothing may follow the document but whitespace. Bytes past the
+	// document limit cut the run there, as anywhere else in the document.
 	p.cr.setWindow(p.dec.InputOffset(), p.lim.recordBytes)
 	if _, err := p.dec.Token(); !errors.Is(err, io.EOF) {
+		if errors.Is(err, errDocLimit) {
+			p.cutReason = ReasonDocumentLimit
+			return errCut
+		}
 		if p.ctx.Err() != nil {
 			return fmt.Errorf("fimscan: read result: %w", p.ctx.Err())
 		}

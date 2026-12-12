@@ -62,7 +62,13 @@ func newTestImageWith(t *testing.T, seed string) testImage {
 // variant (omitted from the configuration when empty).
 func newTestImageFor(t *testing.T, seed, arch, variant string) testImage {
 	t.Helper()
-	layer := []byte(strings.Repeat(seed, (256<<10)/len(seed)+1))
+	return buildTestImage(seed, 256<<10, arch, variant)
+}
+
+// buildTestImage builds a linux image of arch and variant (omitted from the
+// configuration when empty) whose one layer repeats seed to over size bytes.
+func buildTestImage(seed string, size int, arch, variant string) testImage {
+	layer := []byte(strings.Repeat(seed, size/len(seed)+1))
 	cfg := map[string]any{"os": "linux", "architecture": arch,
 		"rootfs": map[string]any{"type": "layers", "diff_ids": []string{sha([]byte("diff"))}}}
 	if variant != "" {
@@ -880,10 +886,19 @@ func TestPrivateTransferLockBeforeCloseStops(t *testing.T) {
 // A `docker load` that ends before it read the archive is a load failure,
 // whatever its exit status: the pull's write into the closed pipe never
 // reads as a registry failure.
+//
+// The layer is larger than the SSH channel window (2 MiB in
+// golang.org/x/crypto/ssh) plus the stream's hold-back, so the transport
+// cannot take the whole archive while `docker load` reads only its first
+// block, and the pull is still writing when the load ends. An archive that
+// fits the window can be sent in full before the load exits; the pull then
+// succeeds and only the check of the loaded image catches the early exit
+// (errTransferEvidence), which made this test flaky.
 func TestPrivateTransferEarlyLoadExitIsALoadFailure(t *testing.T) {
 	for _, status := range []uint32{1, 0} {
 		t.Run(fmt.Sprintf("exit %d", status), func(t *testing.T) {
 			e := newTransferEnv(t, imageStoreContainerd)
+			e.pull.img = buildTestImage("layer-bytes-of-the-approved-image", 4<<20, "amd64", "")
 			e.target.loadExitsEarly, e.target.earlyExitStatus = true, status
 			_, err := e.transfer(e.binding())
 			if !errors.Is(err, errTransferLoad) || errors.Is(err, errTransferPull) {

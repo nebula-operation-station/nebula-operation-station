@@ -53,7 +53,11 @@ func (c *countingReader) Read(p []byte) (int, error) {
 	n, err := c.r.Read(p)
 	c.n += int64(n)
 	if c.n > c.docMax {
-		return 0, errDocLimit
+		// Hand out the bytes within the limit with the error: the decoder
+		// still parses the entries they complete. Dropping the whole read
+		// would make the cut depend on how much encoding/json asks for at
+		// once (Go 1.26 reads far larger chunks than Go 1.27).
+		return n - int(c.n-c.docMax), errDocLimit
 	}
 	return n, err
 }

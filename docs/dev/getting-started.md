@@ -15,7 +15,7 @@ operator installation is in [`docs/admin/guide.md`](../admin/guide.md).
 | python3 | any Python 3; not pinned | `make test-deploy` (deployment policy tests) |
 | protoc-gen-go | v1.36.12 (pinned in CI) | code generation from `proto/` |
 | protoc-gen-go-grpc | v1.6.2 (pinned in CI) | code generation from `proto/` |
-| staticcheck | v0.8.1, run under Go 1.26.11 (pinned in `Makefile`) | `make lint` |
+| staticcheck | v0.8.1, run under Go 1.26.12 (pinned in `Makefile`) | `make lint` |
 | govulncheck | v1.8.0 (pinned in `Makefile`) | `make vuln` |
 
 Install the code-generation plugins once (versions must match CI, or
@@ -26,7 +26,7 @@ go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.36.12
 go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.6.2
 ```
 
-`make lint` downloads staticcheck itself under the pinned Go 1.26.11
+`make lint` downloads staticcheck itself under the pinned Go 1.26.12
 toolchain (staticcheck 2026.2.1 cannot read Go 1.27 export data yet), so
 you do not need to install it separately. No CGO is used anywhere; all
 builds are static.
@@ -43,7 +43,7 @@ make check        # lint, generate-check, test, test-deploy, vuln
 `make check` is the gate: it must pass completely before you push. It runs:
 
 - `lint`: `gofmt` check, `go vet` (also with the `privileged` and
-  `integration` tags), staticcheck under Go 1.26.11, and `buf lint`;
+  `integration` tags), staticcheck under Go 1.26.12, and `buf lint`;
 - `generate-check`: regenerates the code from `proto/` and fails if
   `internal/rpc` changed;
 - `test`: `go test -race ./...`;
