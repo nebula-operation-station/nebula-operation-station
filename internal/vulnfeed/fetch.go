@@ -173,6 +173,13 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string, maxBytes int64, prev
 		return FetchResult{}, fmt.Errorf("fetch %s: declared %d bytes, cap %d: %w", redacted(u), resp.ContentLength, maxBytes, ErrTooLarge)
 	}
 	n, err := io.Copy(dst, io.LimitReader(resp.Body, maxBytes))
+	if err == nil {
+		// A body that ends while ctx is done may be cut short: net/http can
+		// hand the reader a clean EOF instead of the cancellation (seen for
+		// a chunked response that stalls until the deadline), so a done
+		// context makes the read a failure, not a complete body.
+		err = ctx.Err()
+	}
 	if err != nil {
 		return FetchResult{}, fmt.Errorf("fetch %s: read body: %w", redacted(u), err)
 	}
