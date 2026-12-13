@@ -11,9 +11,11 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -23,9 +25,28 @@ import (
 
 var testBase = time.Date(2026, 11, 10, 12, 0, 0, 0, time.UTC)
 
+// templateDB holds the bytes of a freshly migrated server database.
+// Applying all migrations takes about 3 s under -race and every test here
+// opens its own database; copying the migrated file takes milliseconds.
+// serverdb's own tests cover migrating an empty database.
+var templateDB struct {
+	once sync.Once
+	raw  []byte
+	err  error
+}
+
 func newTestStore(t *testing.T) (*Store, *sql.DB, *time.Time) {
 	t.Helper()
-	db, err := serverdb.Open(filepath.Join(t.TempDir(), "server.db"))
+	tp := &templateDB
+	tp.once.Do(func() { tp.raw, tp.err = buildTemplateDB() })
+	if tp.err != nil {
+		t.Fatal(tp.err)
+	}
+	path := filepath.Join(t.TempDir(), "server.db")
+	if err := os.WriteFile(path, tp.raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	db, err := serverdb.Open(path)
 	if err != nil {
 		t.Fatalf("open test DB: %v", err)
 	}
@@ -33,6 +54,34 @@ func newTestStore(t *testing.T) (*Store, *sql.DB, *time.Time) {
 	now := testBase
 	s := NewWithNow(db, func() time.Time { return now })
 	return s, db, &now
+}
+
+// buildTemplateDB migrates an empty server database in a scratch directory
+// and returns the closed database file.
+func buildTemplateDB() ([]byte, error) {
+	dir, err := os.MkdirTemp("", "netdevinventory-test-db-")
+	if err != nil {
+		return nil, fmt.Errorf("template directory: %w", err)
+	}
+	defer os.RemoveAll(dir)
+	path := filepath.Join(dir, "server.db")
+	db, err := serverdb.Open(path)
+	if err != nil {
+		return nil, fmt.Errorf("migrate template: %w", err)
+	}
+	if err := db.Close(); err != nil {
+		return nil, fmt.Errorf("close template: %w", err)
+	}
+	// Close checkpoints the WAL into the main file; a leftover WAL would
+	// mean the copy misses data.
+	if _, err := os.Lstat(path + "-wal"); err == nil {
+		return nil, fmt.Errorf("template database left a WAL file")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("read template: %w", err)
+	}
+	return raw, nil
 }
 
 func cbsDevice() netdevcontract.Device {
