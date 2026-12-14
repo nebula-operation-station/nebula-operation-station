@@ -47,14 +47,17 @@ env:
 
 jobs:
   build:
-    # GitHub-hosted (previously the persistent self-hosted `nos` runner that
-    # also runs pull_request jobs): every release build starts on a fresh VM
-    # without a shared GOCACHE, GOMODCACHE, ~/go/bin, tool cache or docker
-    # image cache, so nothing a PR left behind can reach the payloads. No
-    # actions cache is restored either (setup-go cache: false). Docker for
-    # the goreleaser image and the container flavour of release-stage is
-    # preinstalled on the image.
-    runs-on: ubuntu-24.04
+    # Self-hosted `nos` runner (decided 14.12.2026; previously GitHub-hosted
+    # ubuntu-24.04, where `make check` alone runs about eight times slower
+    # than on nos and cannot finish within the job and test timeouts). The
+    # runner is persistent and also runs pull_request jobs, so every run
+    # works with its own empty Go build, module, tool, npm and XDG caches
+    # under RUNNER_TEMP, fails unless Go comes from that fresh tool cache,
+    # builds the container image with a freshly pulled base image
+    # (.goreleaser.yaml: --pull), and removes caches and image at the end.
+    # No actions cache is restored (setup-go cache: false). The runner
+    # needs docker, python3 and access to the Go module proxy.
+    runs-on: [self-hosted, linux, nos]
     permissions:
       contents: read
     timeout-minutes: 180
@@ -67,6 +70,25 @@ jobs:
       commit: ${{ steps.commit.outputs.commit }}
       go_version: ${{ steps.goversion.outputs.go_version }}
     steps:
+      - name: Fresh per-run caches and runner prerequisites
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/nos-release"
+          rm -rf "$base"
+          mkdir -p "$base/gopath" "$base/gocache" "$base/gomodcache" "$base/toolcache" "$base/npm" "$base/xdg"
+          {
+            echo "GOPATH=$base/gopath"
+            echo "GOCACHE=$base/gocache"
+            echo "GOMODCACHE=$base/gomodcache"
+            echo "RUNNER_TOOL_CACHE=$base/toolcache"
+            echo "AGENT_TOOLSDIRECTORY=$base/toolcache"
+            echo "npm_config_cache=$base/npm"
+            echo "XDG_CACHE_HOME=$base/xdg"
+          } >> "$GITHUB_ENV"
+          echo "$base/gopath/bin" >> "$GITHUB_PATH"
+          docker version --format 'docker {{.Server.Version}}'
+          python3 --version
+
       - name: Resolve and validate tag
         id: tag
         env:
@@ -150,6 +172,19 @@ jobs:
             echo "::error::go is $got, want go$GO_VERSION" >&2
             exit 1
           fi
+          # Go must come from this run's empty tool cache, never from a
+          # toolchain an earlier job left on the persistent runner.
+          goroot=$(go env GOROOT)
+          case "$goroot" in
+            "$RUNNER_TEMP/nos-release/toolcache/"*) ;;
+            *) echo "::error::GOROOT $goroot is not in this run's tool cache" >&2; exit 1 ;;
+          esac
+          for v in GOPATH GOCACHE GOMODCACHE; do
+            case "$(go env "$v")" in
+              "$RUNNER_TEMP/nos-release/"*) ;;
+              *) echo "::error::$v is not in this run's directory" >&2; exit 1 ;;
+            esac
+          done
           go version
           echo "go_version=$got" >> "$GITHUB_OUTPUT"
           echo "Release build toolchain: \`$got\` (GoReleaser \`$GORELEASER_VERSION\`)" >> "$GITHUB_STEP_SUMMARY"
@@ -193,6 +228,16 @@ jobs:
           path: staging/
           retention-days: 30
           if-no-files-found: error
+
+      - name: Remove this run's caches and image
+        if: always()
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          rm -rf "$RUNNER_TEMP/nos-release"
+          if [ -n "${VERSION:-}" ]; then
+            docker image rm "ghcr.io/nebula-operation-station/nebula:$VERSION" >/dev/null 2>&1 || true
+          fi
 
   draft:
     # Runs no repository code: it only downloads the artifact and talks to

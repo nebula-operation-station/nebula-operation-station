@@ -143,7 +143,7 @@ Source: [m0.md](../implementation/m0.md) "Known gaps", rows with risk Medium.
 ## Install and verify
 
 - Install instructions: [operator handbook](guide.md), section 3 "Installation" (3.3 "In containers" and section 12.4 "Container installs" for container installs).
-- **How the payloads are built:** the GitHub-hosted release workflow `.github/workflows/release.yml` (runner `ubuntu-24.04`) builds the unsigned payloads on a `v*` tag and attaches them to a draft release. It never signs and never publishes. Signing is offline with a security key, and publication is manual ([release-signing.md](release-signing.md), "Release workflow (source of the payloads)" and "Sign offline and verify").
+- **How the payloads are built:** the release workflow `.github/workflows/release.yml` (build job on the self-hosted `nos` runner with fresh per-run caches) builds the unsigned payloads on a `v*` tag and attaches them to a draft release. It never signs and never publishes. Signing is offline with a security key, and publication is manual ([release-signing.md](release-signing.md), "Release workflow (source of the payloads)" and "Sign offline and verify").
 - **Upgrades:** the `.deb` postinst on an upgrade of a host that `install.sh` has already configured refreshes the server drop-in and provisions the PVE and netdev spool directories and their collector users. It never writes to `/usr/share/nebula/release`. A first install only points to `install.sh`.
 - Offline release signing and the verification steps: [release-signing.md](release-signing.md).
 
