@@ -26,7 +26,7 @@ Flow: tag → workflow → artifact checked offline, hashes recomputed → `make
 
 - [ ] The release workflow run for `v0.9.0-beta.1` is green (both jobs). If it fails, fix on `main` and tag a new version, or re-run it by hand (`workflow_dispatch` with the tag) only while the draft holds no manifest or signature. If the draft job failed or was cancelled, the draft may be partly updated: do not review it, re-run until the draft job is green (see [Release workflow](release-signing.md#release-workflow-source-of-the-payloads)).
 - [ ] Record the workflow run URL, the GoReleaser version (`GORELEASER_VERSION` in the workflow, also in the build log) and the Go version (`GO_VERSION` in the workflow, pinned exactly; the build job's `go_version` output, run summary and draft notes show it, e.g. `go1.26.12`). Previously the Go version was not pinned or recorded.
-- [ ] The build job ran on a GitHub-hosted runner (`ubuntu-24.04`, fresh VM, no caches), not on a self-hosted runner.
+- [ ] The build job ran on the self-hosted `nos` runner with this run's fresh caches (the "Record Go version" step passed: Go root, `GOPATH`, `GOCACHE` and `GOMODCACHE` under `RUNNER_TEMP/nos-release`), and no pull-request job ran on `nos` at the same time (previously: GitHub-hosted runner, fresh VM).
 - [ ] Check in the build log and the artifact that GoReleaser produced these files (previously: checked in a local `dist/`):
   - `nebula_0.9.0-beta.1_linux_amd64.tar.gz` and `nebula_0.9.0-beta.1_linux_arm64.tar.gz`: the six binaries (`nebula`, `nebula-server`, `nebula-executor`, `nebula-discovery`, `nebula-pve-collector`, `nebula-netdev-collector`) plus the allowlisted `deploy/` files;
   - `nebula-operation-station_0.9.0-beta.1_amd64.deb` and `..._arm64.deb`;
