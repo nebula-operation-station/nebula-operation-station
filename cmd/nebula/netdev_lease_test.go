@@ -261,12 +261,23 @@ func TestNetdevLeaseApprovedAfterTypedYesIsListedWithExpiry(t *testing.T) {
 			if len(g) != 1 {
 				t.Fatalf("grants = %d, want 1", len(g))
 			}
-			if got := time.Duration(g[0].GetExpiryUnix()-g[0].GetCreatedUnix()) * time.Second; got != tc.life {
-				t.Fatalf("lifetime = %s, want %s", got, tc.life)
-			}
 			doc, err := decodeReadGrantDoc(g[0].GetCanonicalGrant())
 			if err != nil {
 				t.Fatal(err)
+			}
+			// The lifetime is the signed document's created-to-expiry. The
+			// listing's created time is when the typed yes stored the grant,
+			// which can fall into a later second than the build on a slow
+			// runner, so it bounds the document's times instead of defining
+			// the lifetime.
+			if got := time.Duration(doc.ExpiryUnix-doc.CreatedUnix) * time.Second; got != tc.life {
+				t.Fatalf("lifetime = %s, want %s", got, tc.life)
+			}
+			if g[0].GetExpiryUnix() != doc.ExpiryUnix {
+				t.Fatalf("listed expiry %d, document expiry %d", g[0].GetExpiryUnix(), doc.ExpiryUnix)
+			}
+			if c := g[0].GetCreatedUnix(); c < doc.CreatedUnix || c >= doc.ExpiryUnix {
+				t.Fatalf("listed created %d outside the document's %d to %d", c, doc.CreatedUnix, doc.ExpiryUnix)
 			}
 			if len(doc.NetDeviceTargets) != 1 || doc.NetDeviceTargets[0].DeviceID != leaseTestFirewall ||
 				strings.Join(doc.NetDeviceTargets[0].Reads, ",") != "panos_zones" || doc.NetDeviceTargets[0].TrustPin != leaseTestFirewallPin ||
