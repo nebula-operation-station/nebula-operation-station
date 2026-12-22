@@ -303,6 +303,10 @@ dockers:
     dockerfile: deploy/container/Dockerfile
     image_templates:
       - "ghcr.io/nebula-operation-station/nebula:{{ .Version }}"
+    # Pull the base image fresh: the release build runs on a persistent
+    # self-hosted runner whose docker image cache other jobs can reach.
+    build_flag_templates:
+      - "--pull"
     skip_push: true
 
 checksum:
