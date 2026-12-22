@@ -27,9 +27,9 @@ import (
 // by root, an unsafe path, or a file the install flavour needs missing.
 var ErrPackage = errors.New("stage: invalid release package")
 
-// ErrMissingFlavour is an install flavour whose build output is not in
-// the dist directory. Every expected flavour must be present; none is
-// left out silently.
+// ErrMissingFlavour is an install flavour or published package whose
+// build output is not in the dist directory. Every expected flavour and
+// package must be present; none is left out silently.
 var ErrMissingFlavour = errors.New("stage: install flavour missing from dist")
 
 // Package reading limits.
@@ -106,14 +106,42 @@ func expectedFlavours(version string) []flavourSource {
 	}
 }
 
-// checkFlavoursPresent reports every expected flavour whose dist file is
-// missing or not a regular file, all in one error.
-func checkFlavoursPresent(dist *os.Root, flavours []flavourSource) error {
+// agentPackages are the agents goreleaser packages as their own .deb
+// (nfpms nebula-vuln-agent and nebula-ops-agent in .goreleaser.yaml),
+// for amd64 and arm64.
+var agentPackages = []string{"nebula-vuln-agent", "nebula-ops-agent"}
+
+// publishedPackages lists the release payloads that are not install
+// flavours: the agent .debs. They are published and signed like every
+// payload, but they do not install Nebula itself, so installed-files.json
+// does not cover them and they are not unpacked into installed/.
+func publishedPackages(version string) []string {
+	var files []string
+	for _, pkg := range agentPackages {
+		for _, arch := range []string{"amd64", "arm64"} {
+			files = append(files, pkg+"_"+version+"_"+arch+".deb")
+		}
+	}
+	return files
+}
+
+// checkFlavoursPresent reports every expected flavour and published
+// package whose dist file is missing or not a regular file, all in one
+// error.
+func checkFlavoursPresent(dist *os.Root, flavours []flavourSource, packages []string) error {
 	var missing []string
+	present := func(name string) bool {
+		fi, err := dist.Lstat(name)
+		return err == nil && fi.Mode().IsRegular()
+	}
 	for _, f := range flavours {
-		fi, err := dist.Lstat(f.file)
-		if err != nil || !fi.Mode().IsRegular() {
+		if !present(f.file) {
 			missing = append(missing, f.name+" ("+f.file+")")
+		}
+	}
+	for _, p := range packages {
+		if !present(p) {
+			missing = append(missing, "package ("+p+")")
 		}
 	}
 	if len(missing) > 0 {

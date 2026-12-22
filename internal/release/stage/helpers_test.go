@@ -164,7 +164,20 @@ func newDist(t testing.TB) *dist {
 		d.files[fmt.Sprintf("nebula_%s_linux_%s.tar.gz", testVersion, arch)] = gz(t, tarBytes(t, tarballData(arch)))
 	}
 	d.files[fmt.Sprintf("nebula_%s_container_linux_amd64.tar", testVersion)] = tarBytes(t, containerData())
+	for _, name := range publishedPackages(testVersion) {
+		d.files[name] = agentDebBytes(t, name)
+	}
 	return d
+}
+
+// agentDebBytes is a published agent .deb; staging copies it unread.
+func agentDebBytes(t testing.TB, name string) []byte {
+	t.Helper()
+	return arBytes([]arMember{
+		{"debian-binary", []byte("2.0\n")},
+		{"control.tar.gz", gz(t, tarBytes(t, []tf{reg("./control", 0o644, "Package: "+name+"\n")}))},
+		{"data.tar.gz", gz(t, tarBytes(t, []tf{dir("./"), reg("./usr/bin/agent", 0o755, name)}))},
+	})
 }
 
 // write writes the dist with a goreleaser checksum file over the
