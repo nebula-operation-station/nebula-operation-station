@@ -5,8 +5,9 @@
 // directory and the repository's module tree:
 //
 //	payloads/                          every attachment to publish:
-//	                                   archives, .deb packages, the
-//	                                   goreleaser checksum file,
+//	                                   archives, .deb packages (Nebula
+//	                                   and the agents), the goreleaser
+//	                                   checksum file,
 //	                                   builtins.tar, installed-files.json
 //	module-bytes/<name>/<version>.tar  the exact nested module tars
 //	installed/<flavour>/...            the installed file trees the list
@@ -114,12 +115,13 @@ func Run(ctx context.Context, o Options) (Result, error) {
 // stageAll writes the staging into out.
 func stageAll(ctx context.Context, o Options, out *os.Root) (Result, error) {
 	flavours := expectedFlavours(o.Version)
+	packages := publishedPackages(o.Version)
 	dist, err := os.OpenRoot(o.Dist)
 	if err != nil {
 		return Result{}, fmt.Errorf("open dist %s: %w", o.Dist, err)
 	}
 	defer dist.Close()
-	if err := checkFlavoursPresent(dist, flavours); err != nil {
+	if err := checkFlavoursPresent(dist, flavours, packages); err != nil {
 		return Result{}, err
 	}
 	if fi, err := dist.Lstat(checksumsName(o.Version)); err != nil || !fi.Mode().IsRegular() {
@@ -174,7 +176,7 @@ func stageAll(ctx context.Context, o Options, out *os.Root) (Result, error) {
 		return Result{}, err
 	}
 
-	if err := copyPublished(ctx, dist, out, o.Version, flavours); err != nil {
+	if err := copyPublished(ctx, dist, out, o.Version, flavours, packages); err != nil {
 		return Result{}, err
 	}
 	if res.Payloads, err = payloadList(out); err != nil {
@@ -200,6 +202,7 @@ func checkVersion(v string) error {
 	for _, f := range expectedFlavours(v) {
 		names = append(names, f.file)
 	}
+	names = append(names, publishedPackages(v)...)
 	for _, n := range names {
 		if !artifactNameRe.MatchString(n) {
 			return fmt.Errorf("%w: %q makes the artifact name %q invalid", ErrVersion, v, n)
@@ -281,23 +284,28 @@ func installedFiles(version, dir string, flavours []flavourSource) ([]byte, erro
 	return raw, nil
 }
 
-// copyPublished copies the published flavour files and the checksum file
-// into payloads/ and checks that the checksum file lists exactly those
-// files with the hashes of the copied bytes.
-func copyPublished(ctx context.Context, dist, out *os.Root, version string, flavours []flavourSource) error {
+// copyPublished copies the published flavour files, the published
+// packages and the checksum file into payloads/ and checks that the
+// checksum file lists exactly those files with the hashes of the copied
+// bytes.
+func copyPublished(ctx context.Context, dist, out *os.Root, version string, flavours []flavourSource, packages []string) error {
 	listed, err := readChecksums(dist, checksumsName(version))
 	if err != nil {
 		return err
 	}
-	copied := map[string]string{}
+	var publish []string
 	for _, f := range flavours {
-		if !f.publish {
-			continue
+		if f.publish {
+			publish = append(publish, f.file)
 		}
+	}
+	publish = append(publish, packages...)
+	copied := map[string]string{}
+	for _, name := range publish {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		a, err := copyPayload(dist, out, f.file)
+		a, err := copyPayload(dist, out, name)
 		if err != nil {
 			return err
 		}

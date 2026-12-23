@@ -28,8 +28,9 @@ Flow: tag → workflow → artifact checked offline, hashes recomputed → `make
 - [ ] Record the workflow run URL, the GoReleaser version (`GORELEASER_VERSION` in the workflow, also in the build log) and the Go version (`GO_VERSION` in the workflow, pinned exactly; the build job's `go_version` output, run summary and draft notes show it, e.g. `go1.26.12`). Previously the Go version was not pinned or recorded.
 - [ ] The build job ran on the self-hosted `nos` runner with this run's fresh caches (the "Record Go version" step passed: Go root, `GOPATH`, `GOCACHE` and `GOMODCACHE` under `RUNNER_TEMP/nos-release`), and no pull-request job ran on `nos` at the same time (previously: GitHub-hosted runner, fresh VM).
 - [ ] Check in the build log and the artifact that GoReleaser produced these files (previously: checked in a local `dist/`):
-  - `nebula_0.9.0-beta.1_linux_amd64.tar.gz` and `nebula_0.9.0-beta.1_linux_arm64.tar.gz`: the six binaries (`nebula`, `nebula-server`, `nebula-executor`, `nebula-discovery`, `nebula-pve-collector`, `nebula-netdev-collector`) plus the allowlisted `deploy/` files;
+  - `nebula_0.9.0-beta.1_linux_amd64.tar.gz` and `nebula_0.9.0-beta.1_linux_arm64.tar.gz`: the six binaries (`nebula`, `nebula-server`, `nebula-executor`, `nebula-discovery`, `nebula-pve-collector`, `nebula-netdev-collector`), the two agents `nebula-vuln-agent` and `nebula-ops-agent` (archives has no `ids`, so it carries every build; `install.sh --vuln-agent` and `--ops-agent` install them), plus the allowlisted `deploy/` files;
   - `nebula-operation-station_0.9.0-beta.1_amd64.deb` and `..._arm64.deb`;
+  - the agent packages `nebula-vuln-agent_0.9.0-beta.1_amd64.deb`, `nebula-vuln-agent_0.9.0-beta.1_arm64.deb`, `nebula-ops-agent_0.9.0-beta.1_amd64.deb` and `nebula-ops-agent_0.9.0-beta.1_arm64.deb` (published payloads, not install flavours, so not in `installed-files.json`; previously `nebula-release-stage` rejected them and the release run of 22.12.2026 failed at `make release-stage`);
   - `nebula_0.9.0-beta.1_checksums.txt` (a convenience file; it establishes no trust);
   - the local image `ghcr.io/nebula-operation-station/nebula:0.9.0-beta.1` (amd64 only; not a file, not pushed).
 - [x] Release workflow: done (previously **OPEN**: "`.github/workflows/ci.yml` has no release job and runs no GoReleaser; the build runs on a maintainer machine. The GoReleaser version is not pinned in the repository"). `.github/workflows/release.yml` builds on the tag with a pinned GoReleaser. Reproducible builds are ADR 0015 IG-11 and still not done.
@@ -41,7 +42,7 @@ Flow: tag → workflow → artifact checked offline, hashes recomputed → `make
 
 Follow "Build and review the release manifest" in `release-signing.md`. The staging is the workflow artifact `nebula-release-staging-0.9.0-beta.1` (previously: assembled by hand on the build machine); download it before it expires after 30 days.
 
-- [ ] `payloads/`: exactly the files to publish: both tarballs, both `.deb`, the checksums file if it is published, `builtins.tar` and `installed-files.json`. Nothing else: no manifest, no signature, no rotation documents.
+- [ ] `payloads/`: exactly the files to publish: both tarballs, both `nebula-operation-station` `.deb`, the four agent `.deb` (previously not listed here), the checksums file, `builtins.tar` and `installed-files.json`. Nothing else: no manifest, no signature, no rotation documents.
 - [ ] `module-bytes/<name>/<version>.tar`: the exact nested module tars from the reviewed `builtins.tar`, extracted with the strict validator, never with plain `tar -xf`.
 - [ ] `installed/<flavour>/`: the staged trees for the offline recheck of `installed-files.json`.
 - [ ] Copy the staging to removable media; on the disconnected station recompute every SHA-256 independently and compare with the workflow's build log and the draft's assets (the artifact's `SHA256SUMS` is a transfer check, not a trust anchor). Keep the staging read-only from here on.

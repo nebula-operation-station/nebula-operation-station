@@ -76,6 +76,10 @@ jobs:
           base="$RUNNER_TEMP/nos-release"
           rm -rf "$base"
           mkdir -p "$base/gopath" "$base/gocache" "$base/gomodcache" "$base/toolcache" "$base/npm" "$base/xdg"
+          # The runner hands actions its own RUNNER_TOOL_CACHE and ignores
+          # the value below for them, so the nos runners set the same path
+          # in their .env (docs/admin/release-signing.md). "Record Go
+          # version" fails if Go comes from anywhere else.
           {
             echo "GOPATH=$base/gopath"
             echo "GOCACHE=$base/gocache"
@@ -234,7 +238,15 @@ jobs:
         env:
           VERSION: ${{ steps.tag.outputs.version }}
         run: |
-          rm -rf "$RUNNER_TEMP/nos-release"
+          base="$RUNNER_TEMP/nos-release"
+          if [ -d "$base" ]; then
+            # Go writes the module cache read-only; make it removable.
+            chmod -R u+w "$base"
+            # toolcache stays: the post steps of setup-go, setup-node and
+            # buf-action run after this step and still need their tools.
+            # The runner empties RUNNER_TEMP before its next job.
+            find "$base" -mindepth 1 -maxdepth 1 ! -name toolcache -exec rm -rf {} +
+          fi
           if [ -n "${VERSION:-}" ]; then
             docker image rm "ghcr.io/nebula-operation-station/nebula:$VERSION" >/dev/null 2>&1 || true
           fi

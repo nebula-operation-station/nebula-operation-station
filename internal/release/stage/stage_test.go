@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/nebula-operation-station/nebula-operation-station/internal/release"
 )
 
@@ -74,6 +76,10 @@ func TestStageLayoutMatchesSigningProcedure(t *testing.T) {
 		"installed-files.json",
 		"nebula-operation-station_0.1.0_amd64.deb",
 		"nebula-operation-station_0.1.0_arm64.deb",
+		"nebula-ops-agent_0.1.0_amd64.deb",
+		"nebula-ops-agent_0.1.0_arm64.deb",
+		"nebula-vuln-agent_0.1.0_amd64.deb",
+		"nebula-vuln-agent_0.1.0_arm64.deb",
 		"nebula_0.1.0_checksums.txt",
 		"nebula_0.1.0_linux_amd64.tar.gz",
 		"nebula_0.1.0_linux_arm64.tar.gz",
@@ -269,6 +275,83 @@ func TestStageReportsEveryMissingFlavour(t *testing.T) {
 	}
 }
 
+func TestStageReportsEveryMissingPackage(t *testing.T) {
+	for _, name := range publishedPackages(testVersion) {
+		t.Run(name, func(t *testing.T) {
+			ds := newDist(t)
+			delete(ds.files, name)
+			out := filepath.Join(t.TempDir(), "out")
+			_, err := run(t, ds.write(t), out)
+			if !errors.Is(err, ErrMissingFlavour) || !strings.Contains(err.Error(), name) {
+				t.Fatalf("err = %v, want ErrMissingFlavour naming %s", err, name)
+			}
+			if got := dirNames(t, out); len(got) != 0 {
+				t.Errorf("out holds %v after the error", got)
+			}
+		})
+	}
+}
+
+// TestPublishedFilesMatchGoreleaser keeps the staged payloads in step
+// with .goreleaser.yaml: every package (nfpms) and archive goreleaser
+// builds, and so lists in its checksum file, is a published flavour or a
+// published package, and every published file is built. A package added
+// to .goreleaser.yaml without staging it fails here, not in the first
+// release run on a tag.
+func TestPublishedFilesMatchGoreleaser(t *testing.T) {
+	raw, err := os.ReadFile("../../../.goreleaser.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg struct {
+		ProjectName string `yaml:"project_name"`
+		Archives    []struct {
+			ID           string `yaml:"id"`
+			NameTemplate string `yaml:"name_template"`
+		} `yaml:"archives"`
+		NFPMs []struct {
+			ID               string   `yaml:"id"`
+			FileNameTemplate string   `yaml:"file_name_template"`
+			Formats          []string `yaml:"formats"`
+		} `yaml:"nfpms"`
+	}
+	if err := yaml.Unmarshal(raw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	expand := func(tmpl, arch string) string {
+		r := strings.NewReplacer("{{ .ProjectName }}", cfg.ProjectName, "{{ .Version }}", testVersion, "{{ .Os }}", "linux", "{{ .Arch }}", arch)
+		s := r.Replace(tmpl)
+		if strings.Contains(s, "{{") {
+			t.Fatalf("template %q has fields this test does not know; extend it", tmpl)
+		}
+		return s
+	}
+	var built []string
+	for _, arch := range []string{"amd64", "arm64"} {
+		for _, a := range cfg.Archives {
+			built = append(built, expand(a.NameTemplate, arch)+".tar.gz")
+		}
+		for _, n := range cfg.NFPMs {
+			if !slices.Equal(n.Formats, []string{"deb"}) {
+				t.Fatalf("nfpms %s builds %v; staging knows only deb", n.ID, n.Formats)
+			}
+			built = append(built, expand(n.FileNameTemplate, arch)+".deb")
+		}
+	}
+	var published []string
+	for _, f := range expectedFlavours(testVersion) {
+		if f.publish {
+			published = append(published, f.file)
+		}
+	}
+	published = append(published, publishedPackages(testVersion)...)
+	sort.Strings(built)
+	sort.Strings(published)
+	if !slices.Equal(built, published) {
+		t.Fatalf("goreleaser builds %v, staging publishes %v", built, published)
+	}
+}
+
 func TestStageRejectsFlavourThatIsNotARegularFile(t *testing.T) {
 	ds := newDist(t)
 	delete(ds.files, "nebula-operation-station_0.1.0_arm64.deb")
@@ -434,10 +517,30 @@ func TestStageRejectsBadPackages(t *testing.T) {
 		},
 		"checksum lists unpublished": func(t *testing.T, ds *dist) {
 			var b strings.Builder
-			for _, name := range []string{amd, "nebula-operation-station_0.1.0_arm64.deb", tgz, "nebula_0.1.0_linux_arm64.tar.gz"} {
+			names := append([]string{amd, "nebula-operation-station_0.1.0_arm64.deb", tgz, "nebula_0.1.0_linux_arm64.tar.gz"}, publishedPackages(testVersion)...)
+			for _, name := range names {
 				fmt.Fprintf(&b, "%s  %s\n", hexSum(ds.files[name]), name)
 			}
 			fmt.Fprintf(&b, "%s  nebula_0.1.0_sbom.json\n", hexSum(nil))
+			ds.files[checksumsName(testVersion)] = []byte(b.String())
+		},
+		"checksum omits package": func(t *testing.T, ds *dist) {
+			var b strings.Builder
+			for _, name := range []string{amd, "nebula-operation-station_0.1.0_arm64.deb", tgz, "nebula_0.1.0_linux_arm64.tar.gz", "nebula-vuln-agent_0.1.0_amd64.deb"} {
+				fmt.Fprintf(&b, "%s  %s\n", hexSum(ds.files[name]), name)
+			}
+			ds.files[checksumsName(testVersion)] = []byte(b.String())
+		},
+		"checksum package mismatch": func(t *testing.T, ds *dist) {
+			ds.files["nebula-ops-agent_0.1.0_arm64.deb"] = append(ds.files["nebula-ops-agent_0.1.0_arm64.deb"], 'x')
+			var b strings.Builder
+			for _, name := range append([]string{amd, "nebula-operation-station_0.1.0_arm64.deb", tgz, "nebula_0.1.0_linux_arm64.tar.gz"}, publishedPackages(testVersion)...) {
+				sum := hexSum(ds.files[name])
+				if name == "nebula-ops-agent_0.1.0_arm64.deb" {
+					sum = hexSum(nil)
+				}
+				fmt.Fprintf(&b, "%s  %s\n", sum, name)
+			}
 			ds.files[checksumsName(testVersion)] = []byte(b.String())
 		},
 		"checksum malformed": func(t *testing.T, ds *dist) {
