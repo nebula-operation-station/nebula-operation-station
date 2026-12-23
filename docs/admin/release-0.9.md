@@ -40,12 +40,12 @@ Flow: tag → workflow → artifact checked offline, hashes recomputed → `make
 
 ## 4. Staging for the offline station
 
-Follow "Build and review the release manifest" in `release-signing.md`. The staging is the workflow artifact `nebula-release-staging-0.9.0-beta.1` (previously: assembled by hand on the build machine); download it before it expires after 30 days.
+Follow "Build and review the release manifest" in `release-signing.md`. The staging is the workflow artifact `nebula-release-staging-0.9.0-beta.1`, holding one file `nebula-release-staging-0.9.0-beta.1.tar` (previously: assembled by hand on the build machine; on 23.12.2026 the tree itself, which `upload-artifact` refused); download it before it expires after 30 days.
 
 - [ ] `payloads/`: exactly the files to publish: both tarballs, both `nebula-operation-station` `.deb`, the four agent `.deb` (previously not listed here), the checksums file, `builtins.tar` and `installed-files.json`. Nothing else: no manifest, no signature, no rotation documents.
 - [ ] `module-bytes/<name>/<version>.tar`: the exact nested module tars from the reviewed `builtins.tar`, extracted with the strict validator, never with plain `tar -xf`.
 - [ ] `installed/<flavour>/`: the staged trees for the offline recheck of `installed-files.json`.
-- [ ] Copy the staging to removable media; on the disconnected station recompute every SHA-256 independently and compare with the workflow's build log and the draft's assets (the artifact's `SHA256SUMS` is a transfer check, not a trust anchor). Keep the staging read-only from here on.
+- [ ] Compare the SHA-256 of `nebula-release-staging-0.9.0-beta.1.tar` with the build log (step "Pack the staging") and the run summary. Copy the tar to removable media and extract it on the disconnected station with `tar -xpf` (keeps modes for the `installed-files.json` recheck); recompute every SHA-256 independently and compare with the workflow's build log and the draft's assets (the artifact's `SHA256SUMS` is a transfer check, not a trust anchor). Keep the staging read-only from here on.
 
 ## 5. Manifest
 

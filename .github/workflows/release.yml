@@ -4,8 +4,9 @@
 # (docs/admin/release-signing.md, docs/admin/release-0.9.md).
 #
 # On a version tag this workflow runs `make check`, builds the staging with
-# `make release-stage`, keeps it as a workflow artifact and attaches the
-# files from payloads/ to the tag's GitHub release as a DRAFT. It never
+# `make release-stage`, keeps it as a workflow artifact (one tar of
+# staging/) and attaches the files from payloads/ to the tag's GitHub
+# release as a DRAFT. It never
 # signs, never writes a manifest, never touches a key and never publishes:
 # a maintainer checks the artifact offline, signs with the YubiKey,
 # attaches release-manifest.json and its .sig to the draft and publishes by
@@ -226,10 +227,28 @@ jobs:
           make release-stage VERSION="$VERSION" RELEASE_STAGE=staging
           (cd staging && sha256sum --strict -c SHA256SUMS)
 
+      # upload-artifact rejects ':' in paths (installed/deb:amd64/...) and
+      # zips without file modes or symlinks, which the offline recheck of
+      # installed-files.json needs. So the artifact is one tar of staging/:
+      # GNU format, names sorted, owner 0:0, modes and symlinks kept.
+      - name: Pack the staging
+        id: pack
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          rm -rf staging-artifact
+          mkdir staging-artifact
+          tarball="staging-artifact/nebula-release-staging-$VERSION.tar"
+          tar --sort=name --format=gnu --numeric-owner --owner=0 --group=0 -cf "$tarball" staging
+          sum=$(sha256sum "$tarball" | cut -d' ' -f1)
+          echo "staging tar: $sum  ${tarball##*/}"
+          echo "Staging tar \`${tarball##*/}\`: SHA-256 \`$sum\`" >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: nebula-release-staging-${{ steps.tag.outputs.version }}
-          path: staging/
+          path: staging-artifact/nebula-release-staging-${{ steps.tag.outputs.version }}.tar
           retention-days: 30
           if-no-files-found: error
 
@@ -278,7 +297,13 @@ jobs:
 
           work=$(mktemp -d)
           gh run download "$RUN_ID" --repo "$REPO" \
-            --name "nebula-release-staging-$VERSION" --dir "$work/staging"
+            --name "nebula-release-staging-$VERSION" --dir "$work/artifact"
+          tarball="$work/artifact/nebula-release-staging-$VERSION.tar"
+          [ "$(find "$work/artifact" -mindepth 1 | wc -l)" -eq 1 ] && [ -f "$tarball" ] \
+            || fail "artifact is not exactly nebula-release-staging-$VERSION.tar"
+          # Only the checksum file and payloads/ are needed here; their
+          # names hold no ':' and GNU tar refuses absolute and '..' names.
+          tar -xf "$tarball" -C "$work" staging/SHA256SUMS staging/payloads
           cd "$work/staging"
 
           # Transfer check, and payloads/ must be exactly the SHA256SUMS set.
