@@ -3420,6 +3420,19 @@ their passphrase. It never holds the passphrases, decrypted keys,
 plaintext secrets or the event key. Each database is copied consistently
 and checked, and the archive is read back after writing.
 
+The databases are streamed through the disk, not held in memory. One
+database may have up to 8 GiB, a whole backup up to 16 GiB. While it runs,
+`/var/tmp` needs free space for a copy of both databases,
+`/var/lib/nebula/executor` for a copy of the executor's, and the target for
+the archive. A restore needs the size of both databases once in `/var/tmp`
+and once in `/var/lib/nebula`; the previous data is kept as well.
+
+The upgrade from 0.9.0-beta.1 or older is a special case: the pre-upgrade
+backup asks the executor that is still running, and that one sends at most
+48 MiB. If your `executor.db` is larger, the backup stops with "executor.db
+is too large"; take a snapshot of the machine and upgrade with
+`NEBULA_SKIP_BACKUP=1`. Every later upgrade makes its backup itself.
+
 Copy the archives off the machine, for example with
 `restic backup ~/nebula-backups`. `--no-encrypt` writes an unencrypted
 archive (you type `unencrypted` to confirm): it has no integrity

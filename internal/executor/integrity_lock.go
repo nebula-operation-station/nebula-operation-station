@@ -421,6 +421,7 @@ var integrityLockedMethods = map[string]bool{
 	pb.ExecutorService_CommitRootRotation_FullMethodName:              false,
 	pb.ExecutorService_ListEvents_FullMethodName:                      false,
 	pb.ExecutorService_BackupExecutor_FullMethodName:                  false,
+	pb.ExecutorService_BackupExecutorStream_FullMethodName:            false,
 	pb.ExecutorService_ProbePVERemote_FullMethodName:                  false,
 	pb.ExecutorService_AddPVERemote_FullMethodName:                    false,
 	pb.ExecutorService_RotatePVEToken_FullMethodName:                  false,

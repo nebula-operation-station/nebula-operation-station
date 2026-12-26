@@ -853,6 +853,13 @@ func (c *Client) BackupExecutor(ctx context.Context, in *pb.BackupExecutorReques
 	return resp, mapCallError(ctx, err)
 }
 
+// BackupExecutorStream is admin-only like BackupExecutor. The stream lives
+// as long as ctx: a large backup may take longer than the default timeout.
+func (c *Client) BackupExecutorStream(ctx context.Context, in *pb.BackupExecutorStreamRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[pb.BackupExecutorStreamResponse], error) {
+	stream, err := c.rpc.BackupExecutorStream(ctx, in, opts...)
+	return stream, mapCallError(ctx, err)
+}
+
 // CreateEnrollOffer creates a one-step enrollment offer (ADR 0013 D1).
 func (c *Client) CreateEnrollOffer(ctx context.Context, in *pb.CreateEnrollOfferRequest, opts ...grpc.CallOption) (*pb.CreateEnrollOfferResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, c.defaultTimeout)

@@ -99,6 +99,30 @@ func mkdirTracked(dir string, mode os.FileMode) (string, error) {
 	return top, nil
 }
 
+// writeNew writes src to the new file path with mode and syncs it. If
+// written is not nil, path is appended to it as soon as the file exists.
+func writeNew(path string, src File, mode os.FileMode, written *[]string) error {
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	if err != nil {
+		return err
+	}
+	if written != nil {
+		*written = append(*written, path) // ours from here on
+	}
+	if err := src.copyTo(f); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Chmod(path, mode)
+}
+
 // Restore puts a checked backup in place: it checks the schemas, stages
 // and checks both databases, stops the services, moves the current data
 // directories aside (they are kept), writes the backup's data with the
@@ -132,9 +156,10 @@ func Restore(m Manifest, files []File, l Layout, sys System, latest map[string]i
 		return rep, err
 	}
 	defer os.RemoveAll(stage)
+	staged := func(p string) string { return filepath.Join(stage, strings.ReplaceAll(p, "/", "_")) }
 	for p, want := range map[string]string{ServerDB: "server", ExecutorDB: "executor"} {
-		dst := filepath.Join(stage, strings.ReplaceAll(p, "/", "_"))
-		if err := os.WriteFile(dst, byPath[p].Data, 0o600); err != nil {
+		dst := staged(p)
+		if err := writeNew(dst, byPath[p], 0o600, nil); err != nil {
 			return rep, err
 		}
 		v, err := CheckSQLite(dst)
@@ -257,26 +282,16 @@ func Restore(m Manifest, files []File, l Layout, sys System, latest map[string]i
 	}
 	// put writes a new file. If written is not nil, the path is appended to it
 	// as soon as the file exists, so a later failure can remove it.
-	put := func(path string, b []byte, mode os.FileMode, user string, written *[]string) error {
-		f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-		if err != nil {
+	put := func(path string, src File, mode os.FileMode, user string, written *[]string) error {
+		if err := writeNew(path, src, mode, written); err != nil {
 			return err
 		}
-		if written != nil {
-			*written = append(*written, path) // ours from here on
-		}
-		if _, err := f.Write(b); err != nil {
-			f.Close()
-			return err
-		}
-		if err := f.Sync(); err != nil {
-			f.Close()
-			return err
-		}
-		if err := f.Close(); err != nil {
-			return err
-		}
-		if err := os.Chmod(path, mode); err != nil {
+		return sys.Chown(path, user)
+	}
+	// place moves a checked database from the stage into its new directory
+	// (same filesystem), so a large one is not copied again.
+	place := func(p, path, user string) error {
+		if err := os.Rename(staged(p), path); err != nil {
 			return err
 		}
 		return sys.Chown(path, user)
@@ -291,10 +306,10 @@ func Restore(m Manifest, files []File, l Layout, sys System, latest map[string]i
 		return refuse(err)
 	}
 	// Data files need no tracking: they are inside directories in created.
-	if err := put(filepath.Join(l.ServerDir(), "server.db"), byPath[ServerDB].Data, 0o600, "nebula-server", nil); err != nil {
+	if err := place(ServerDB, filepath.Join(l.ServerDir(), "server.db"), "nebula-server"); err != nil {
 		return refuse(err)
 	}
-	if err := put(filepath.Join(l.ExecutorDir(), "executor.db"), byPath[ExecutorDB].Data, 0o600, "nebula-executor", nil); err != nil {
+	if err := place(ExecutorDB, filepath.Join(l.ExecutorDir(), "executor.db"), "nebula-executor"); err != nil {
 		return refuse(err)
 	}
 	for _, f := range files {
@@ -304,7 +319,7 @@ func Restore(m Manifest, files []File, l Layout, sys System, latest map[string]i
 			if strings.HasSuffix(f.Path, ".pub") {
 				mode = 0o644
 			}
-			if err := put(filepath.Join(l.ExecutorDir(), "keys", filepath.Base(f.Path)), f.Data, mode, "nebula-executor", nil); err != nil {
+			if err := put(filepath.Join(l.ExecutorDir(), "keys", filepath.Base(f.Path)), f, mode, "nebula-executor", nil); err != nil {
 				return refuse(err)
 			}
 		case strings.HasPrefix(f.Path, "server/config/") || strings.HasPrefix(f.Path, "server/systemd/"):
@@ -318,7 +333,7 @@ func Restore(m Manifest, files []File, l Layout, sys System, latest map[string]i
 			}
 			name := strings.ReplaceAll(strings.TrimPrefix(strings.TrimPrefix(f.Path, "server/config/"), "server/systemd/"), "/", "_")
 			p := filepath.Join(dir, name)
-			if err := put(p, f.Data, 0o640, "root", &cfgFiles); err != nil {
+			if err := put(p, f, 0o640, "root", &cfgFiles); err != nil {
 				return refuse(err)
 			}
 			rep.Config = append(rep.Config, p)
