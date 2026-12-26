@@ -1841,12 +1841,26 @@ silently; they stay visible here.
    an API key for that user. Do not reuse the read key of the device
    registration: Nebula keeps the two keys apart and uses the log key for
    nothing else.
-2. Store the log key in the executor for the device. **Not available in
-   this build:** there is no command yet that stores or rotates the log key
-   (follow-up of NS-12). Until it exists every log read fails closed with
-   "log credential unavailable", and the collector retries with backoff.
-3. Give the device's read lease the two log reads
-   (`panos_log_traffic_hourly`, `panos_log_threat_hourly`).
+2. Store the log key in the executor, as admin and with the vault unlocked:
+
+   ```sh
+   nebula netdev log-credential set <device-id>
+   ```
+
+   The key is asked without echo; `--secret-fd N` reads it from an open
+   file or pipe instead. The executor refuses the device's read key here.
+   `nebula netdev list` then shows `log v1`. Replace the key later with
+   `nebula netdev log-credential rotate <device-id>`. Without a log key
+   every log read fails closed with "log credential unavailable", and the
+   collector retries with backoff.
+3. Storing or replacing the log key ends every read lease of the device.
+   Propose a new one that names the two log reads next to the reads you
+   already use:
+
+   ```sh
+   nebula netdev lease <device-id> --days 30 \
+     --reads <your reads>,panos_log_traffic_hourly,panos_log_threat_hourly
+   ```
 4. Turn the log reads on in the collector with a drop-in, then restart it:
 
    ```sh

@@ -134,6 +134,28 @@ func (f *netdevFake) RotateNetDeviceCredential(ctx context.Context, in *pb.Rotat
 	return &pb.RotateNetDeviceCredentialResponse{Device: &pb.NetDeviceInfo{DeviceId: f.id(in.DeviceId), CredentialVersion: in.ExpectedCredentialVersion + 1}}, nil
 }
 
+func (f *netdevFake) SetNetDeviceLogCredential(ctx context.Context, in *pb.SetNetDeviceLogCredentialRequest, _ ...grpc.CallOption) (*pb.SetNetDeviceLogCredentialResponse, error) {
+	if err := f.expired(ctx, "SetLogCredential"); err != nil {
+		return nil, err
+	}
+	f.keepSecret(in.Secret)
+	logged := proto.Clone(in).(*pb.SetNetDeviceLogCredentialRequest)
+	logged.Secret = nil
+	f.record("SetLogCredential", logged)
+	return &pb.SetNetDeviceLogCredentialResponse{Device: &pb.NetDeviceInfo{DeviceId: f.id(in.DeviceId), LogCredentialVersion: 1}}, nil
+}
+
+func (f *netdevFake) RotateNetDeviceLogCredential(ctx context.Context, in *pb.RotateNetDeviceLogCredentialRequest, _ ...grpc.CallOption) (*pb.RotateNetDeviceLogCredentialResponse, error) {
+	if err := f.expired(ctx, "RotateLogCredential"); err != nil {
+		return nil, err
+	}
+	f.keepSecret(in.Secret)
+	logged := proto.Clone(in).(*pb.RotateNetDeviceLogCredentialRequest)
+	logged.Secret = nil
+	f.record("RotateLogCredential", logged)
+	return &pb.RotateNetDeviceLogCredentialResponse{Device: &pb.NetDeviceInfo{DeviceId: f.id(in.DeviceId), LogCredentialVersion: in.ExpectedLogCredentialVersion + 1}}, nil
+}
+
 func (f *netdevFake) ListNetDevices(ctx context.Context, in *pb.ListNetDevicesRequest, _ ...grpc.CallOption) (*pb.ListNetDevicesResponse, error) {
 	if err := f.expired(ctx, "List"); err != nil {
 		return nil, err
@@ -411,6 +433,8 @@ func TestNetdevCredentialRefusedWhenStdinIsNotTerminal(t *testing.T) {
 	}{
 		{[]string{"credential", "set", "fw-1"}, errNetdevNoTerminal},
 		{[]string{"credential", "rotate", "fw-1"}, errNetdevNoTerminal},
+		{[]string{"log-credential", "set", "fw-1"}, errNetdevNoTerminal},
+		{[]string{"log-credential", "rotate", "fw-1"}, errNetdevNoTerminal},
 		// add also needs the typed "yes", which only a terminal gives.
 		{[]string{"add", "fw-1", "--family", "panos", "--endpoint", "fw.example"}, errNetdevConfirmNoTerminal},
 	} {
@@ -614,6 +638,56 @@ func TestNetdevProbeEscapesDeviceOutput(t *testing.T) {
 	}
 	if !strings.Contains(out, "tls expires  2030-01-01T00:00:00Z") {
 		t.Fatalf("expiry: %s", out)
+	}
+}
+
+// The log key goes to its own calls, bound to its own version, and shows
+// up nowhere else.
+func TestNetdevLogCredential(t *testing.T) {
+	h := newNetdevHarness(t, "", true)
+	err := netdevCmd([]string{"log-credential", "set", "fw-1"}, h.env)
+	if err != nil {
+		t.Fatalf("set: %v", err)
+	}
+	if got := strings.Join(h.fake.calls(), ","); got != "Dial,Ask,SetLogCredential" {
+		t.Fatalf("calls = %s", got)
+	}
+	if !strings.Contains(h.out.String(), "log key stored, version 1") || !strings.Contains(h.out.String(), "nebula netdev lease") {
+		t.Fatalf("output: %s", h.out.String())
+	}
+	h.assertNoSecret(t, err)
+
+	h = newNetdevHarness(t, "", false)
+	h.fds[5] = &netdevFakeFD{r: strings.NewReader(netdevTestSecret + "\n")}
+	h.fake.devices = []*pb.NetDeviceInfo{{DeviceId: "fw-1", Family: "panos", CredentialVersion: 4, LogCredentialVersion: 2}}
+	if err = netdevCmd([]string{"log-credential", "rotate", "fw-1", "--secret-fd", "5"}, h.env); err != nil {
+		t.Fatalf("rotate: %v", err)
+	}
+	if got := strings.Join(h.fake.calls(), ","); got != "OpenFD,Dial,List,RotateLogCredential" {
+		t.Fatalf("calls = %s", got)
+	}
+	if !strings.Contains(h.fake.log[3], "expected_log_credential_version:2") || !strings.Contains(h.out.String(), "from version 2 to 3") {
+		t.Fatalf("rotate did not bind the log key's version: %s\n%s", h.fake.log[3], h.out.String())
+	}
+	h.assertNoSecret(t, err)
+
+	// Without a log key there is nothing to rotate; the key is not asked for.
+	h = newNetdevHarness(t, "", true)
+	h.fake.devices = []*pb.NetDeviceInfo{{DeviceId: "fw-1", Family: "panos", CredentialVersion: 4}}
+	err = netdevCmd([]string{"log-credential", "rotate", "fw-1"}, h.env)
+	if err == nil || !strings.Contains(err.Error(), "log-credential set") || strings.Join(h.fake.calls(), ",") != "Dial,List" {
+		t.Fatalf("rotate without a log key: %v, calls %v", err, h.fake.calls())
+	}
+	for _, args := range [][]string{{"log-credential"}, {"log-credential", "show", "fw-1"}, {"log-credential", "set"}, {"log-credential", "set", "fw-1", "key-on-argv"}, {"log-credential", "set", "fw-1", "--username", "x"}} {
+		h = newNetdevHarness(t, "", true)
+		if err := netdevCmd(args, h.env); err == nil || len(h.fake.log) != 0 {
+			t.Errorf("%v: %v, calls %v", args, err, h.fake.log)
+		}
+	}
+	h = newNetdevHarness(t, "", true)
+	h.fake.devices = []*pb.NetDeviceInfo{{DeviceId: "fw-1", Family: "panos", CredentialVersion: 3, LogCredentialVersion: 2}}
+	if err := netdevCmd([]string{"list"}, h.env); err != nil || !strings.Contains(h.out.String(), "v3, log v2") {
+		t.Fatalf("list: %v\n%s", err, h.out.String())
 	}
 }
 

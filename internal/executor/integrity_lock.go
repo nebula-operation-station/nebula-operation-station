@@ -449,6 +449,8 @@ var integrityLockedMethods = map[string]bool{
 	pb.ExecutorService_RegisterNetDevice_FullMethodName:               false,
 	pb.ExecutorService_SetNetDeviceCredential_FullMethodName:          false,
 	pb.ExecutorService_RotateNetDeviceCredential_FullMethodName:       false,
+	pb.ExecutorService_SetNetDeviceLogCredential_FullMethodName:       false,
+	pb.ExecutorService_RotateNetDeviceLogCredential_FullMethodName:    false,
 	pb.ExecutorService_ProposeNetDeviceRepin_FullMethodName:           false,
 	pb.ExecutorService_CommitNetDeviceRepin_FullMethodName:            false,
 	pb.ExecutorService_BlockNetDevice_FullMethodName:                  false,

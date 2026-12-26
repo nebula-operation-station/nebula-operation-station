@@ -447,6 +447,10 @@ func checkServerName(name string) error {
 	return nil
 }
 
+// CheckKey reports whether key can be used as an API key. The error wraps
+// ErrInvalidKey and never contains any part of the key.
+func CheckKey(key string) error { return checkKey(key) }
+
 // checkKey refuses keys that cannot be sent as a header value. The error
 // never contains the key or any part of it.
 func checkKey(key string) error {

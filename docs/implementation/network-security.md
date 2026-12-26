@@ -153,9 +153,15 @@ vault entry `netdev-<scope>-lc`, envelope purpose `l`). Named budgets:
 Open (outside the ticket's paths, follow-up needed before the collector
 schedules the reads, NS-13):
 
-- **Setting the log key.** No admin RPC or CLI stores or rotates the log
-  key yet (`internal/executor/netdev_admin.go`, `cmd/nebula/`); until one
-  exists every log read fails closed with "log credential unavailable".
+- **Setting the log key**: done (previously open: no RPC or CLI).
+  `nebula netdev log-credential set|rotate` calls the admin-only
+  `SetNetDeviceLogCredential` / `RotateNetDeviceLogCredential`
+  (`internal/executor/netdev_admin.go`), which share the block, commit,
+  revoke and unblock steps of the read credential. They are separate RPCs
+  so that an older executor refuses them instead of storing the log key as
+  the read credential. A key for another family and the device's own read
+  key are refused. Without a log key every log read fails closed with "log
+  credential unavailable".
 - **Lease binding of the log key version** (spec 07 v31-07-01): done
   (previously open: the target bound only the read key's version). A
   target naming a log read binds `permit.NetDeviceTarget.LogCredentialVersion`
