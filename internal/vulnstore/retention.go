@@ -19,6 +19,8 @@ type PruneResult struct {
 	ClearedAssessment int
 	DeletedRuns       int
 	DeletedHistory    int
+	// DeletedReported: reported keys of ended runs.
+	DeletedReported int
 }
 
 // Prune applies the D6 retention (Q3): fixed findings are deleted 365 days
@@ -30,6 +32,11 @@ type PruneResult struct {
 // completing are finished (ResumeCompleting) and runs past their time
 // limit are aborted first; a run that fails to finish does not stop the
 // retention, its error is returned with the result.
+//
+// The keys a run reported (vuln_run_reported, one row per finding and run)
+// only tell its own complete which findings it omitted. They are deleted as
+// soon as the run has ended, not with the run record: kept for 90 days they
+// were most of the database.
 //
 // Prune is the periodic sweep, one call for all of it. The store does not
 // call it by itself and has no timer; cmd/nebula-server calls it every 15
@@ -58,8 +65,55 @@ func (s *Store) Prune(ctx context.Context) (PruneResult, error) {
 		return res, errors.Join(err, rerr)
 	}
 	res.AbortedRuns = n
-	res, err = s.prune(ctx, res)
+	if res, err = s.prune(ctx, res); err != nil {
+		return res, errors.Join(err, rerr)
+	}
+	res.DeletedReported, err = s.pruneReported(ctx)
 	return res, errors.Join(err, rerr)
+}
+
+// pruneReported deletes the reported keys of every run that is not running
+// (a completing run is still running). Each run has its own transaction, so
+// a large backlog does not block other writers for long and a context that
+// ends keeps what is done.
+func (s *Store) pruneReported(ctx context.Context) (int, error) {
+	ids, err := stringColumn(ctx, s.db, `SELECT id FROM vuln_runs AS r WHERE state <> 'running'
+		AND EXISTS (SELECT 1 FROM vuln_run_reported WHERE run_id = r.id) ORDER BY run_seq`)
+	if err != nil {
+		return 0, fmt.Errorf("vulnstore: prune reported keys: %w", err)
+	}
+	total := 0
+	for _, id := range ids {
+		n, err := s.deleteReported(ctx, id)
+		if err != nil {
+			return total, fmt.Errorf("vulnstore: prune reported keys: %w", err)
+		}
+		total += n
+	}
+	return total, nil
+}
+
+func (s *Store) deleteReported(ctx context.Context, runID string) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.writeTx(ctx)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	r, err := tx.ExecContext(ctx, `DELETE FROM vuln_run_reported WHERE run_id = ?
+		AND EXISTS (SELECT 1 FROM vuln_runs WHERE id = ? AND state <> 'running')`, runID, runID)
+	if err != nil {
+		return 0, err
+	}
+	n, err := r.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit: %w", err)
+	}
+	return int(n), nil
 }
 
 // prune applies the retention steps of Prune in one write transaction.
