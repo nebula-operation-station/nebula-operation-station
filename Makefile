@@ -15,6 +15,15 @@ STATICCHECK_VERSION ?= v0.8.1
 # Override without editing: make test SERVER_TEST_TIMEOUT=120m
 # (SLOW_TEST_PKGS was SERVER_TEST_PKGS, which held only cmd/nebula-server.)
 SERVER_TEST_TIMEOUT ?= 90m
+# Race detector for our code and its dependencies, except modernc.org/sqlite/lib:
+# that is SQLite's C code translated to Go by a machine, and instrumenting it
+# took about 80 % of the time of every database test (internal/serverdb,
+# 2026-12-27: 58 s, without it 13 s). Races in Go code around the database,
+# the driver included, are still reported.
+RACE_FLAGS := -race -gcflags='modernc.org/sqlite/lib=-race=false'
+# One of TEST_SHARDS parts of the race tests, for CI on several machines.
+TEST_SHARD  ?= 1
+TEST_SHARDS ?= 1
 SLOW_TEST_PKGS      := ./cmd/nebula-server/... ./internal/executions/...
 VERSION       ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 COMMIT        ?= $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)
@@ -22,7 +31,7 @@ LDFLAGS       := -s -w \
   -X github.com/nebula-operation-station/nebula-operation-station/internal/version.Version=$(VERSION) \
   -X github.com/nebula-operation-station/nebula-operation-station/internal/version.Commit=$(COMMIT)
 
-.PHONY: all build test test-deploy test-privileged test-integration test-browser lint fmt fmt-check generate generate-check vuln fuzz check hooks clean release-stage
+.PHONY: all build test test-writers test-shard test-shard-check test-deploy test-privileged test-integration test-browser lint fmt fmt-check generate generate-check vuln fuzz check hooks clean release-stage
 
 all: check build
 
@@ -47,9 +56,21 @@ test:
 	$(foreach p,$(SLOW_TEST_PKGS),$(if $(shell $(GO) list $(p) 2>/dev/null),,$(error test: go list $(p) found no packages)))
 	$(if $(filter-out $(TEST_ALL_PKGS),$(TEST_SLOW_PKGS)),$(error test: slow packages outside ./...: $(filter-out $(TEST_ALL_PKGS),$(TEST_SLOW_PKGS))))
 	$(if $(TEST_OTHER_PKGS),,$(error test: go list ./... found no other packages))
-	$(GO) test -race -timeout 40m $(TEST_OTHER_PKGS)
-	$(GO) test -race -timeout $(SERVER_TEST_TIMEOUT) $(TEST_SLOW_PKGS)
+	$(GO) test $(RACE_FLAGS) -timeout 40m $(TEST_OTHER_PKGS)
+	$(GO) test $(RACE_FLAGS) -timeout $(SERVER_TEST_TIMEOUT) $(TEST_SLOW_PKGS)
+	$(MAKE) test-writers
+
+test-writers:
 	$(GO) test -count=1 -timeout 20m -run 'TestCompleteDropsSupersededHolds|TestConcurrentWriter' ./internal/vulnstore/
+
+# CI runs the race tests of `make test` as TEST_SHARDS parallel jobs;
+# test-shard-check proves that together they hold every package once.
+test-shard:
+	@pkgs=$$(GO='$(GO)' scripts/test-shard.sh $(TEST_SHARD) $(TEST_SHARDS)) || exit 1; \
+	set -x; $(GO) test $(RACE_FLAGS) -timeout 40m $$pkgs
+
+test-shard-check:
+	@GO='$(GO)' scripts/test-shard.sh --check $(TEST_SHARDS)
 
 # Deployment policy tests for the systemd units and nftables files, the
 # install script's unit list (deploy/install_test.sh), and for the shared
