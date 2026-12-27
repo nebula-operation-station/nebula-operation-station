@@ -224,6 +224,14 @@ func runServer(ctx context.Context, args []string, stderr io.Writer, vh vulnHook
 	// Audit lines are also kept in server.db for the History page (M10-1).
 	audit := auditlog.New(db, cfg.AuditHashChain)
 	log = slog.New(auditlog.NewHandler(log.Handler(), audit))
+	// Give space that retention freed back to the disk, before anything
+	// else uses the database. A failure (for example too little free space
+	// for the copy) leaves the database as it was.
+	if freed, err := serverdb.Compact(context.Background(), db); err != nil {
+		log.Warn("server database: not compacted", "error", err)
+	} else if freed > 0 {
+		log.Info("server database compacted", "freed_bytes", freed)
+	}
 	// Notification log (ADR 0016 D10): every sent or failed notification, and
 	// every integrity message held by the hourly limit, is recorded here, from
 	// a write that runs beside the send. Vulnerability digest holds are

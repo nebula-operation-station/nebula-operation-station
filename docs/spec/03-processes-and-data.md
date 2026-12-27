@@ -75,6 +75,7 @@ The server and collector cannot read the executor database or key files. The exe
 | `fixed` findings | 365 days after closing | Q3 |
 | Finding history entries | 365 days | Implementation choice (`internal/vulnstore` Prune applies the `fixed` retention) |
 | Run records | 90 days after the run ended | Q3 |
+| Finding keys a run reported (`vuln_run_reported`) | Until the first sweep after the run ended (previously: with the run record) | Implementation choice: only the run's own completion reads them |
 | Assessment text of closed findings | 90 days | Q3 |
 | Crown-jewel history | Kept, never pruned (only admins write it; at most `jewels.MaxJewels` = 50 current jewels, and a history read returns at most `jewels.MaxHistory` = 200 rows) | Implementation choice (`internal/attackpath/jewels`) |
 
