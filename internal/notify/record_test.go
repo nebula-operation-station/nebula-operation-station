@@ -192,10 +192,11 @@ func TestRecorderErrorDoesNotChangeDelivery(t *testing.T) {
 	}
 }
 
-// TestHostKeyMismatchIsSentWithRecorder: a host key mismatch is still sent
-// once when a recorder is set. Its kind has no code in the log's closed sets,
-// so nothing is appended (see TestKindsWithoutLogCodeAreSentNotRecorded); the
-// send is unaffected.
+// TestHostKeyMismatchIsSentWithRecorder: a host key mismatch is sent once and
+// recorded once when a recorder is set. (Previously the test wanted no
+// record: its kind had no log code then. It kept passing after the kind got
+// one, because the record is written off the send path, usually only after
+// the check.)
 func TestHostKeyMismatchIsSentWithRecorder(t *testing.T) {
 	rec := newFakeRecorder()
 	sender := &stubSender{name: "ntfy"}
@@ -207,8 +208,12 @@ func TestHostKeyMismatchIsSentWithRecorder(t *testing.T) {
 	if sender.count() != 1 {
 		t.Fatalf("sender called %d times, want 1", sender.count())
 	}
-	if n := len(rec.got()); n != 0 {
-		t.Fatalf("recorded %d entries for an unloggable kind, want 0", n)
+	if err := n.FlushRecords(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	recs := rec.got()
+	if len(recs) != 1 || recs[0].Kind != notifylog.KindHostKeyMismatch || recs[0].Outcome != notifylog.OutcomeSent {
+		t.Fatalf("recorded %+v, want one sent host key mismatch", recs)
 	}
 }
 
@@ -221,6 +226,9 @@ func TestSkippedProvidersAreNotRecorded(t *testing.T) {
 	n := NewWithSenders(quiet(), nil, sender)
 	n.SetRecorder(rec)
 	n.NotifyProviders(context.Background(), mismatch, func(string) bool { return true })
+	if err := n.FlushRecords(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	if sender.count() != 0 || len(rec.got()) != 0 {
 		t.Fatalf("sent %d, recorded %d; want 0 and 0", sender.count(), len(rec.got()))
 	}

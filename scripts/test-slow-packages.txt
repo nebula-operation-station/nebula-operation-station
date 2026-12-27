@@ -1,0 +1,33 @@
+# Slowest test packages first (scripts/test-shard.sh), in the order measured
+# on GitHub's runners on 2026-12-27. Only the order matters: it balances the
+# CI machines, every other package is tested too.
+test/security
+cmd/nebula-server
+internal/web/ui
+internal/executions
+internal/vulnstore
+internal/executor
+internal/pveinventory
+internal/executions/actions
+internal/web/api
+internal/netdevinventory
+internal/vulninventory
+internal/panapi
+internal/attackpath
+internal/executordb
+internal/vulnfeed
+internal/netdevcollect
+internal/trafficstore
+internal/serverdb
+cmd/nebula-executor
+cmd/nebula
+internal/notify
+internal/executorclient
+internal/integritystore
+internal/pvecollect
+internal/vulnagent/run
+internal/notifylog
+internal/helpsearch
+internal/keyring
+internal/trafficingest
+internal/fimstore
