@@ -494,6 +494,11 @@ var ndReviewedIOSymbols = map[string]string{
 	"internal/rpc/executorv1: grpc.ClientStreamingServer": "generated server-stream interface type",
 	"internal/rpc/executorv1: grpc.ServerStream":          "generated handler parameter type",
 	"internal/rpc/executorv1: grpc.GenericServerStream":   "generated wrapper around an existing server stream",
+	// Reviewed 2026-12-27 for BackupExecutorStream: the server-streaming
+	// counterparts of the types above. Both are interfaces around a stream
+	// the caller already has; neither opens a connection.
+	"internal/rpc/executorv1: grpc.ServerStreamingClient": "generated server-stream interface type",
+	"internal/rpc/executorv1: grpc.ServerStreamingServer": "generated server-stream interface type",
 	// Reviewed in nd21gh: release bundle and installed-file checks open
 	// local files through an os.Root, and parse and verify release root
 	// keys and SSHSIG signatures offline.
