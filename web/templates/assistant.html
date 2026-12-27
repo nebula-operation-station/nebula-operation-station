@@ -35,7 +35,7 @@
     <option value="de">Deutsch</option>
   </select>
   <label class="choice"><input type="checkbox" id="assistant-help-facts" name="facts"> Inventardaten einbeziehen / include inventory facts</label>
-  <button type="submit">Ask / Fragen</button>
+  <button type="submit" class="button">Ask / Fragen</button>
 </form>
 <div id="assistant-answer" aria-live="polite"></div>
 <script src="/static/assistant.js"></script>
@@ -47,7 +47,7 @@
     hx-get="/assistant/help" hx-target="#assistant-panel" hx-swap="outerHTML" hx-push-url="false">
     <label for="assistant-help-q">Search the handbook</label>
     <input id="assistant-help-q" type="search" name="q" maxlength="100" value="{{.Query}}">
-    <button type="submit">Search</button>
+    <button type="submit" class="button button--secondary button--small">Search</button>
   </form>
   {{if .Invalid}}
   <p class="form-error">The search text is too long or not valid UTF-8.</p>
@@ -113,7 +113,7 @@
     <label for="assistant-question">Ask the ops agent (plain text, no web addresses)</label>
     <textarea id="assistant-question" name="question" maxlength="2048" required></textarea>
     {{if .Error}}<p class="form-error" role="alert">{{.Error}}</p>{{end}}
-    <button type="submit">Ask</button>
+    <button type="submit" class="button">Ask</button>
   </form>
   {{template "assistant_questions_list" .}}
 </section>

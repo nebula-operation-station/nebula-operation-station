@@ -341,6 +341,34 @@ func TestHelpPanelDisabledAssistantRendersOnlySearch(t *testing.T) {
 	}
 }
 
+// The real service, switched off as nebula-server builds it by default,
+// must render like a disabled assistant: its Enabled method hides the form.
+func TestHelpPanelDisabledServiceRendersOnlySearch(t *testing.T) {
+	svc, err := service.New(service.Config{Enabled: false})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, c := helpPanelServer(t, svc)
+	body := panelGet(t, h, c, "/assistant/panel")
+	if strings.Contains(body, "/assistant/help/ask") || !strings.Contains(body, "The help assistant is off") {
+		t.Fatalf("a switched-off service offers a question: %s", body)
+	}
+}
+
+// htmx must fetch with mode "cors": with its default "same-origin" Firefox
+// and Safari send "Origin: null" under Referrer-Policy no-referrer and every
+// htmx POST is refused (Chromium sends the real Origin either way).
+func TestLayoutSetsHTMXModeCORS(t *testing.T) {
+	h, c := helpPanelServer(t, nil)
+	r := httptest.NewRequest(http.MethodGet, "/assistant/panel", nil)
+	r.AddCookie(c)
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if !strings.Contains(w.Body.String(), `<meta name="htmx-config" content='{"mode":"cors"}'>`) {
+		t.Fatalf("status %d: the full page does not set the htmx fetch mode", w.Code)
+	}
+}
+
 // Without an assistant at all (nil) the panel is the same as a disabled one.
 func TestHelpPanelNilAssistantRendersOnlySearch(t *testing.T) {
 	h, c := helpPanelServer(t, nil)

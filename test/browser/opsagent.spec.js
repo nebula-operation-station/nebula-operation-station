@@ -214,6 +214,16 @@ async function checkHostileCard(page, where) {
     check(await status(page, base, '/assistant/panel') === 200 && JSON.stringify(await tabs(page)) === JSON.stringify(['Help', 'Ops']),
       'the full-page panel shows both tabs to an admin');
 
+    // An htmx POST must carry the real Origin (not "null"), or the origin
+    // check refuses every question.
+    await openOpsTab(page, base);
+    await page.fill('#assistant-question', 'Is a reboot due?');
+    const [asked] = await Promise.all([
+      page.waitForResponse((r) => r.request().method() === 'POST' && new URL(r.url()).pathname === '/assistant/ops/questions'),
+      page.click('#assistant-ask button[type="submit"]'),
+    ]);
+    check(asked.status() !== 403, 'a question sent with htmx passes the origin check: ' + asked.status());
+
     check(await (await page.request.get(base + '/__ops/admin?on=0')).text() === 'false', 'the user is no longer an admin');
     await page.goto(base + '/help');
     check(JSON.stringify(await tabs(page)) === JSON.stringify(['Help']), 'a non-admin sees only the Help tab');
