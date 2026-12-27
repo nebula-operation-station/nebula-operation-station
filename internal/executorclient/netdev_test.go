@@ -110,6 +110,12 @@ func TestNetDevRPCsForwardWithTimeoutAndMapErrors(t *testing.T) {
 	t.Run("RotateNetDeviceCredential", func(t *testing.T) {
 		checkNetDevRPC(t, "RotateNetDeviceCredential", (*Client).RotateNetDeviceCredential)
 	})
+	t.Run("SetNetDeviceLogCredential", func(t *testing.T) {
+		checkNetDevRPC(t, "SetNetDeviceLogCredential", (*Client).SetNetDeviceLogCredential)
+	})
+	t.Run("RotateNetDeviceLogCredential", func(t *testing.T) {
+		checkNetDevRPC(t, "RotateNetDeviceLogCredential", (*Client).RotateNetDeviceLogCredential)
+	})
 	t.Run("ProposeNetDeviceRepin", func(t *testing.T) {
 		checkNetDevRPC(t, "ProposeNetDeviceRepin", (*Client).ProposeNetDeviceRepin)
 	})

@@ -34,6 +34,8 @@ const netdevUsage = `usage: nebula netdev probe --family cbs|panos --endpoint <i
        nebula netdev add <device-id> --family cbs|panos --endpoint <ip-or-name> [--port N] [--label TEXT] [--username NAME] [--no-credential] [--secret-fd N]
        nebula netdev credential set <device-id> [--username NAME] [--secret-fd N]
        nebula netdev credential rotate <device-id> [--username NAME] [--secret-fd N]
+       nebula netdev log-credential set <device-id> [--secret-fd N]
+       nebula netdev log-credential rotate <device-id> [--secret-fd N]
        nebula netdev repin <device-id>
        nebula netdev block <device-id> --reason TEXT
        nebula netdev unblock <device-id>
@@ -64,6 +66,12 @@ accepted as an argument or from the environment. Alternatively pass
 --secret-fd N to read it once from an already open file descriptor N
 (3 or higher) that is a regular file or a pipe; anything else is refused
 before the executor is contacted. The descriptor is closed after reading.
+
+log-credential stores or replaces the separate API key of the read-only
+log role of a panos device; only the two log reads (panos_log_traffic_hourly,
+panos_log_threat_hourly) use it. It is entered like the read credential and
+must not be the same key. Storing or replacing it ends every lease of the
+device; propose a new one afterwards.
 
 lease proposes a read lease for exactly one device (the device id comes
 first) and the typed reads of its family, for example cbs_version or
@@ -240,6 +248,17 @@ func netdevCmd(args []string, env netdevEnv) error {
 			return netdevCredential(args[2:], env, false)
 		case "rotate":
 			return netdevCredential(args[2:], env, true)
+		}
+		return netdevUsageErr()
+	case "log-credential":
+		if len(args) < 2 {
+			return netdevUsageErr()
+		}
+		switch args[1] {
+		case "set":
+			return netdevLogCredential(args[2:], env, false)
+		case "rotate":
+			return netdevLogCredential(args[2:], env, true)
 		}
 		return netdevUsageErr()
 	case "repin":
@@ -656,6 +675,63 @@ func netdevCredential(args []string, env netdevEnv, rotate bool) error {
 	return nil
 }
 
+// netdevLogCredential implements `nebula netdev log-credential set|rotate`.
+func netdevLogCredential(args []string, env netdevEnv, rotate bool) error {
+	fs := flag.NewFlagSet("netdev log-credential", flag.ContinueOnError)
+	src := netdevSecretFlag(fs)
+	id, err := netdevParse(fs, args, true)
+	if err != nil {
+		return err
+	}
+	if err := src.check(env); err != nil {
+		return err
+	}
+	defer src.close()
+	c, done, err := env.dial()
+	if err != nil {
+		return err
+	}
+	defer done()
+	var expected int64
+	if rotate {
+		lctx, lcancel := env.rpcContext(netdevRegistryTimeout)
+		d, err := netdevFind(lctx, c, id)
+		lcancel()
+		if err != nil {
+			return err
+		}
+		if expected = d.GetLogCredentialVersion(); expected == 0 {
+			return fmt.Errorf("device %s has no log key; run nebula netdev log-credential set %s", id, id)
+		}
+	}
+	secret, err := src.read(env, "Log API key (not echoed): ")
+	if err != nil {
+		return err
+	}
+	defer clear(secret)
+	// The budget starts after the key was entered.
+	ctx, cancel := env.rpcContext(netdevDeviceTimeout)
+	defer cancel()
+	var d *pb.NetDeviceInfo
+	if rotate {
+		res, err := c.RotateNetDeviceLogCredential(ctx, &pb.RotateNetDeviceLogCredentialRequest{DeviceId: id, ExpectedLogCredentialVersion: expected, Secret: secret})
+		if err != nil {
+			return fmt.Errorf("rotate log key: %w", err)
+		}
+		d = res.GetDevice()
+		fmt.Fprintf(env.out, "device %s: log key rotated from version %d to %d\n", netdevSafe(d.GetDeviceId()), expected, d.GetLogCredentialVersion())
+	} else {
+		res, err := c.SetNetDeviceLogCredential(ctx, &pb.SetNetDeviceLogCredentialRequest{DeviceId: id, Secret: secret})
+		if err != nil {
+			return fmt.Errorf("set log key: %w", err)
+		}
+		d = res.GetDevice()
+		fmt.Fprintf(env.out, "device %s: log key stored, version %d\n", netdevSafe(d.GetDeviceId()), d.GetLogCredentialVersion())
+	}
+	fmt.Fprintln(env.out, "its read leases have ended; propose a new one with nebula netdev lease")
+	return nil
+}
+
 // netdevRepin implements `nebula netdev repin`: probe the stored
 // endpoint, show the old and the new fingerprint, typed "yes", propose,
 // approve the HIGH permit, commit.
@@ -832,6 +908,9 @@ func netdevList(args []string, env netdevEnv) error {
 			cred = "missing"
 		case d.GetCredentialVersion() > 0:
 			cred = "v" + strconv.FormatInt(d.GetCredentialVersion(), 10)
+		}
+		if v := d.GetLogCredentialVersion(); v > 0 {
+			cred += ", log v" + strconv.FormatInt(v, 10)
 		}
 		fmt.Fprintf(tw, "%s\t%s\t%s\t%s:%d\t%s %s (gen %d)\t%s\t%s\t%s\n",
 			s(d.GetDeviceId()), s(d.GetFamily()), s(d.GetLabel()), s(d.GetEndpointIp()), d.GetPort(),

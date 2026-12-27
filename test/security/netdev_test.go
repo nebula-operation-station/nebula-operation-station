@@ -1280,6 +1280,8 @@ var netdevMethods = []string{
 	pb.ExecutorService_RegisterNetDevice_FullMethodName,
 	pb.ExecutorService_SetNetDeviceCredential_FullMethodName,
 	pb.ExecutorService_RotateNetDeviceCredential_FullMethodName,
+	pb.ExecutorService_SetNetDeviceLogCredential_FullMethodName,
+	pb.ExecutorService_RotateNetDeviceLogCredential_FullMethodName,
 	pb.ExecutorService_ProposeNetDeviceRepin_FullMethodName,
 	pb.ExecutorService_CommitNetDeviceRepin_FullMethodName,
 	pb.ExecutorService_BlockNetDevice_FullMethodName,
@@ -1516,6 +1518,14 @@ func TestNetDevCompromisedServerCannotReachDevicesOrCredentials(t *testing.T) {
 		pb.ExecutorService_RotateNetDeviceCredential_FullMethodName: func() error {
 			_, err := e.client.RotateNetDeviceCredential(ctx, &pb.RotateNetDeviceCredentialRequest{DeviceId: ndDevice, ExpectedCredentialVersion: 1,
 				Username: "attacker", Secret: []byte(ndAttackerSecret)})
+			return err
+		},
+		pb.ExecutorService_SetNetDeviceLogCredential_FullMethodName: func() error {
+			_, err := e.client.SetNetDeviceLogCredential(ctx, &pb.SetNetDeviceLogCredentialRequest{DeviceId: ndDevice, Secret: []byte(ndAttackerSecret)})
+			return err
+		},
+		pb.ExecutorService_RotateNetDeviceLogCredential_FullMethodName: func() error {
+			_, err := e.client.RotateNetDeviceLogCredential(ctx, &pb.RotateNetDeviceLogCredentialRequest{DeviceId: ndDevice, ExpectedLogCredentialVersion: 1, Secret: []byte(ndAttackerSecret)})
 			return err
 		},
 		pb.ExecutorService_ProposeNetDeviceRepin_FullMethodName: func() error {

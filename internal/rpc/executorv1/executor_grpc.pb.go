@@ -160,6 +160,8 @@ const (
 	ExecutorService_RegisterNetDevice_FullMethodName               = "/nebula.executor.v1.ExecutorService/RegisterNetDevice"
 	ExecutorService_SetNetDeviceCredential_FullMethodName          = "/nebula.executor.v1.ExecutorService/SetNetDeviceCredential"
 	ExecutorService_RotateNetDeviceCredential_FullMethodName       = "/nebula.executor.v1.ExecutorService/RotateNetDeviceCredential"
+	ExecutorService_SetNetDeviceLogCredential_FullMethodName       = "/nebula.executor.v1.ExecutorService/SetNetDeviceLogCredential"
+	ExecutorService_RotateNetDeviceLogCredential_FullMethodName    = "/nebula.executor.v1.ExecutorService/RotateNetDeviceLogCredential"
 	ExecutorService_ProposeNetDeviceRepin_FullMethodName           = "/nebula.executor.v1.ExecutorService/ProposeNetDeviceRepin"
 	ExecutorService_CommitNetDeviceRepin_FullMethodName            = "/nebula.executor.v1.ExecutorService/CommitNetDeviceRepin"
 	ExecutorService_BlockNetDevice_FullMethodName                  = "/nebula.executor.v1.ExecutorService/BlockNetDevice"
@@ -731,6 +733,13 @@ type ExecutorServiceClient interface {
 	// Replaces the read credential after validating the new one against the
 	// pinned transport; revokes authority bound to the old version.
 	RotateNetDeviceCredential(ctx context.Context, in *RotateNetDeviceCredentialRequest, opts ...grpc.CallOption) (*RotateNetDeviceCredentialResponse, error)
+	// Stores the first separate log key of a PAN-OS device (ADR 0012 Q1),
+	// used by the two log reads only. A call of its own: an older executor
+	// refuses it instead of storing the key as the read credential.
+	SetNetDeviceLogCredential(ctx context.Context, in *SetNetDeviceLogCredentialRequest, opts ...grpc.CallOption) (*SetNetDeviceLogCredentialResponse, error)
+	// Replaces the log key at the expected version. Both calls revoke the
+	// device's leases, like a change of the read credential.
+	RotateNetDeviceLogCredential(ctx context.Context, in *RotateNetDeviceLogCredentialRequest, opts ...grpc.CallOption) (*RotateNetDeviceLogCredentialResponse, error)
 	// Re-pin (ADR 0010 D1: HIGH with user verification), the same
 	// propose/commit pair as ProposePVERepin/CommitPVERepin. Propose shows
 	// old and new fingerprints and returns a HIGH permit whose
@@ -2235,6 +2244,26 @@ func (c *executorServiceClient) RotateNetDeviceCredential(ctx context.Context, i
 	return out, nil
 }
 
+func (c *executorServiceClient) SetNetDeviceLogCredential(ctx context.Context, in *SetNetDeviceLogCredentialRequest, opts ...grpc.CallOption) (*SetNetDeviceLogCredentialResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetNetDeviceLogCredentialResponse)
+	err := c.cc.Invoke(ctx, ExecutorService_SetNetDeviceLogCredential_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *executorServiceClient) RotateNetDeviceLogCredential(ctx context.Context, in *RotateNetDeviceLogCredentialRequest, opts ...grpc.CallOption) (*RotateNetDeviceLogCredentialResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RotateNetDeviceLogCredentialResponse)
+	err := c.cc.Invoke(ctx, ExecutorService_RotateNetDeviceLogCredential_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *executorServiceClient) ProposeNetDeviceRepin(ctx context.Context, in *ProposeNetDeviceRepinRequest, opts ...grpc.CallOption) (*ProposeNetDeviceRepinResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ProposeNetDeviceRepinResponse)
@@ -2942,6 +2971,13 @@ type ExecutorServiceServer interface {
 	// Replaces the read credential after validating the new one against the
 	// pinned transport; revokes authority bound to the old version.
 	RotateNetDeviceCredential(context.Context, *RotateNetDeviceCredentialRequest) (*RotateNetDeviceCredentialResponse, error)
+	// Stores the first separate log key of a PAN-OS device (ADR 0012 Q1),
+	// used by the two log reads only. A call of its own: an older executor
+	// refuses it instead of storing the key as the read credential.
+	SetNetDeviceLogCredential(context.Context, *SetNetDeviceLogCredentialRequest) (*SetNetDeviceLogCredentialResponse, error)
+	// Replaces the log key at the expected version. Both calls revoke the
+	// device's leases, like a change of the read credential.
+	RotateNetDeviceLogCredential(context.Context, *RotateNetDeviceLogCredentialRequest) (*RotateNetDeviceLogCredentialResponse, error)
 	// Re-pin (ADR 0010 D1: HIGH with user verification), the same
 	// propose/commit pair as ProposePVERepin/CommitPVERepin. Propose shows
 	// old and new fingerprints and returns a HIGH permit whose
@@ -3463,6 +3499,12 @@ func (UnimplementedExecutorServiceServer) SetNetDeviceCredential(context.Context
 }
 func (UnimplementedExecutorServiceServer) RotateNetDeviceCredential(context.Context, *RotateNetDeviceCredentialRequest) (*RotateNetDeviceCredentialResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RotateNetDeviceCredential not implemented")
+}
+func (UnimplementedExecutorServiceServer) SetNetDeviceLogCredential(context.Context, *SetNetDeviceLogCredentialRequest) (*SetNetDeviceLogCredentialResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetNetDeviceLogCredential not implemented")
+}
+func (UnimplementedExecutorServiceServer) RotateNetDeviceLogCredential(context.Context, *RotateNetDeviceLogCredentialRequest) (*RotateNetDeviceLogCredentialResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RotateNetDeviceLogCredential not implemented")
 }
 func (UnimplementedExecutorServiceServer) ProposeNetDeviceRepin(context.Context, *ProposeNetDeviceRepinRequest) (*ProposeNetDeviceRepinResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ProposeNetDeviceRepin not implemented")
@@ -6025,6 +6067,42 @@ func _ExecutorService_RotateNetDeviceCredential_Handler(srv interface{}, ctx con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ExecutorService_SetNetDeviceLogCredential_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetNetDeviceLogCredentialRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorServiceServer).SetNetDeviceLogCredential(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorService_SetNetDeviceLogCredential_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorServiceServer).SetNetDeviceLogCredential(ctx, req.(*SetNetDeviceLogCredentialRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _ExecutorService_RotateNetDeviceLogCredential_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RotateNetDeviceLogCredentialRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(ExecutorServiceServer).RotateNetDeviceLogCredential(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: ExecutorService_RotateNetDeviceLogCredential_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(ExecutorServiceServer).RotateNetDeviceLogCredential(ctx, req.(*RotateNetDeviceLogCredentialRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _ExecutorService_ProposeNetDeviceRepin_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ProposeNetDeviceRepinRequest)
 	if err := dec(in); err != nil {
@@ -6842,6 +6920,14 @@ var ExecutorService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RotateNetDeviceCredential",
 			Handler:    _ExecutorService_RotateNetDeviceCredential_Handler,
+		},
+		{
+			MethodName: "SetNetDeviceLogCredential",
+			Handler:    _ExecutorService_SetNetDeviceLogCredential_Handler,
+		},
+		{
+			MethodName: "RotateNetDeviceLogCredential",
+			Handler:    _ExecutorService_RotateNetDeviceLogCredential_Handler,
 		},
 		{
 			MethodName: "ProposeNetDeviceRepin",

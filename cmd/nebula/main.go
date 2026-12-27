@@ -140,6 +140,8 @@ commands:
                       probe, type "yes" to register, then enter the read credential (no echo)
   netdev credential set|rotate <device-id> [--secret-fd N]
                       store or replace the read credential (terminal or --secret-fd; never an argument)
+  netdev log-credential set|rotate <device-id> [--secret-fd N]
+                      store or replace the separate PAN-OS log key (terminal or --secret-fd; never an argument)
   netdev repin|block|unblock|remove <device-id>
                       re-pin after a key change, block or unblock dials, remove the device
   netdev list         metadata only (never secrets)

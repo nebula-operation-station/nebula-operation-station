@@ -685,6 +685,13 @@ service ExecutorService {
   // Replaces the read credential after validating the new one against the
   // pinned transport; revokes authority bound to the old version.
   rpc RotateNetDeviceCredential(RotateNetDeviceCredentialRequest) returns (RotateNetDeviceCredentialResponse);
+  // Stores the first separate log key of a PAN-OS device (ADR 0012 Q1),
+  // used by the two log reads only. A call of its own: an older executor
+  // refuses it instead of storing the key as the read credential.
+  rpc SetNetDeviceLogCredential(SetNetDeviceLogCredentialRequest) returns (SetNetDeviceLogCredentialResponse);
+  // Replaces the log key at the expected version. Both calls revoke the
+  // device's leases, like a change of the read credential.
+  rpc RotateNetDeviceLogCredential(RotateNetDeviceLogCredentialRequest) returns (RotateNetDeviceLogCredentialResponse);
   // Re-pin (ADR 0010 D1: HIGH with user verification), the same
   // propose/commit pair as ProposePVERepin/CommitPVERepin. Propose shows
   // old and new fingerprints and returns a HIGH permit whose
@@ -4113,6 +4120,30 @@ message RotateNetDeviceCredentialRequest {
 }
 
 message RotateNetDeviceCredentialResponse {
+  NetDeviceInfo device = 1;
+}
+
+message SetNetDeviceLogCredentialRequest {
+  string device_id = 1;
+  // SECRET: the PAN-OS API key of the read-only log role; handled like
+  // SetNetDeviceCredentialRequest.secret.
+  bytes secret = 2 [debug_redact = true];
+}
+
+message SetNetDeviceLogCredentialResponse {
+  NetDeviceInfo device = 1;
+}
+
+message RotateNetDeviceLogCredentialRequest {
+  string device_id = 1;
+  // expected_log_credential_version is the version being replaced; a
+  // concurrent change is refused.
+  int64 expected_log_credential_version = 2;
+  // SECRET: see SetNetDeviceLogCredentialRequest.secret.
+  bytes secret = 3 [debug_redact = true];
+}
+
+message RotateNetDeviceLogCredentialResponse {
   NetDeviceInfo device = 1;
 }
 

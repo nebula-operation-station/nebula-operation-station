@@ -58,6 +58,8 @@ var netDevAdminMethods = []string{
 	pb.ExecutorService_RegisterNetDevice_FullMethodName,
 	pb.ExecutorService_SetNetDeviceCredential_FullMethodName,
 	pb.ExecutorService_RotateNetDeviceCredential_FullMethodName,
+	pb.ExecutorService_SetNetDeviceLogCredential_FullMethodName,
+	pb.ExecutorService_RotateNetDeviceLogCredential_FullMethodName,
 	pb.ExecutorService_ProposeNetDeviceRepin_FullMethodName,
 	pb.ExecutorService_CommitNetDeviceRepin_FullMethodName,
 	pb.ExecutorService_BlockNetDevice_FullMethodName,
@@ -127,6 +129,7 @@ func TestNetDevAdminWithoutStoreFailsClosed(t *testing.T) {
 	ctx := context.Background()
 	setSecret := []byte("s3cr3t-read-credential")
 	rotSecret := []byte("n3w-read-credential")
+	setLog, rotLog := []byte("s3cr3t-log-key"), []byte("n3w-read-log-key")
 	calls := map[string]func() (proto.Message, error){
 		"RegisterNetDevice": func() (proto.Message, error) {
 			return svc.RegisterNetDevice(ctx, &pb.RegisterNetDeviceRequest{DeviceId: "sw1", Confirm: "yes"})
@@ -136,6 +139,12 @@ func TestNetDevAdminWithoutStoreFailsClosed(t *testing.T) {
 		},
 		"RotateNetDeviceCredential": func() (proto.Message, error) {
 			return svc.RotateNetDeviceCredential(ctx, &pb.RotateNetDeviceCredentialRequest{DeviceId: "sw1", ExpectedCredentialVersion: 1, Secret: rotSecret})
+		},
+		"SetNetDeviceLogCredential": func() (proto.Message, error) {
+			return svc.SetNetDeviceLogCredential(ctx, &pb.SetNetDeviceLogCredentialRequest{DeviceId: "sw1", Secret: setLog})
+		},
+		"RotateNetDeviceLogCredential": func() (proto.Message, error) {
+			return svc.RotateNetDeviceLogCredential(ctx, &pb.RotateNetDeviceLogCredentialRequest{DeviceId: "sw1", ExpectedLogCredentialVersion: 1, Secret: rotLog})
 		},
 		"ProposeNetDeviceRepin": func() (proto.Message, error) {
 			return svc.ProposeNetDeviceRepin(ctx, &pb.ProposeNetDeviceRepinRequest{DeviceId: "sw1", OldPin: testNetDevPin, ConfirmedNewPin: testNetDevPin2})
@@ -167,7 +176,7 @@ func TestNetDevAdminWithoutStoreFailsClosed(t *testing.T) {
 			}
 		})
 	}
-	for name, buf := range map[string][]byte{"set": setSecret, "rotate": rotSecret} {
+	for name, buf := range map[string][]byte{"set": setSecret, "rotate": rotSecret, "set log": setLog, "rotate log": rotLog} {
 		if !bytes.Equal(buf, make([]byte, len(buf))) {
 			t.Errorf("%s: secret buffer not wiped", name)
 		}
@@ -559,8 +568,8 @@ func TestNetDevAdminProtoCarriesNoSecrets(t *testing.T) {
 			}
 		})
 	}
-	if secretFields != 2 {
-		t.Errorf("secret request fields = %d, want 2 (set and rotate)", secretFields)
+	if secretFields != 4 {
+		t.Errorf("secret request fields = %d, want 4 (set and rotate of the read credential and of the log key)", secretFields)
 	}
 }
 

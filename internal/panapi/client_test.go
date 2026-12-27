@@ -715,8 +715,13 @@ func TestOneRequestInFlight(t *testing.T) {
 }
 
 func TestRequestTimeout(t *testing.T) {
-	ts := newTestServer(t, nil, func(w http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done()
+	// The handler answers only after the client gave up. Waiting for the
+	// request context instead lets its empty reply race with the client's
+	// own deadline on a slow machine.
+	release := make(chan struct{})
+	defer close(release)
+	ts := newTestServer(t, nil, func(http.ResponseWriter, *http.Request) {
+		<-release
 	})
 	c := newTestClient(t, Options{Endpoint: ts.endpoint(t), Trust: ts.leafPin()})
 	c.requestTimeout = 100 * time.Millisecond

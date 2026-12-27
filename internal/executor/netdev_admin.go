@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -34,6 +35,7 @@ import (
 	"github.com/nebula-operation-station/nebula-operation-station/internal/canonical"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/executordb"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/netdevcontract"
+	"github.com/nebula-operation-station/nebula-operation-station/internal/panapi"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/permit"
 	pb "github.com/nebula-operation-station/nebula-operation-station/internal/rpc/executorv1"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/schedgrant"
@@ -124,6 +126,15 @@ var (
 	// ErrNetDevCredentialExists is returned when a read credential is
 	// already stored; it is replaced only by an explicit rotation.
 	ErrNetDevCredentialExists = errors.New("executor: the network device already has a read credential; rotate it")
+	// ErrNetDevLogCredentialExists is ErrNetDevCredentialExists for the log
+	// key.
+	ErrNetDevLogCredentialExists = fmt.Errorf("executor: the network device already has a log key: %w", ErrNetDevCredentialExists)
+	// ErrNetDevLogCredentialFamily is returned for a log key of a device
+	// that is not a PAN-OS firewall.
+	ErrNetDevLogCredentialFamily = errors.New("executor: only a PAN-OS device has a log key")
+	// ErrNetDevLogCredentialReused is returned when the log key is the
+	// device's read key: the two stay separate (ADR 0012 Q1).
+	ErrNetDevLogCredentialReused = errors.New("executor: the log key is the device's read key")
 	// ErrNetDevCredentialVersion is returned when the stored credential is
 	// not at the version the rotation names.
 	ErrNetDevCredentialVersion = errors.New("executor: the network device credential is not at the expected version")
@@ -699,6 +710,53 @@ type NetDevCredential struct {
 	// ExpectedVersion is the version a rotation replaces; 0 for a set.
 	ExpectedVersion int64
 	By              string
+	// log selects the separate log key instead of the read credential.
+	log bool
+}
+
+// SetLogCredential stores the first log key of a live PAN-OS device. It
+// follows SetCredential in every step, the revocation of all grants of the
+// device included. The key must differ from the read key.
+func (a *NetDevAdmin) SetLogCredential(ctx context.Context, in NetDevCredential) (executordb.NetDevice, int64, error) {
+	in.ExpectedVersion, in.log = 0, true
+	return a.putCredential(ctx, in, "log_credential_set")
+}
+
+// RotateLogCredential replaces the log key at exactly ExpectedVersion, as
+// RotateCredential does for the read credential.
+func (a *NetDevAdmin) RotateLogCredential(ctx context.Context, in NetDevCredential) (executordb.NetDevice, int64, error) {
+	if in.ExpectedVersion < 1 {
+		return executordb.NetDevice{}, 0, fmt.Errorf("%w: expected log credential version must be at least 1", ErrNetDevCredentialRequest)
+	}
+	in.log = true
+	return a.putCredential(ctx, in, "log_credential_rotated")
+}
+
+// checkLogKey refuses a log key for another family, one that PAN-OS could
+// not have issued, and the device's own read key.
+func (a *NetDevAdmin) checkLogKey(dev executordb.NetDevice, secret []byte) error {
+	if dev.Family != netdevcontract.FamilyPANOS {
+		return ErrNetDevLogCredentialFamily
+	}
+	if err := panapi.CheckKey(string(secret)); err != nil {
+		return fmt.Errorf("%w: %w", ErrNetDevCredentialRequest, err)
+	}
+	value, _, err := a.Vault.OpenVersion(netDevReadCredRef(dev))
+	defer clear(value)
+	if errors.Is(err, vault.ErrNotFound) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("compare with the read credential: %w", err)
+	}
+	_, read, err := decodeNetDevCredential(netDevPurposeRead, value)
+	if err != nil {
+		return err
+	}
+	if subtle.ConstantTimeCompare(read, secret) == 1 {
+		return ErrNetDevLogCredentialReused
+	}
+	return nil
 }
 
 // SetCredential stores the first read credential of a live device as
@@ -741,8 +799,14 @@ func (a *NetDevAdmin) putCredential(ctx context.Context, in NetDevCredential, ac
 	if err != nil {
 		return executordb.NetDevice{}, 0, err
 	}
-	ref := netDevReadCredRef(dev)
-	value := encodeNetDevCredential(netDevPurposeRead, in.Username, in.Secret)
+	ref, purpose, exists := netDevReadCredRef(dev), netDevPurposeRead, ErrNetDevCredentialExists
+	if in.log {
+		if err := a.checkLogKey(dev, in.Secret); err != nil {
+			return executordb.NetDevice{}, 0, err
+		}
+		ref, purpose, exists = netDevLogCredRef(dev), netDevPurposeLog, ErrNetDevLogCredentialExists
+	}
+	value := encodeNetDevCredential(purpose, in.Username, in.Secret)
 	defer clear(value)
 	want := in.ExpectedVersion + 1
 	// Held from before the block until the revocation and the unblock
@@ -764,7 +828,7 @@ func (a *NetDevAdmin) putCredential(ctx context.Context, in NetDevCredential, ac
 	version, err := a.Vault.PutWithCommit(ref, value, in.By, func(s executordb.VaultSecret) error {
 		switch {
 		case s.Version != want && in.ExpectedVersion == 0:
-			return ErrNetDevCredentialExists
+			return exists
 		case s.Version != want:
 			return ErrNetDevCredentialVersion
 		}
@@ -1391,6 +1455,12 @@ func (s *Service) netDevRPCError(method string, err error) error {
 		code, msg = codes.FailedPrecondition, "network device operation requires an unlocked vault"
 	case errors.Is(err, executordb.ErrNetDeviceNotFound), errors.Is(err, executordb.ErrNetDeviceTombstoned):
 		code, msg = codes.NotFound, "network device not found"
+	case errors.Is(err, ErrNetDevLogCredentialExists):
+		code, msg = codes.AlreadyExists, "network device already has a log key; rotate it"
+	case errors.Is(err, ErrNetDevLogCredentialFamily):
+		code, msg = codes.InvalidArgument, "only a PAN-OS device has a log key"
+	case errors.Is(err, ErrNetDevLogCredentialReused):
+		code, msg = codes.InvalidArgument, "the log key is the device's read key; create a separate key for the log role"
 	case errors.Is(err, ErrNetDevCredentialExists):
 		code, msg = codes.AlreadyExists, "network device already has a read credential; rotate it"
 	case errors.Is(err, executordb.ErrNetDeviceExists), errors.Is(err, ErrNetDeviceKeyExists):
@@ -1476,6 +1546,36 @@ func (s *Service) RotateNetDeviceCredential(ctx context.Context, in *pb.RotateNe
 		return nil, s.netDevRPCError("rotate credential", err)
 	}
 	return &pb.RotateNetDeviceCredentialResponse{Device: netDeviceInfo(d, v)}, nil
+}
+
+// SetNetDeviceLogCredential stores a PAN-OS device's first log key. The
+// secret buffer is wiped on return.
+func (s *Service) SetNetDeviceLogCredential(ctx context.Context, in *pb.SetNetDeviceLogCredentialRequest) (*pb.SetNetDeviceLogCredentialResponse, error) {
+	defer clear(in.GetSecret())
+	netDevAdminMu.Lock()
+	defer netDevAdminMu.Unlock()
+	a := s.netDevAdmin()
+	d, _, err := a.SetLogCredential(ctx, NetDevCredential{DeviceID: in.GetDeviceId(), Secret: in.GetSecret(), By: callerName(ctx)})
+	if err != nil {
+		return nil, s.netDevRPCError("set log credential", err)
+	}
+	return &pb.SetNetDeviceLogCredentialResponse{Device: s.netDevInfo(a, d)}, nil
+}
+
+// RotateNetDeviceLogCredential replaces a device's log key at the expected
+// version and revokes the device's grants. The secret buffer is wiped on
+// return.
+func (s *Service) RotateNetDeviceLogCredential(ctx context.Context, in *pb.RotateNetDeviceLogCredentialRequest) (*pb.RotateNetDeviceLogCredentialResponse, error) {
+	defer clear(in.GetSecret())
+	netDevAdminMu.Lock()
+	defer netDevAdminMu.Unlock()
+	a := s.netDevAdmin()
+	d, _, err := a.RotateLogCredential(ctx, NetDevCredential{DeviceID: in.GetDeviceId(), Secret: in.GetSecret(),
+		ExpectedVersion: in.GetExpectedLogCredentialVersion(), By: callerName(ctx)})
+	if err != nil {
+		return nil, s.netDevRPCError("rotate log credential", err)
+	}
+	return &pb.RotateNetDeviceLogCredentialResponse{Device: s.netDevInfo(a, d)}, nil
 }
 
 // ProposeNetDeviceRepin proposes a re-pin and returns a HIGH permit bound

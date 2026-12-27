@@ -179,16 +179,18 @@ func MethodRoles() map[string][]peercred.Role {
 		// one exception is ListNetDevices (metadata, no vault reference),
 		// which the netdev-collector may read like the pve-collector reads
 		// ListPVERemotes (ND-12).
-		pb.ExecutorService_ProbeNetDevice_FullMethodName:            {admin},
-		pb.ExecutorService_RegisterNetDevice_FullMethodName:         {admin},
-		pb.ExecutorService_SetNetDeviceCredential_FullMethodName:    {admin},
-		pb.ExecutorService_RotateNetDeviceCredential_FullMethodName: {admin},
-		pb.ExecutorService_ProposeNetDeviceRepin_FullMethodName:     {admin},
-		pb.ExecutorService_CommitNetDeviceRepin_FullMethodName:      {admin},
-		pb.ExecutorService_BlockNetDevice_FullMethodName:            {admin},
-		pb.ExecutorService_UnblockNetDevice_FullMethodName:          {admin},
-		pb.ExecutorService_RemoveNetDevice_FullMethodName:           {admin},
-		pb.ExecutorService_ListNetDevices_FullMethodName:            {admin, peercred.RoleNetDevCollector},
+		pb.ExecutorService_ProbeNetDevice_FullMethodName:               {admin},
+		pb.ExecutorService_RegisterNetDevice_FullMethodName:            {admin},
+		pb.ExecutorService_SetNetDeviceCredential_FullMethodName:       {admin},
+		pb.ExecutorService_RotateNetDeviceCredential_FullMethodName:    {admin},
+		pb.ExecutorService_SetNetDeviceLogCredential_FullMethodName:    {admin},
+		pb.ExecutorService_RotateNetDeviceLogCredential_FullMethodName: {admin},
+		pb.ExecutorService_ProposeNetDeviceRepin_FullMethodName:        {admin},
+		pb.ExecutorService_CommitNetDeviceRepin_FullMethodName:         {admin},
+		pb.ExecutorService_BlockNetDevice_FullMethodName:               {admin},
+		pb.ExecutorService_UnblockNetDevice_FullMethodName:             {admin},
+		pb.ExecutorService_RemoveNetDevice_FullMethodName:              {admin},
+		pb.ExecutorService_ListNetDevices_FullMethodName:               {admin, peercred.RoleNetDevCollector},
 		// Network device typed reads (ADR 0010 D4, ND-12): exactly like
 		// ReadPVE. The netdev-collector may call ONLY ReadNetDevice and
 		// ListNetDevices; admin may call both; the server calls neither

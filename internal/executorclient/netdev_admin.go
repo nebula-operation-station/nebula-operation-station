@@ -46,6 +46,22 @@ func (c *Client) RotateNetDeviceCredential(ctx context.Context, in *pb.RotateNet
 	return resp, mapCallError(ctx, err)
 }
 
+// SetNetDeviceLogCredential stores a device's log key (admin role).
+func (c *Client) SetNetDeviceLogCredential(ctx context.Context, in *pb.SetNetDeviceLogCredentialRequest, opts ...grpc.CallOption) (*pb.SetNetDeviceLogCredentialResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.defaultTimeout)
+	defer cancel()
+	resp, err := c.rpc.SetNetDeviceLogCredential(ctx, in, opts...)
+	return resp, mapCallError(ctx, err)
+}
+
+// RotateNetDeviceLogCredential replaces a device's log key (admin role).
+func (c *Client) RotateNetDeviceLogCredential(ctx context.Context, in *pb.RotateNetDeviceLogCredentialRequest, opts ...grpc.CallOption) (*pb.RotateNetDeviceLogCredentialResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.defaultTimeout)
+	defer cancel()
+	resp, err := c.rpc.RotateNetDeviceLogCredential(ctx, in, opts...)
+	return resp, mapCallError(ctx, err)
+}
+
 // ProposeNetDeviceRepin proposes a device re-pin and returns its HIGH
 // permit (admin role).
 func (c *Client) ProposeNetDeviceRepin(ctx context.Context, in *pb.ProposeNetDeviceRepinRequest, opts ...grpc.CallOption) (*pb.ProposeNetDeviceRepinResponse, error) {
