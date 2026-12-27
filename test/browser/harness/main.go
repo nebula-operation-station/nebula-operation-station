@@ -34,6 +34,8 @@ import (
 	"github.com/descope/virtualwebauthn"
 	"golang.org/x/crypto/ssh"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/nebula-operation-station/nebula-operation-station/internal/auditlog"
 	"github.com/nebula-operation-station/nebula-operation-station/internal/deployprofile"
@@ -111,6 +113,12 @@ func (d direct) Lock(ctx context.Context, in *pb.LockRequest, _ ...grpc.CallOpti
 func (d direct) BackupExecutor(ctx context.Context, in *pb.BackupExecutorRequest, _ ...grpc.CallOption) (*pb.BackupExecutorResponse, error) {
 	return d.s.BackupExecutor(ctx, in)
 }
+
+// BackupExecutorStream is a CLI call; the web server under test never makes it.
+func (d direct) BackupExecutorStream(context.Context, *pb.BackupExecutorStreamRequest, ...grpc.CallOption) (grpc.ServerStreamingClient[pb.BackupExecutorStreamResponse], error) {
+	return nil, status.Error(codes.Unimplemented, "not available in the browser harness")
+}
+
 func (d direct) ListEvents(ctx context.Context, in *pb.ListEventsRequest, _ ...grpc.CallOption) (*pb.ListEventsResponse, error) {
 	return d.s.ListEvents(ctx, in)
 }

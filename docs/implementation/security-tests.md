@@ -37,7 +37,7 @@ before a release.
 | 8 | (no criterion) Docker results are untrusted | `FuzzParsers` (dockerhost), the dockerhost tests | unit, fuzz |
 | 9 | (no criterion) scan results are untrusted; discovery runs only fixed Nmap arguments for known networks | `TestValidateRefuses`, `FuzzJobArgs`, `FuzzParseNmapXML`, `TestSpool` (discoveryjob); `TestSubmitChecksTargets`, `TestPollClassifyImport` (discovery); `TestDiscoveryFlow` | unit, fuzz, browser |
 | 10 | Executor events are signed; a changed, reordered or dropped event fails | `TestExecutorEventsAreSignedAndChained`, `TestChainVerifies`, `TestEventKeyHistory`, `TestEventsVerifyAndList` | acceptance, unit |
-| 10 | A backup never holds a secret in plaintext; restore is checked and CRITICAL | `TestBackupExecutorPart`, `TestRoundTrip`, `TestReadRefusesTampering`, `TestRestore`, `TestBackupAndRestoreFiles`, `FuzzRead` | acceptance, unit, fuzz |
+| 10 | A backup never holds a secret in plaintext; restore is checked and CRITICAL | `TestBackupExecutorPart`, `TestBackupExecutorStream`, `TestReadToRefusesTampering`, `TestRoundTrip`, `TestReadRefusesTampering`, `TestRestore`, `TestBackupAndRestoreFiles`, `FuzzRead` | acceptance, unit, fuzz |
 
 ## Threat model, "Protected"
 
@@ -58,7 +58,7 @@ before a release.
 | A module UI injecting script | `TestModuleUICannotInjectScript` |
 | A compromised server misusing discovery | `TestValidateRefuses`, `FuzzJobArgs`, `TestSpool`, `TestRunWritesResults`, `TestSubmitChecksTargets` |
 | Hostile scan results | `FuzzParseNmapXML`, `TestParseNmapXML`, `TestPollClassifyImport`, `TestDiscoveryFlow` |
-| A backup leaking secrets, or a tampered restore | `TestBackupExecutorPart`, `TestRoundTrip`, `TestReadRefusesTampering`, `TestRestore` |
+| A backup leaking secrets, or a tampered restore | `TestBackupExecutorPart`, `TestBackupExecutorStream`, `TestReadToRefusesTampering`, `TestRoundTrip`, `TestReadRefusesTampering`, `TestRestore` |
 | Private image transfer (ADR 0006 R7, cu06): the registry credential stays in the executor, the host gets image bytes only, wrong or oversize blobs, out-of-scope repositories, cross-host redirects, lock or rotation mid-transfer | acceptance (`test/security/cu06_private_transfer_test.go`, `make test`): `TestCU06_HostReceivesImageBytesOnly`, `TestCU06_HostJobHasNoRegistryLogin`, `TestCU06_RegistryCredentialStaysInExecutor`, `TestCU06_CollectorsAndServerCannotObtainCredential`; unit (`internal/executor/registry_transfer_test.go`, `internal/executor/registry_read_server_test.go`, `make test`): `TestPrivateTransferContainerdLoadsImageBytesOnly`, `TestPrivateTransferClassicStoreRefusedBeforeAnyBlob`, `TestPrivateTransferWrongBlobNeverCompletesTheArchive`, `TestPrivateTransferRefusesBeforeTheRegistry`, `TestPrivateTransferLockMidStreamStops`, `TestPrivateTransferLockBeforeCloseStops`, `TestPrivateTransferRecheckStopsOnChange`, `TestServerBuiltRegistryLeaseEndToEnd`; unit (`internal/registrypull/pull_test.go`, `make test`): `TestWrongBlobDigestStopsPullWithoutWritingBlob`, `TestOversizeManifestIsRefused`, `TestOversizeBlobIsRefusedBeforeFetch`, `TestOutOfScopeRepositoryIsRefused`, `TestCrossHostRedirectIsRefused`, `TestManifestRedirectIsRefused`, `TestApprovedBlobHostRedirectGetsNoAuthorization` |
 
 ## Fuzz targets
