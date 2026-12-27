@@ -27,6 +27,7 @@ the decisions, and [docs/implementation](implementation/) the per-area plans.
 | Read lease mismatch notice (ls01) | – | refused read lease runs (`artifact_mismatch`) shown in the UI with a Refresh offer (#936) |
 | Quickstart TLS | – | `setup-nebula.sh` can use an operator-provided certificate instead of Caddy's internal CA (#927) |
 | Segment watch and management address directory | [0017](adr/0017-segment-watch.md) (proposed) | ADR merged as proposed (#922) with limits (#941, #946) and the D7/T1 maintainer decision (#948); not implemented, ADR still proposed |
+| Slim vulnerability feeds and signed feed bundle | [0018](adr/0018-vulnerability-feed-bundle.md) | proposed; not implemented |
 
 ### Landed since the last update (10 PRs, 2026-12-06 18:50 to 2026-12-07 10:54 UTC)
 
