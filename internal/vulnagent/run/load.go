@@ -86,7 +86,7 @@ func (r *Runner) loadDB(ctx context.Context, view *snapshotView, rep *Report) (*
 			if err := db.SetFeed(f.Name, vulnmatch.FeedRefFromManifest(m)); err != nil {
 				return err
 			}
-			return r.parseInto(ctx, db, view, f, format, obj, m.Size)
+			return r.parseInto(ctx, db, view, f, format, obj, m)
 		}()
 		if err != nil {
 			return nil, nil, fmt.Errorf("%w: feed %s: %w", ErrLoad, f.Name, err)
@@ -171,10 +171,19 @@ func (r *Runner) openVerified(m vulnfeed.Manifest) (*os.File, error) {
 }
 
 // parseInto parses one verified snapshot into the DB and the view.
-func (r *Runner) parseInto(ctx context.Context, db *vulnmatch.DB, view *snapshotView, f vulnfeed.Feed, format int, obj *os.File, size int64) error {
+func (r *Runner) parseInto(ctx context.Context, db *vulnmatch.DB, view *snapshotView, f vulnfeed.Feed, format int, obj *os.File, m vulnfeed.Manifest) error {
 	switch format {
 	case formatDebianTracker:
-		_, err := vulnfeed.ParseDebianTracker(ctx, obj, func(e vulnfeed.DebianEntry) error {
+		var in io.Reader = obj
+		if m.Format != vulnfeed.FormatOrigin {
+			zr, err := vulnfeed.DecompressGzip(obj, vulnfeed.MaxDebianTrackerBytes)
+			if err != nil {
+				return err
+			}
+			defer func() { _ = zr.Close() }()
+			in = zr
+		}
+		_, err := vulnfeed.ParseDebianTracker(ctx, in, func(e vulnfeed.DebianEntry) error {
 			if err := db.AddDebian(e); err != nil {
 				return err
 			}
@@ -186,13 +195,19 @@ func (r *Runner) parseInto(ctx context.Context, db *vulnmatch.DB, view *snapshot
 		// Dates only: the lists proxy-date the tracker.
 		return nil
 	case formatOSV:
-		_, err := vulnfeed.ParseOSVArchive(ctx, obj, size, func(rec vulnfeed.OSVRecord) error {
+		add := func(rec vulnfeed.OSVRecord) error {
 			if err := db.AddOSV(f.Name, rec); err != nil {
 				return err
 			}
 			view.addOSV(f.SourceID, rec)
 			return nil
-		})
+		}
+		var err error
+		if m.Format != vulnfeed.FormatOrigin {
+			_, err = vulnfeed.ParseOSVSlim(ctx, obj, add)
+		} else {
+			_, err = vulnfeed.ParseOSVArchive(ctx, obj, m.Size, add)
+		}
 		return err
 	case formatNVD:
 		zr, err := vulnfeed.DecompressGzip(obj, vulnfeed.MaxNVDFeedBytes)

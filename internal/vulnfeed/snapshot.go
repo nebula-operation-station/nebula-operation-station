@@ -4,6 +4,7 @@ package vulnfeed
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"crypto/sha512"
 	"encoding/hex"
@@ -86,10 +87,14 @@ type HighWater struct {
 
 // Manifest describes a feed's current accepted snapshot.
 type Manifest struct {
-	Feed      string                    `json:"feed"`
-	SourceID  string                    `json:"source_id"`
+	Feed     string `json:"feed"`
+	SourceID string `json:"source_id"`
+	// SHA256 and Size describe the stored object. Format says how it is
+	// stored; for a slim one Origin describes the bytes the origin sent.
 	SHA256    string                    `json:"sha256"`
 	Size      int64                     `json:"size"`
+	Format    Format                    `json:"format,omitempty"`
+	Origin    ObjectRef                 `json:"origin,omitzero"`
 	Integrity vulnfinding.IntegrityMode `json:"integrity"`
 	DateKind  DateKind                  `json:"date_kind"`
 	// FetchedAt is the agent's clock at commit; audit only, never a
@@ -111,14 +116,43 @@ type Manifest struct {
 type SnapshotRef struct {
 	SHA256      string    `json:"sha256"`
 	Size        int64     `json:"size"`
+	Format      Format    `json:"format,omitempty"`
+	Origin      ObjectRef `json:"origin,omitzero"`
 	FetchedAt   time.Time `json:"fetched_at,omitzero"`
 	ContentDate time.Time `json:"content_date,omitzero"`
 	Sequence    uint64    `json:"sequence,omitempty"`
 }
 
+// ObjectRef is the SHA-256 and size of a file.
+type ObjectRef struct {
+	SHA256 string `json:"sha256"`
+	Size   int64  `json:"size"`
+}
+
+// validObject reports whether the object fields of a manifest or reference
+// belong together: Origin is set exactly for a slim object.
+func validObject(sha string, size int64, format Format, origin ObjectRef) bool {
+	if !sha256HexRe.MatchString(sha) || size < 0 {
+		return false
+	}
+	switch format {
+	case FormatOrigin:
+		return origin == ObjectRef{}
+	case FormatSlimV1:
+		return sha256HexRe.MatchString(origin.SHA256) && origin.Size >= 0
+	}
+	return false
+}
+
 // SnapshotID is the content-addressed snapshot ID ("sha256:<hex>", 71
-// bytes, within the D5 snapshot ID pattern).
-func (m Manifest) SnapshotID() string { return "sha256:" + m.SHA256 }
+// bytes, within the D5 snapshot ID pattern). It names the bytes the origin
+// sent, so it is the same whether the snapshot is stored slim or not.
+func (m Manifest) SnapshotID() string {
+	if m.Format != FormatOrigin {
+		return "sha256:" + m.Origin.SHA256
+	}
+	return "sha256:" + m.SHA256
+}
 
 // Accept carries what the data says about a staged snapshot.
 type Accept struct {
@@ -129,6 +163,9 @@ type Accept struct {
 	Sequence uint64
 	// Validators of the response, kept for the next conditional fetch.
 	Validators Validators
+	// Format of the staged bytes, and for a slim one the origin's file.
+	Format Format
+	Origin ObjectRef
 }
 
 // Store is a content-addressed snapshot store under one data directory.
@@ -270,15 +307,13 @@ func (st *Staged) digest(alg ChecksumAlg) (string, bool) {
 }
 
 // Reader returns a reader over the staged bytes from the start, for
-// extracting the content date before Commit.
+// extracting the content date before Commit. It is an *io.SectionReader,
+// so a reader that needs random access does not have to copy it.
 func (st *Staged) Reader() (io.Reader, error) {
 	if st.closed {
 		return nil, ErrStageClosed
 	}
-	if _, err := st.f.Seek(0, io.SeekStart); err != nil {
-		return nil, fmt.Errorf("rewind staged snapshot: %w", err)
-	}
-	return io.LimitReader(st.f, st.size), nil
+	return io.NewSectionReader(st.f, 0, st.size), nil
 }
 
 // Abort discards the staged file. It is safe to call more than once.
@@ -316,6 +351,11 @@ func (s *Store) Commit(feed Feed, st *Staged, a Accept) (Manifest, error) {
 	}
 	m.SHA256, _ = st.digest(ChecksumSHA256)
 	m.Size = st.size
+	m.Format, m.Origin = a.Format, a.Origin
+	if !validObject(m.SHA256, m.Size, m.Format, m.Origin) {
+		st.Abort()
+		return Manifest{}, fmt.Errorf("commit %s: format %q without a valid origin: %w", feed.Name, m.Format, ErrInvalidFeed)
+	}
 	if err := st.f.Sync(); err != nil {
 		st.Abort()
 		return Manifest{}, fmt.Errorf("commit %s: sync: %w", feed.Name, err)
@@ -361,7 +401,7 @@ func retainedPrevious(prev Manifest, cur string) []SnapshotRef {
 		seen[r.SHA256] = true
 		out = append(out, r)
 	}
-	add(SnapshotRef{SHA256: prev.SHA256, Size: prev.Size, FetchedAt: prev.FetchedAt,
+	add(SnapshotRef{SHA256: prev.SHA256, Size: prev.Size, Format: prev.Format, Origin: prev.Origin, FetchedAt: prev.FetchedAt,
 		ContentDate: prev.ContentDate, Sequence: prev.Sequence})
 	for _, r := range prev.Previous {
 		add(r)
@@ -543,7 +583,7 @@ func (s *Store) Load(feedName string) (Manifest, error) {
 	if err := dec.Decode(&m); err != nil || dec.More() {
 		return Manifest{}, fmt.Errorf("load manifest %s: decode: %w", feedName, ErrCorruptManifest)
 	}
-	if m.Feed != feedName || !sourceIDRe.MatchString(m.SourceID) || !sha256HexRe.MatchString(m.SHA256) || m.Size < 0 {
+	if m.Feed != feedName || !sourceIDRe.MatchString(m.SourceID) || !validObject(m.SHA256, m.Size, m.Format, m.Origin) {
 		return Manifest{}, fmt.Errorf("load manifest %s: fields: %w", feedName, ErrCorruptManifest)
 	}
 	switch m.Integrity {
@@ -560,7 +600,7 @@ func (s *Store) Load(feedName string) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("load manifest %s: previous: %w", feedName, ErrCorruptManifest)
 	}
 	for _, r := range m.Previous {
-		if !sha256HexRe.MatchString(r.SHA256) || r.Size < 0 {
+		if !validObject(r.SHA256, r.Size, r.Format, r.Origin) {
 			return Manifest{}, fmt.Errorf("load manifest %s: previous: %w", feedName, ErrCorruptManifest)
 		}
 	}
@@ -613,6 +653,92 @@ func (s *Store) ProxyDate(feed Feed) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("proxy date of %s: %w", feed.Name, ErrNoContentDate)
 	}
 	return newest, nil
+}
+
+// ConvertToSlim replaces the feed's snapshots that are still stored as the
+// origin sent them (written before slim snapshots existed) by their slim
+// form, with the same dates, validators and snapshot IDs, and returns how
+// many it converted. Each original is verified first. If the current one
+// cannot be converted nothing changes. An earlier one that cannot is kept
+// as it is. The originals are removed once the new manifest is durable.
+func (s *Store) ConvertToSlim(ctx context.Context, feed Feed, slim SlimFunc) (int, error) {
+	if err := feed.validate(); err != nil {
+		return 0, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m, err := s.Load(feed.Name)
+	if errors.Is(err, ErrNoSnapshot) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("convert %s: %w", feed.Name, err)
+	}
+	n := 0
+	convert := func(sha *string, size *int64, format *Format, origin *ObjectRef) error {
+		if *format != FormatOrigin {
+			return nil
+		}
+		o, err := s.slimObject(ctx, feed, ObjectRef{SHA256: *sha, Size: *size}, slim)
+		if err != nil {
+			return err
+		}
+		*origin = ObjectRef{SHA256: *sha, Size: *size}
+		*sha, *size, *format = o.SHA256, o.Size, FormatSlimV1
+		n++
+		return nil
+	}
+	if err := convert(&m.SHA256, &m.Size, &m.Format, &m.Origin); err != nil {
+		return 0, fmt.Errorf("convert %s: %w", feed.Name, err)
+	}
+	var errs []error
+	for i := range m.Previous {
+		r := &m.Previous[i]
+		if err := convert(&r.SHA256, &r.Size, &r.Format, &r.Origin); err != nil {
+			errs = append(errs, fmt.Errorf("convert %s: earlier snapshot: %w", feed.Name, err))
+		}
+	}
+	if n > 0 {
+		if err := syncDir(s.objectDir(feed.Name)); err != nil {
+			return 0, fmt.Errorf("convert %s: %w", feed.Name, err)
+		}
+		if err := s.writeManifest(m); err != nil {
+			return 0, fmt.Errorf("convert %s: %w", feed.Name, err)
+		}
+		errs = append(errs, s.pruneFeedLocked(feed.Name, m))
+	}
+	return n, errors.Join(errs...)
+}
+
+// slimObject writes the slim form of the stored object ref next to it. On
+// an error nothing is left behind.
+func (s *Store) slimObject(ctx context.Context, feed Feed, ref ObjectRef, slim SlimFunc) (ObjectRef, error) {
+	if err := s.Verify(Manifest{Feed: feed.Name, SHA256: ref.SHA256, Size: ref.Size}); err != nil {
+		return ObjectRef{}, err
+	}
+	src, err := os.Open(filepath.Join(s.objectDir(feed.Name), ref.SHA256))
+	if err != nil {
+		return ObjectRef{}, fmt.Errorf("open snapshot: %w", err)
+	}
+	defer func() { _ = src.Close() }()
+	st, err := s.Stage(feed)
+	if err != nil {
+		return ObjectRef{}, err
+	}
+	defer st.Abort()
+	if _, err := slim(ctx, src, ref.Size, st); err != nil {
+		return ObjectRef{}, err
+	}
+	sha, _ := st.digest(ChecksumSHA256)
+	if err := errors.Join(st.f.Sync(), os.Rename(st.f.Name(), filepath.Join(s.objectDir(feed.Name), sha))); err != nil {
+		return ObjectRef{}, fmt.Errorf("store slim snapshot: %w", err)
+	}
+	// Renamed: Abort would only find the old name gone; close it here.
+	st.closed = true
+	if err := st.f.Close(); err != nil {
+		return ObjectRef{}, fmt.Errorf("store slim snapshot: %w", err)
+	}
+	return ObjectRef{SHA256: sha, Size: st.size}, nil
 }
 
 // RedateProxy moves a proxy-dated feed's current snapshot to a newer
