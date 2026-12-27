@@ -18,14 +18,14 @@ jobs:
   # a new VM per job). Previously test, lint and vuln ran on the
   # maintainer's own nos-ci.
   #
-  # The race tests of `make test`, split over four machines.
+  # The race tests of `make test`, split over six machines.
   test-race:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4]
+        shard: [1, 2, 3, 4, 5, 6]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -37,7 +37,7 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
-      - run: make test-shard TEST_SHARD=${{ matrix.shard }} TEST_SHARDS=4
+      - run: make test-shard TEST_SHARD=${{ matrix.shard }} TEST_SHARDS=6
 
   # Everything else the test job did before the split.
   test-other:
@@ -51,7 +51,7 @@ jobs:
           check-latest: true
       - run: make fmt-check
       # The number of shards of the test-race job.
-      - run: make test-shard-check TEST_SHARDS=4
+      - run: make test-shard-check TEST_SHARDS=6
       - run: go vet ./...
       - run: make test-writers
       # The kernel nft check needs CAP_NET_ADMIN, and GitHub's
