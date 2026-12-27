@@ -2688,6 +2688,20 @@ Both ways create this setup, and they enable or start nothing:
 | `/usr/bin/nebula-vuln-agent` | root, 0755 | the agent |
 | `/lib/systemd/system/` (package) or `/etc/systemd/system/` (tarball) | root, 0644 | `nebula-vuln-agent.service`, `nebula-vuln-agent.timer` |
 
+**Disk space.** The agent keeps the three newest snapshots of each feed.
+It stores the large ones (OSV and the Debian tracker) *slim*: every
+record, but only the fields Nebula reads (ADR 0018). That is about 35 MB
+per set of feeds, a little over 100 MB in total. While it fetches the
+Ubuntu feed it needs about 1.2 GB more for a moment. The first run after an
+update from a version without slim snapshots converts the stored ones and
+frees their space; allow about a quarter of an hour more for it. If a feed
+cannot be slimmed, the agent logs a warning and keeps the file as fetched.
+
+An agent older than that cannot read the slim snapshots and reports a
+"corrupt manifest". If you go back to one, stop the timer, delete
+`/var/lib/nebula-vuln-agent/feeds` and start it again: it fetches every
+feed anew. No finding is lost, they are stored on the Nebula machine.
+
 The installer refuses a symlink or a file where one of these directories
 or the configuration belongs. The agent refuses a NOS token or LLM key
 file that is not a regular file or that its group or others can access

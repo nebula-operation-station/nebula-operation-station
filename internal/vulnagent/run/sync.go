@@ -64,7 +64,21 @@ func (r *Runner) csafProvider(feed string) *CSAFProvider {
 
 func (r *Runner) syncFeed(ctx context.Context, f vulnfeed.Feed) SourceEvidence {
 	ev := SourceEvidence{Feed: f.Name, SourceID: f.SourceID, Integrity: f.Integrity}
-	res, err := r.sync.Sync(ctx, f, vulnfeed.SyncOptions{ContentDate: r.dateFunc(ctx, f.Name)})
+	slim := slimFunc(f.Name)
+	if slim != nil {
+		// Snapshots from before slim storage. A failure leaves them usable.
+		n, err := r.store.ConvertToSlim(ctx, f, slim)
+		if err != nil {
+			r.log.Warn("feed snapshot not slimmed, the original stays in use", "feed", f.Name, "error", cleanText(err.Error(), maxEvidenceText))
+		}
+		if n > 0 {
+			r.log.Info("feed snapshots slimmed", "feed", f.Name, "snapshots", n)
+		}
+	}
+	res, err := r.sync.Sync(ctx, f, vulnfeed.SyncOptions{ContentDate: r.dateFunc(ctx, f.Name), Slim: slim})
+	if res.SlimError != nil {
+		r.log.Warn("new feed snapshot not slimmed, stored as fetched", "feed", f.Name, "error", cleanText(res.SlimError.Error(), maxEvidenceText))
+	}
 	switch {
 	case err == nil:
 		ev.Status = SourceUpdated
@@ -86,6 +100,18 @@ func (r *Runner) syncFeed(ctx context.Context, f vulnfeed.Feed) SourceEvidence {
 	r.log.Info("feed synced", "feed", f.Name, "source", f.SourceID, "status", ev.Status,
 		"snapshot", ev.SnapshotID, "content_date", ev.ContentDate)
 	return ev
+}
+
+// slimFunc returns how a feed's snapshots are slimmed (ADR 0018 D1), nil
+// for a feed that is stored as fetched.
+func slimFunc(feed string) vulnfeed.SlimFunc {
+	switch feedFormat(feed) {
+	case formatOSV:
+		return vulnfeed.SlimOSV
+	case formatDebianTracker:
+		return vulnfeed.SlimDebianTracker
+	}
+	return nil
 }
 
 // dateFunc returns the content date extractor of a dated feed: the
@@ -129,9 +155,14 @@ func (r *Runner) dateFunc(ctx context.Context, feed string) vulnfeed.DateFunc {
 	return nil
 }
 
-// osvDate copies the archive to a scratch file (the zip reader needs
-// random access) and returns its newest record date.
+// osvDate returns the newest record date of an archive. The zip reader
+// needs random access: the staged snapshot gives it, any other reader is
+// copied to a scratch file.
 func (r *Runner) osvDate(ctx context.Context, rd io.Reader) (time.Time, error) {
+	if sr, ok := rd.(*io.SectionReader); ok {
+		s, err := vulnfeed.ParseOSVArchive(ctx, sr, sr.Size(), func(vulnfeed.OSVRecord) error { return nil })
+		return s.Newest, err
+	}
 	dir := filepath.Join(r.cfg.DataDir, scratchDir)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return time.Time{}, fmt.Errorf("scratch directory: %w", err)

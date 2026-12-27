@@ -27,6 +27,10 @@ type SyncOptions struct {
 	ContentDate DateFunc
 	// Sequence of a signed offline bundle; zero otherwise.
 	Sequence uint64
+	// Slim, if set, writes the snapshot to store instead of the origin's
+	// bytes (ADR 0018 D1). If it fails, the original is stored as without
+	// it and SyncResult.SlimError says why.
+	Slim SlimFunc
 }
 
 // SyncResult is the outcome of a successful sync.
@@ -39,6 +43,9 @@ type SyncResult struct {
 	// not verify, so the feed was fetched without validators (never
 	// accepting a 304 over a broken object).
 	PreviousInvalid bool
+	// SlimError: the new snapshot could not be slimmed and is stored as the
+	// origin sent it.
+	SlimError error
 }
 
 // Syncer fetches feeds into the snapshot store.
@@ -131,8 +138,26 @@ func (s *Syncer) Sync(ctx context.Context, feed Feed, opt SyncOptions) (SyncResu
 		}
 	}
 	acc := Accept{Sequence: opt.Sequence, Validators: res.Validators}
+	var slimErr error
+	store := st // what is committed: the slim form or the original
+	if opt.Slim != nil {
+		slim, date, err := s.slim(ctx, feed, st, opt.Slim)
+		if err != nil {
+			slimErr = err
+		} else {
+			defer slim.Abort() // no-op after Commit
+			sha, _ := st.digest(ChecksumSHA256)
+			acc.Format, acc.Origin, acc.ContentDate = FormatSlimV1, ObjectRef{SHA256: sha, Size: st.size}, date
+			store = slim
+			// Frees the disk space of the original before the commit.
+			st.Abort()
+		}
+	}
 	switch feed.DateKind {
 	case DateKindDated:
+		if acc.Format != FormatOrigin {
+			break // the slim pass read the date
+		}
 		r, err := st.Reader()
 		if err != nil {
 			return SyncResult{}, fmt.Errorf("sync %s: %w", feed.Name, err)
@@ -150,12 +175,29 @@ func (s *Syncer) Sync(ctx context.Context, feed Feed, opt SyncOptions) (SyncResu
 	case DateKindProxy:
 		acc.ContentDate = proxyDate
 	}
-	m, err := s.store.Commit(feed, st, acc)
+	m, err := s.store.Commit(feed, store, acc)
 	if errors.Is(err, ErrPruneFailed) {
-		return SyncResult{Manifest: m, PreviousInvalid: prevInvalid}, fmt.Errorf("sync %s: %w", feed.Name, err)
+		return SyncResult{Manifest: m, PreviousInvalid: prevInvalid, SlimError: slimErr}, fmt.Errorf("sync %s: %w", feed.Name, err)
 	}
 	if err != nil {
 		return SyncResult{}, fmt.Errorf("sync %s: %w", feed.Name, err)
 	}
-	return SyncResult{Manifest: m, PreviousInvalid: prevInvalid}, nil
+	return SyncResult{Manifest: m, PreviousInvalid: prevInvalid, SlimError: slimErr}, nil
+}
+
+// slim stages the slim form of the staged original st.
+func (s *Syncer) slim(ctx context.Context, feed Feed, st *Staged, f SlimFunc) (*Staged, time.Time, error) {
+	out, err := s.store.Stage(feed)
+	if err != nil {
+		return nil, time.Time{}, err
+	}
+	date, err := f(ctx, st.f, st.size, out)
+	if err == nil && feed.DateKind == DateKindDated && date.IsZero() {
+		err = ErrNoContentDate
+	}
+	if err != nil {
+		out.Abort()
+		return nil, time.Time{}, err
+	}
+	return out, date, nil
 }
