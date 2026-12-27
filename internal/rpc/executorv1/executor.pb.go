@@ -13229,6 +13229,255 @@ func (x *BackupFile) GetData() []byte {
 	return nil
 }
 
+type BackupExecutorStreamRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BackupExecutorStreamRequest) Reset() {
+	*x = BackupExecutorStreamRequest{}
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[191]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BackupExecutorStreamRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BackupExecutorStreamRequest) ProtoMessage() {}
+
+func (x *BackupExecutorStreamRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[191]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BackupExecutorStreamRequest.ProtoReflect.Descriptor instead.
+func (*BackupExecutorStreamRequest) Descriptor() ([]byte, []int) {
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{191}
+}
+
+// One piece of the executor's part of a backup: the header first, then for
+// every file its start and its data in order, until size bytes were sent.
+type BackupExecutorStreamResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Part:
+	//
+	//	*BackupExecutorStreamResponse_Header
+	//	*BackupExecutorStreamResponse_File
+	//	*BackupExecutorStreamResponse_Data
+	Part          isBackupExecutorStreamResponse_Part `protobuf_oneof:"part"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BackupExecutorStreamResponse) Reset() {
+	*x = BackupExecutorStreamResponse{}
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[192]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BackupExecutorStreamResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BackupExecutorStreamResponse) ProtoMessage() {}
+
+func (x *BackupExecutorStreamResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[192]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BackupExecutorStreamResponse.ProtoReflect.Descriptor instead.
+func (*BackupExecutorStreamResponse) Descriptor() ([]byte, []int) {
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{192}
+}
+
+func (x *BackupExecutorStreamResponse) GetPart() isBackupExecutorStreamResponse_Part {
+	if x != nil {
+		return x.Part
+	}
+	return nil
+}
+
+func (x *BackupExecutorStreamResponse) GetHeader() *BackupStreamHeader {
+	if x != nil {
+		if x, ok := x.Part.(*BackupExecutorStreamResponse_Header); ok {
+			return x.Header
+		}
+	}
+	return nil
+}
+
+func (x *BackupExecutorStreamResponse) GetFile() *BackupStreamFile {
+	if x != nil {
+		if x, ok := x.Part.(*BackupExecutorStreamResponse_File); ok {
+			return x.File
+		}
+	}
+	return nil
+}
+
+func (x *BackupExecutorStreamResponse) GetData() []byte {
+	if x != nil {
+		if x, ok := x.Part.(*BackupExecutorStreamResponse_Data); ok {
+			return x.Data
+		}
+	}
+	return nil
+}
+
+type isBackupExecutorStreamResponse_Part interface {
+	isBackupExecutorStreamResponse_Part()
+}
+
+type BackupExecutorStreamResponse_Header struct {
+	Header *BackupStreamHeader `protobuf:"bytes,1,opt,name=header,proto3,oneof"`
+}
+
+type BackupExecutorStreamResponse_File struct {
+	File *BackupStreamFile `protobuf:"bytes,2,opt,name=file,proto3,oneof"`
+}
+
+type BackupExecutorStreamResponse_Data struct {
+	Data []byte `protobuf:"bytes,3,opt,name=data,proto3,oneof"`
+}
+
+func (*BackupExecutorStreamResponse_Header) isBackupExecutorStreamResponse_Part() {}
+
+func (*BackupExecutorStreamResponse_File) isBackupExecutorStreamResponse_Part() {}
+
+func (*BackupExecutorStreamResponse_Data) isBackupExecutorStreamResponse_Part() {}
+
+type BackupStreamHeader struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SchemaVersion int32                  `protobuf:"varint,1,opt,name=schema_version,json=schemaVersion,proto3" json:"schema_version,omitempty"`
+	Version       string                 `protobuf:"bytes,2,opt,name=version,proto3" json:"version,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BackupStreamHeader) Reset() {
+	*x = BackupStreamHeader{}
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[193]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BackupStreamHeader) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BackupStreamHeader) ProtoMessage() {}
+
+func (x *BackupStreamHeader) ProtoReflect() protoreflect.Message {
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[193]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BackupStreamHeader.ProtoReflect.Descriptor instead.
+func (*BackupStreamHeader) Descriptor() ([]byte, []int) {
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{193}
+}
+
+func (x *BackupStreamHeader) GetSchemaVersion() int32 {
+	if x != nil {
+		return x.SchemaVersion
+	}
+	return 0
+}
+
+func (x *BackupStreamHeader) GetVersion() string {
+	if x != nil {
+		return x.Version
+	}
+	return ""
+}
+
+// The start of one file; name and mode as in BackupFile.
+type BackupStreamFile struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Mode          uint32                 `protobuf:"varint,2,opt,name=mode,proto3" json:"mode,omitempty"`
+	Size          int64                  `protobuf:"varint,3,opt,name=size,proto3" json:"size,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *BackupStreamFile) Reset() {
+	*x = BackupStreamFile{}
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[194]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BackupStreamFile) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BackupStreamFile) ProtoMessage() {}
+
+func (x *BackupStreamFile) ProtoReflect() protoreflect.Message {
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[194]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BackupStreamFile.ProtoReflect.Descriptor instead.
+func (*BackupStreamFile) Descriptor() ([]byte, []int) {
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{194}
+}
+
+func (x *BackupStreamFile) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *BackupStreamFile) GetMode() uint32 {
+	if x != nil {
+		return x.Mode
+	}
+	return 0
+}
+
+func (x *BackupStreamFile) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
 type BackupExecutorResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Files         []*BackupFile          `protobuf:"bytes,1,rep,name=files,proto3" json:"files,omitempty"`
@@ -13240,7 +13489,7 @@ type BackupExecutorResponse struct {
 
 func (x *BackupExecutorResponse) Reset() {
 	*x = BackupExecutorResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[191]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[195]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13252,7 +13501,7 @@ func (x *BackupExecutorResponse) String() string {
 func (*BackupExecutorResponse) ProtoMessage() {}
 
 func (x *BackupExecutorResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[191]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[195]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13265,7 +13514,7 @@ func (x *BackupExecutorResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BackupExecutorResponse.ProtoReflect.Descriptor instead.
 func (*BackupExecutorResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{191}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{195}
 }
 
 func (x *BackupExecutorResponse) GetFiles() []*BackupFile {
@@ -13300,7 +13549,7 @@ type PVEEndpoint struct {
 
 func (x *PVEEndpoint) Reset() {
 	*x = PVEEndpoint{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[192]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[196]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13312,7 +13561,7 @@ func (x *PVEEndpoint) String() string {
 func (*PVEEndpoint) ProtoMessage() {}
 
 func (x *PVEEndpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[192]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[196]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13325,7 +13574,7 @@ func (x *PVEEndpoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEEndpoint.ProtoReflect.Descriptor instead.
 func (*PVEEndpoint) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{192}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{196}
 }
 
 func (x *PVEEndpoint) GetHost() string {
@@ -13364,7 +13613,7 @@ type PVERemoteInfo struct {
 
 func (x *PVERemoteInfo) Reset() {
 	*x = PVERemoteInfo{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[193]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[197]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13376,7 +13625,7 @@ func (x *PVERemoteInfo) String() string {
 func (*PVERemoteInfo) ProtoMessage() {}
 
 func (x *PVERemoteInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[193]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[197]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13389,7 +13638,7 @@ func (x *PVERemoteInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVERemoteInfo.ProtoReflect.Descriptor instead.
 func (*PVERemoteInfo) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{193}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{197}
 }
 
 func (x *PVERemoteInfo) GetRemoteId() string {
@@ -13456,7 +13705,7 @@ type ListPVERemotesRequest struct {
 
 func (x *ListPVERemotesRequest) Reset() {
 	*x = ListPVERemotesRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[194]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[198]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13468,7 +13717,7 @@ func (x *ListPVERemotesRequest) String() string {
 func (*ListPVERemotesRequest) ProtoMessage() {}
 
 func (x *ListPVERemotesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[194]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[198]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13481,7 +13730,7 @@ func (x *ListPVERemotesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPVERemotesRequest.ProtoReflect.Descriptor instead.
 func (*ListPVERemotesRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{194}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{198}
 }
 
 type ListPVERemotesResponse struct {
@@ -13493,7 +13742,7 @@ type ListPVERemotesResponse struct {
 
 func (x *ListPVERemotesResponse) Reset() {
 	*x = ListPVERemotesResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[195]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[199]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13505,7 +13754,7 @@ func (x *ListPVERemotesResponse) String() string {
 func (*ListPVERemotesResponse) ProtoMessage() {}
 
 func (x *ListPVERemotesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[195]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[199]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13518,7 +13767,7 @@ func (x *ListPVERemotesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPVERemotesResponse.ProtoReflect.Descriptor instead.
 func (*ListPVERemotesResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{195}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{199}
 }
 
 func (x *ListPVERemotesResponse) GetRemotes() []*PVERemoteInfo {
@@ -13538,7 +13787,7 @@ type PVEReadNodeParams struct {
 
 func (x *PVEReadNodeParams) Reset() {
 	*x = PVEReadNodeParams{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[196]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[200]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13550,7 +13799,7 @@ func (x *PVEReadNodeParams) String() string {
 func (*PVEReadNodeParams) ProtoMessage() {}
 
 func (x *PVEReadNodeParams) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[196]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[200]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13563,7 +13812,7 @@ func (x *PVEReadNodeParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEReadNodeParams.ProtoReflect.Descriptor instead.
 func (*PVEReadNodeParams) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{196}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{200}
 }
 
 func (x *PVEReadNodeParams) GetNode() string {
@@ -13583,7 +13832,7 @@ type PVEReadGuestParams struct {
 
 func (x *PVEReadGuestParams) Reset() {
 	*x = PVEReadGuestParams{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[197]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[201]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13595,7 +13844,7 @@ func (x *PVEReadGuestParams) String() string {
 func (*PVEReadGuestParams) ProtoMessage() {}
 
 func (x *PVEReadGuestParams) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[197]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[201]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13608,7 +13857,7 @@ func (x *PVEReadGuestParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEReadGuestParams.ProtoReflect.Descriptor instead.
 func (*PVEReadGuestParams) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{197}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{201}
 }
 
 func (x *PVEReadGuestParams) GetVmid() uint64 {
@@ -13637,7 +13886,7 @@ type PVEReadMetricsParams struct {
 
 func (x *PVEReadMetricsParams) Reset() {
 	*x = PVEReadMetricsParams{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[198]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[202]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13649,7 +13898,7 @@ func (x *PVEReadMetricsParams) String() string {
 func (*PVEReadMetricsParams) ProtoMessage() {}
 
 func (x *PVEReadMetricsParams) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[198]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[202]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13662,7 +13911,7 @@ func (x *PVEReadMetricsParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEReadMetricsParams.ProtoReflect.Descriptor instead.
 func (*PVEReadMetricsParams) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{198}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{202}
 }
 
 func (x *PVEReadMetricsParams) GetNode() string {
@@ -13718,7 +13967,7 @@ type ReadPVERequest struct {
 
 func (x *ReadPVERequest) Reset() {
 	*x = ReadPVERequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[199]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[203]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13730,7 +13979,7 @@ func (x *ReadPVERequest) String() string {
 func (*ReadPVERequest) ProtoMessage() {}
 
 func (x *ReadPVERequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[199]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[203]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13743,7 +13992,7 @@ func (x *ReadPVERequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadPVERequest.ProtoReflect.Descriptor instead.
 func (*ReadPVERequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{199}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{203}
 }
 
 func (x *ReadPVERequest) GetRemoteId() string {
@@ -13842,7 +14091,7 @@ type ReadPVEResponse struct {
 
 func (x *ReadPVEResponse) Reset() {
 	*x = ReadPVEResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[200]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[204]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -13854,7 +14103,7 @@ func (x *ReadPVEResponse) String() string {
 func (*ReadPVEResponse) ProtoMessage() {}
 
 func (x *ReadPVEResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[200]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[204]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -13867,7 +14116,7 @@ func (x *ReadPVEResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadPVEResponse.ProtoReflect.Descriptor instead.
 func (*ReadPVEResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{200}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{204}
 }
 
 func (x *ReadPVEResponse) GetRemoteId() string {
@@ -14064,7 +14313,7 @@ type PVENodes struct {
 
 func (x *PVENodes) Reset() {
 	*x = PVENodes{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[201]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[205]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14076,7 +14325,7 @@ func (x *PVENodes) String() string {
 func (*PVENodes) ProtoMessage() {}
 
 func (x *PVENodes) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[201]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[205]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14089,7 +14338,7 @@ func (x *PVENodes) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVENodes.ProtoReflect.Descriptor instead.
 func (*PVENodes) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{201}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{205}
 }
 
 func (x *PVENodes) GetState() PVEDatasetState {
@@ -14129,7 +14378,7 @@ type PVENode struct {
 
 func (x *PVENode) Reset() {
 	*x = PVENode{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[202]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[206]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14141,7 +14390,7 @@ func (x *PVENode) String() string {
 func (*PVENode) ProtoMessage() {}
 
 func (x *PVENode) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[202]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[206]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14154,7 +14403,7 @@ func (x *PVENode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVENode.ProtoReflect.Descriptor instead.
 func (*PVENode) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{202}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{206}
 }
 
 func (x *PVENode) GetNode() string {
@@ -14218,7 +14467,7 @@ type PVENodeDetails struct {
 
 func (x *PVENodeDetails) Reset() {
 	*x = PVENodeDetails{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[203]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[207]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14230,7 +14479,7 @@ func (x *PVENodeDetails) String() string {
 func (*PVENodeDetails) ProtoMessage() {}
 
 func (x *PVENodeDetails) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[203]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[207]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14243,7 +14492,7 @@ func (x *PVENodeDetails) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVENodeDetails.ProtoReflect.Descriptor instead.
 func (*PVENodeDetails) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{203}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{207}
 }
 
 func (x *PVENodeDetails) GetState() PVEDatasetState {
@@ -14286,7 +14535,7 @@ type PVEGuests struct {
 
 func (x *PVEGuests) Reset() {
 	*x = PVEGuests{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[204]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[208]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14298,7 +14547,7 @@ func (x *PVEGuests) String() string {
 func (*PVEGuests) ProtoMessage() {}
 
 func (x *PVEGuests) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[204]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[208]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14311,7 +14560,7 @@ func (x *PVEGuests) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEGuests.ProtoReflect.Descriptor instead.
 func (*PVEGuests) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{204}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{208}
 }
 
 func (x *PVEGuests) GetState() PVEDatasetState {
@@ -14350,7 +14599,7 @@ type PVEGuest struct {
 
 func (x *PVEGuest) Reset() {
 	*x = PVEGuest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[205]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[209]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14362,7 +14611,7 @@ func (x *PVEGuest) String() string {
 func (*PVEGuest) ProtoMessage() {}
 
 func (x *PVEGuest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[205]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[209]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14375,7 +14624,7 @@ func (x *PVEGuest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEGuest.ProtoReflect.Descriptor instead.
 func (*PVEGuest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{205}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{209}
 }
 
 func (x *PVEGuest) GetVmid() uint64 {
@@ -14454,7 +14703,7 @@ type PVEGuestConfig struct {
 
 func (x *PVEGuestConfig) Reset() {
 	*x = PVEGuestConfig{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[206]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[210]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14466,7 +14715,7 @@ func (x *PVEGuestConfig) String() string {
 func (*PVEGuestConfig) ProtoMessage() {}
 
 func (x *PVEGuestConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[206]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[210]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14479,7 +14728,7 @@ func (x *PVEGuestConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEGuestConfig.ProtoReflect.Descriptor instead.
 func (*PVEGuestConfig) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{206}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{210}
 }
 
 func (x *PVEGuestConfig) GetState() PVEDatasetState {
@@ -14598,7 +14847,7 @@ type PVEGuestNIC struct {
 
 func (x *PVEGuestNIC) Reset() {
 	*x = PVEGuestNIC{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[207]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[211]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14610,7 +14859,7 @@ func (x *PVEGuestNIC) String() string {
 func (*PVEGuestNIC) ProtoMessage() {}
 
 func (x *PVEGuestNIC) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[207]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[211]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14623,7 +14872,7 @@ func (x *PVEGuestNIC) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEGuestNIC.ProtoReflect.Descriptor instead.
 func (*PVEGuestNIC) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{207}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{211}
 }
 
 func (x *PVEGuestNIC) GetDevice() string {
@@ -14666,7 +14915,7 @@ type PVEDisk struct {
 
 func (x *PVEDisk) Reset() {
 	*x = PVEDisk{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[208]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[212]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14678,7 +14927,7 @@ func (x *PVEDisk) String() string {
 func (*PVEDisk) ProtoMessage() {}
 
 func (x *PVEDisk) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[208]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[212]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14691,7 +14940,7 @@ func (x *PVEDisk) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEDisk.ProtoReflect.Descriptor instead.
 func (*PVEDisk) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{208}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{212}
 }
 
 func (x *PVEDisk) GetStorage() string {
@@ -14733,7 +14982,7 @@ type PVEHostPCI struct {
 
 func (x *PVEHostPCI) Reset() {
 	*x = PVEHostPCI{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[209]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[213]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14745,7 +14994,7 @@ func (x *PVEHostPCI) String() string {
 func (*PVEHostPCI) ProtoMessage() {}
 
 func (x *PVEHostPCI) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[209]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[213]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14758,7 +15007,7 @@ func (x *PVEHostPCI) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEHostPCI.ProtoReflect.Descriptor instead.
 func (*PVEHostPCI) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{209}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{213}
 }
 
 func (x *PVEHostPCI) GetId() string {
@@ -14793,7 +15042,7 @@ type PVECloudInitIP struct {
 
 func (x *PVECloudInitIP) Reset() {
 	*x = PVECloudInitIP{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[210]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[214]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14805,7 +15054,7 @@ func (x *PVECloudInitIP) String() string {
 func (*PVECloudInitIP) ProtoMessage() {}
 
 func (x *PVECloudInitIP) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[210]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[214]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14818,7 +15067,7 @@ func (x *PVECloudInitIP) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVECloudInitIP.ProtoReflect.Descriptor instead.
 func (*PVECloudInitIP) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{210}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{214}
 }
 
 func (x *PVECloudInitIP) GetIp() string {
@@ -14855,7 +15104,7 @@ type PVEGuestCapabilities struct {
 
 func (x *PVEGuestCapabilities) Reset() {
 	*x = PVEGuestCapabilities{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[211]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[215]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14867,7 +15116,7 @@ func (x *PVEGuestCapabilities) String() string {
 func (*PVEGuestCapabilities) ProtoMessage() {}
 
 func (x *PVEGuestCapabilities) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[211]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[215]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14880,7 +15129,7 @@ func (x *PVEGuestCapabilities) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEGuestCapabilities.ProtoReflect.Descriptor instead.
 func (*PVEGuestCapabilities) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{211}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{215}
 }
 
 func (x *PVEGuestCapabilities) GetSnapshots() string {
@@ -14919,7 +15168,7 @@ type PVEGuestAgent struct {
 
 func (x *PVEGuestAgent) Reset() {
 	*x = PVEGuestAgent{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[212]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[216]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -14931,7 +15180,7 @@ func (x *PVEGuestAgent) String() string {
 func (*PVEGuestAgent) ProtoMessage() {}
 
 func (x *PVEGuestAgent) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[212]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[216]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -14944,7 +15193,7 @@ func (x *PVEGuestAgent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEGuestAgent.ProtoReflect.Descriptor instead.
 func (*PVEGuestAgent) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{212}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{216}
 }
 
 func (x *PVEGuestAgent) GetState() PVEDatasetState {
@@ -15001,7 +15250,7 @@ type PVEFilesystem struct {
 
 func (x *PVEFilesystem) Reset() {
 	*x = PVEFilesystem{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[213]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[217]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15013,7 +15262,7 @@ func (x *PVEFilesystem) String() string {
 func (*PVEFilesystem) ProtoMessage() {}
 
 func (x *PVEFilesystem) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[213]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[217]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15026,7 +15275,7 @@ func (x *PVEFilesystem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEFilesystem.ProtoReflect.Descriptor instead.
 func (*PVEFilesystem) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{213}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{217}
 }
 
 func (x *PVEFilesystem) GetMountPoint() string {
@@ -15071,7 +15320,7 @@ type PVEStorages struct {
 
 func (x *PVEStorages) Reset() {
 	*x = PVEStorages{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[214]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[218]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15083,7 +15332,7 @@ func (x *PVEStorages) String() string {
 func (*PVEStorages) ProtoMessage() {}
 
 func (x *PVEStorages) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[214]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[218]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15096,7 +15345,7 @@ func (x *PVEStorages) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEStorages.ProtoReflect.Descriptor instead.
 func (*PVEStorages) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{214}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{218}
 }
 
 func (x *PVEStorages) GetState() PVEDatasetState {
@@ -15141,7 +15390,7 @@ type PVEStorage struct {
 
 func (x *PVEStorage) Reset() {
 	*x = PVEStorage{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[215]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[219]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15153,7 +15402,7 @@ func (x *PVEStorage) String() string {
 func (*PVEStorage) ProtoMessage() {}
 
 func (x *PVEStorage) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[215]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[219]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15166,7 +15415,7 @@ func (x *PVEStorage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEStorage.ProtoReflect.Descriptor instead.
 func (*PVEStorage) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{215}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{219}
 }
 
 func (x *PVEStorage) GetName() string {
@@ -15245,7 +15494,7 @@ type PVESnapshots struct {
 
 func (x *PVESnapshots) Reset() {
 	*x = PVESnapshots{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[216]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[220]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15257,7 +15506,7 @@ func (x *PVESnapshots) String() string {
 func (*PVESnapshots) ProtoMessage() {}
 
 func (x *PVESnapshots) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[216]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[220]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15270,7 +15519,7 @@ func (x *PVESnapshots) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVESnapshots.ProtoReflect.Descriptor instead.
 func (*PVESnapshots) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{216}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{220}
 }
 
 func (x *PVESnapshots) GetState() PVEDatasetState {
@@ -15313,7 +15562,7 @@ type PVESnapshot struct {
 
 func (x *PVESnapshot) Reset() {
 	*x = PVESnapshot{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[217]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[221]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15325,7 +15574,7 @@ func (x *PVESnapshot) String() string {
 func (*PVESnapshot) ProtoMessage() {}
 
 func (x *PVESnapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[217]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[221]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15338,7 +15587,7 @@ func (x *PVESnapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVESnapshot.ProtoReflect.Descriptor instead.
 func (*PVESnapshot) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{217}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{221}
 }
 
 func (x *PVESnapshot) GetName() string {
@@ -15383,7 +15632,7 @@ type PVECluster struct {
 
 func (x *PVECluster) Reset() {
 	*x = PVECluster{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[218]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[222]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15395,7 +15644,7 @@ func (x *PVECluster) String() string {
 func (*PVECluster) ProtoMessage() {}
 
 func (x *PVECluster) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[218]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[222]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15408,7 +15657,7 @@ func (x *PVECluster) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVECluster.ProtoReflect.Descriptor instead.
 func (*PVECluster) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{218}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{222}
 }
 
 func (x *PVECluster) GetState() PVEDatasetState {
@@ -15467,7 +15716,7 @@ type PVEClusterNode struct {
 
 func (x *PVEClusterNode) Reset() {
 	*x = PVEClusterNode{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[219]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[223]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15479,7 +15728,7 @@ func (x *PVEClusterNode) String() string {
 func (*PVEClusterNode) ProtoMessage() {}
 
 func (x *PVEClusterNode) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[219]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[223]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15492,7 +15741,7 @@ func (x *PVEClusterNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEClusterNode.ProtoReflect.Descriptor instead.
 func (*PVEClusterNode) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{219}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{223}
 }
 
 func (x *PVEClusterNode) GetNode() string {
@@ -15551,7 +15800,7 @@ type PVEHAResource struct {
 
 func (x *PVEHAResource) Reset() {
 	*x = PVEHAResource{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[220]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[224]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15563,7 +15812,7 @@ func (x *PVEHAResource) String() string {
 func (*PVEHAResource) ProtoMessage() {}
 
 func (x *PVEHAResource) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[220]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[224]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15576,7 +15825,7 @@ func (x *PVEHAResource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEHAResource.ProtoReflect.Descriptor instead.
 func (*PVEHAResource) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{220}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{224}
 }
 
 func (x *PVEHAResource) GetId() string {
@@ -15638,7 +15887,7 @@ type PVETasks struct {
 
 func (x *PVETasks) Reset() {
 	*x = PVETasks{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[221]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[225]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15650,7 +15899,7 @@ func (x *PVETasks) String() string {
 func (*PVETasks) ProtoMessage() {}
 
 func (x *PVETasks) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[221]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[225]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15663,7 +15912,7 @@ func (x *PVETasks) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVETasks.ProtoReflect.Descriptor instead.
 func (*PVETasks) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{221}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{225}
 }
 
 func (x *PVETasks) GetState() PVEDatasetState {
@@ -15708,7 +15957,7 @@ type PVETask struct {
 
 func (x *PVETask) Reset() {
 	*x = PVETask{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[222]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[226]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15720,7 +15969,7 @@ func (x *PVETask) String() string {
 func (*PVETask) ProtoMessage() {}
 
 func (x *PVETask) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[222]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[226]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15733,7 +15982,7 @@ func (x *PVETask) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVETask.ProtoReflect.Descriptor instead.
 func (*PVETask) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{222}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{226}
 }
 
 func (x *PVETask) GetNode() string {
@@ -15807,7 +16056,7 @@ type PVEBackups struct {
 
 func (x *PVEBackups) Reset() {
 	*x = PVEBackups{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[223]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[227]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15819,7 +16068,7 @@ func (x *PVEBackups) String() string {
 func (*PVEBackups) ProtoMessage() {}
 
 func (x *PVEBackups) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[223]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[227]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15832,7 +16081,7 @@ func (x *PVEBackups) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEBackups.ProtoReflect.Descriptor instead.
 func (*PVEBackups) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{223}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{227}
 }
 
 func (x *PVEBackups) GetState() PVEDatasetState {
@@ -15892,7 +16141,7 @@ type PVEBackupEvidence struct {
 
 func (x *PVEBackupEvidence) Reset() {
 	*x = PVEBackupEvidence{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[224]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[228]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -15904,7 +16153,7 @@ func (x *PVEBackupEvidence) String() string {
 func (*PVEBackupEvidence) ProtoMessage() {}
 
 func (x *PVEBackupEvidence) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[224]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[228]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -15917,7 +16166,7 @@ func (x *PVEBackupEvidence) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEBackupEvidence.ProtoReflect.Descriptor instead.
 func (*PVEBackupEvidence) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{224}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{228}
 }
 
 func (x *PVEBackupEvidence) GetSource() string {
@@ -15989,7 +16238,7 @@ type PVEMetrics struct {
 
 func (x *PVEMetrics) Reset() {
 	*x = PVEMetrics{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[225]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[229]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16001,7 +16250,7 @@ func (x *PVEMetrics) String() string {
 func (*PVEMetrics) ProtoMessage() {}
 
 func (x *PVEMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[225]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[229]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16014,7 +16263,7 @@ func (x *PVEMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEMetrics.ProtoReflect.Descriptor instead.
 func (*PVEMetrics) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{225}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{229}
 }
 
 func (x *PVEMetrics) GetState() PVEDatasetState {
@@ -16077,7 +16326,7 @@ type PVEMetric struct {
 
 func (x *PVEMetric) Reset() {
 	*x = PVEMetric{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[226]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[230]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16089,7 +16338,7 @@ func (x *PVEMetric) String() string {
 func (*PVEMetric) ProtoMessage() {}
 
 func (x *PVEMetric) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[226]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[230]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16102,7 +16351,7 @@ func (x *PVEMetric) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEMetric.ProtoReflect.Descriptor instead.
 func (*PVEMetric) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{226}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{230}
 }
 
 func (x *PVEMetric) GetName() string {
@@ -16143,7 +16392,7 @@ type ProbePVERemoteRequest struct {
 
 func (x *ProbePVERemoteRequest) Reset() {
 	*x = ProbePVERemoteRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[227]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[231]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16155,7 +16404,7 @@ func (x *ProbePVERemoteRequest) String() string {
 func (*ProbePVERemoteRequest) ProtoMessage() {}
 
 func (x *ProbePVERemoteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[227]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[231]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16168,7 +16417,7 @@ func (x *ProbePVERemoteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbePVERemoteRequest.ProtoReflect.Descriptor instead.
 func (*ProbePVERemoteRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{227}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{231}
 }
 
 func (x *ProbePVERemoteRequest) GetKind() string {
@@ -16204,7 +16453,7 @@ type PVEProbeEndpoint struct {
 
 func (x *PVEProbeEndpoint) Reset() {
 	*x = PVEProbeEndpoint{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[228]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[232]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16216,7 +16465,7 @@ func (x *PVEProbeEndpoint) String() string {
 func (*PVEProbeEndpoint) ProtoMessage() {}
 
 func (x *PVEProbeEndpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[228]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[232]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16229,7 +16478,7 @@ func (x *PVEProbeEndpoint) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEProbeEndpoint.ProtoReflect.Descriptor instead.
 func (*PVEProbeEndpoint) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{228}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{232}
 }
 
 func (x *PVEProbeEndpoint) GetHost() string {
@@ -16270,7 +16519,7 @@ type ProbePVERemoteResponse struct {
 
 func (x *ProbePVERemoteResponse) Reset() {
 	*x = ProbePVERemoteResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[229]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[233]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16282,7 +16531,7 @@ func (x *ProbePVERemoteResponse) String() string {
 func (*ProbePVERemoteResponse) ProtoMessage() {}
 
 func (x *ProbePVERemoteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[229]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[233]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16295,7 +16544,7 @@ func (x *ProbePVERemoteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbePVERemoteResponse.ProtoReflect.Descriptor instead.
 func (*ProbePVERemoteResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{229}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{233}
 }
 
 func (x *ProbePVERemoteResponse) GetEndpoints() []*PVEProbeEndpoint {
@@ -16341,7 +16590,7 @@ type PVEAdminRemote struct {
 
 func (x *PVEAdminRemote) Reset() {
 	*x = PVEAdminRemote{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[230]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[234]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16353,7 +16602,7 @@ func (x *PVEAdminRemote) String() string {
 func (*PVEAdminRemote) ProtoMessage() {}
 
 func (x *PVEAdminRemote) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[230]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[234]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16366,7 +16615,7 @@ func (x *PVEAdminRemote) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEAdminRemote.ProtoReflect.Descriptor instead.
 func (*PVEAdminRemote) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{230}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{234}
 }
 
 func (x *PVEAdminRemote) GetRemoteId() string {
@@ -16496,7 +16745,7 @@ type PVEGuestProvisionScope struct {
 
 func (x *PVEGuestProvisionScope) Reset() {
 	*x = PVEGuestProvisionScope{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[231]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[235]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16508,7 +16757,7 @@ func (x *PVEGuestProvisionScope) String() string {
 func (*PVEGuestProvisionScope) ProtoMessage() {}
 
 func (x *PVEGuestProvisionScope) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[231]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[235]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16521,7 +16770,7 @@ func (x *PVEGuestProvisionScope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEGuestProvisionScope.ProtoReflect.Descriptor instead.
 func (*PVEGuestProvisionScope) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{231}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{235}
 }
 
 func (x *PVEGuestProvisionScope) GetTemplatePool() string {
@@ -16576,7 +16825,7 @@ type PVEImagePrepareScope struct {
 
 func (x *PVEImagePrepareScope) Reset() {
 	*x = PVEImagePrepareScope{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[232]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[236]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16588,7 +16837,7 @@ func (x *PVEImagePrepareScope) String() string {
 func (*PVEImagePrepareScope) ProtoMessage() {}
 
 func (x *PVEImagePrepareScope) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[232]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[236]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16601,7 +16850,7 @@ func (x *PVEImagePrepareScope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEImagePrepareScope.ProtoReflect.Descriptor instead.
 func (*PVEImagePrepareScope) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{232}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{236}
 }
 
 func (x *PVEImagePrepareScope) GetStorages() []string {
@@ -16653,7 +16902,7 @@ type AddPVERemoteRequest struct {
 
 func (x *AddPVERemoteRequest) Reset() {
 	*x = AddPVERemoteRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[233]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[237]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16665,7 +16914,7 @@ func (x *AddPVERemoteRequest) String() string {
 func (*AddPVERemoteRequest) ProtoMessage() {}
 
 func (x *AddPVERemoteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[233]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[237]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16678,7 +16927,7 @@ func (x *AddPVERemoteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddPVERemoteRequest.ProtoReflect.Descriptor instead.
 func (*AddPVERemoteRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{233}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{237}
 }
 
 func (x *AddPVERemoteRequest) GetRemoteId() string {
@@ -16755,7 +17004,7 @@ type RotatePVETokenRequest struct {
 
 func (x *RotatePVETokenRequest) Reset() {
 	*x = RotatePVETokenRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[234]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[238]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16767,7 +17016,7 @@ func (x *RotatePVETokenRequest) String() string {
 func (*RotatePVETokenRequest) ProtoMessage() {}
 
 func (x *RotatePVETokenRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[234]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[238]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16780,7 +17029,7 @@ func (x *RotatePVETokenRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RotatePVETokenRequest.ProtoReflect.Descriptor instead.
 func (*RotatePVETokenRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{234}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{238}
 }
 
 func (x *RotatePVETokenRequest) GetRemoteId() string {
@@ -16813,7 +17062,7 @@ type RemovePVERemoteRequest struct {
 
 func (x *RemovePVERemoteRequest) Reset() {
 	*x = RemovePVERemoteRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[235]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[239]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16825,7 +17074,7 @@ func (x *RemovePVERemoteRequest) String() string {
 func (*RemovePVERemoteRequest) ProtoMessage() {}
 
 func (x *RemovePVERemoteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[235]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[239]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16838,7 +17087,7 @@ func (x *RemovePVERemoteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemovePVERemoteRequest.ProtoReflect.Descriptor instead.
 func (*RemovePVERemoteRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{235}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{239}
 }
 
 func (x *RemovePVERemoteRequest) GetRemoteId() string {
@@ -16856,7 +17105,7 @@ type ListPVEAdminRemotesRequest struct {
 
 func (x *ListPVEAdminRemotesRequest) Reset() {
 	*x = ListPVEAdminRemotesRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[236]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[240]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16868,7 +17117,7 @@ func (x *ListPVEAdminRemotesRequest) String() string {
 func (*ListPVEAdminRemotesRequest) ProtoMessage() {}
 
 func (x *ListPVEAdminRemotesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[236]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[240]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16881,7 +17130,7 @@ func (x *ListPVEAdminRemotesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPVEAdminRemotesRequest.ProtoReflect.Descriptor instead.
 func (*ListPVEAdminRemotesRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{236}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{240}
 }
 
 type SetPVERemoteSiteRequest struct {
@@ -16906,7 +17155,7 @@ type SetPVERemoteSiteRequest struct {
 
 func (x *SetPVERemoteSiteRequest) Reset() {
 	*x = SetPVERemoteSiteRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[237]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[241]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16918,7 +17167,7 @@ func (x *SetPVERemoteSiteRequest) String() string {
 func (*SetPVERemoteSiteRequest) ProtoMessage() {}
 
 func (x *SetPVERemoteSiteRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[237]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[241]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16931,7 +17180,7 @@ func (x *SetPVERemoteSiteRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetPVERemoteSiteRequest.ProtoReflect.Descriptor instead.
 func (*SetPVERemoteSiteRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{237}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{241}
 }
 
 func (x *SetPVERemoteSiteRequest) GetRemoteId() string {
@@ -16971,7 +17220,7 @@ type SetPVERemoteSiteResponse struct {
 
 func (x *SetPVERemoteSiteResponse) Reset() {
 	*x = SetPVERemoteSiteResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[238]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[242]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -16983,7 +17232,7 @@ func (x *SetPVERemoteSiteResponse) String() string {
 func (*SetPVERemoteSiteResponse) ProtoMessage() {}
 
 func (x *SetPVERemoteSiteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[238]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[242]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -16996,7 +17245,7 @@ func (x *SetPVERemoteSiteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetPVERemoteSiteResponse.ProtoReflect.Descriptor instead.
 func (*SetPVERemoteSiteResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{238}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{242}
 }
 
 func (x *SetPVERemoteSiteResponse) GetRemote() *PVEAdminRemote {
@@ -17015,7 +17264,7 @@ type ListPVEAdminRemotesResponse struct {
 
 func (x *ListPVEAdminRemotesResponse) Reset() {
 	*x = ListPVEAdminRemotesResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[239]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[243]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17027,7 +17276,7 @@ func (x *ListPVEAdminRemotesResponse) String() string {
 func (*ListPVEAdminRemotesResponse) ProtoMessage() {}
 
 func (x *ListPVEAdminRemotesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[239]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[243]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17040,7 +17289,7 @@ func (x *ListPVEAdminRemotesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPVEAdminRemotesResponse.ProtoReflect.Descriptor instead.
 func (*ListPVEAdminRemotesResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{239}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{243}
 }
 
 func (x *ListPVEAdminRemotesResponse) GetRemotes() []*PVEAdminRemote {
@@ -17063,7 +17312,7 @@ type ProposePVERepinRequest struct {
 
 func (x *ProposePVERepinRequest) Reset() {
 	*x = ProposePVERepinRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[240]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[244]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17075,7 +17324,7 @@ func (x *ProposePVERepinRequest) String() string {
 func (*ProposePVERepinRequest) ProtoMessage() {}
 
 func (x *ProposePVERepinRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[240]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[244]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17088,7 +17337,7 @@ func (x *ProposePVERepinRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposePVERepinRequest.ProtoReflect.Descriptor instead.
 func (*ProposePVERepinRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{240}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{244}
 }
 
 func (x *ProposePVERepinRequest) GetRemoteId() string {
@@ -17134,7 +17383,7 @@ type CommitPVERepinRequest struct {
 
 func (x *CommitPVERepinRequest) Reset() {
 	*x = CommitPVERepinRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[241]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[245]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17146,7 +17395,7 @@ func (x *CommitPVERepinRequest) String() string {
 func (*CommitPVERepinRequest) ProtoMessage() {}
 
 func (x *CommitPVERepinRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[241]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[245]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17159,7 +17408,7 @@ func (x *CommitPVERepinRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitPVERepinRequest.ProtoReflect.Descriptor instead.
 func (*CommitPVERepinRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{241}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{245}
 }
 
 func (x *CommitPVERepinRequest) GetRemoteId() string {
@@ -17206,7 +17455,7 @@ type AddPVERemoteResponse struct {
 
 func (x *AddPVERemoteResponse) Reset() {
 	*x = AddPVERemoteResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[242]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[246]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17218,7 +17467,7 @@ func (x *AddPVERemoteResponse) String() string {
 func (*AddPVERemoteResponse) ProtoMessage() {}
 
 func (x *AddPVERemoteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[242]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[246]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17231,7 +17480,7 @@ func (x *AddPVERemoteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddPVERemoteResponse.ProtoReflect.Descriptor instead.
 func (*AddPVERemoteResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{242}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{246}
 }
 
 func (x *AddPVERemoteResponse) GetRemote() *PVEAdminRemote {
@@ -17250,7 +17499,7 @@ type RotatePVETokenResponse struct {
 
 func (x *RotatePVETokenResponse) Reset() {
 	*x = RotatePVETokenResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[243]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[247]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17262,7 +17511,7 @@ func (x *RotatePVETokenResponse) String() string {
 func (*RotatePVETokenResponse) ProtoMessage() {}
 
 func (x *RotatePVETokenResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[243]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[247]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17275,7 +17524,7 @@ func (x *RotatePVETokenResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RotatePVETokenResponse.ProtoReflect.Descriptor instead.
 func (*RotatePVETokenResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{243}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{247}
 }
 
 func (x *RotatePVETokenResponse) GetRemote() *PVEAdminRemote {
@@ -17294,7 +17543,7 @@ type RemovePVERemoteResponse struct {
 
 func (x *RemovePVERemoteResponse) Reset() {
 	*x = RemovePVERemoteResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[244]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[248]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17306,7 +17555,7 @@ func (x *RemovePVERemoteResponse) String() string {
 func (*RemovePVERemoteResponse) ProtoMessage() {}
 
 func (x *RemovePVERemoteResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[244]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[248]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17319,7 +17568,7 @@ func (x *RemovePVERemoteResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemovePVERemoteResponse.ProtoReflect.Descriptor instead.
 func (*RemovePVERemoteResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{244}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{248}
 }
 
 func (x *RemovePVERemoteResponse) GetRemote() *PVEAdminRemote {
@@ -17338,7 +17587,7 @@ type CommitPVERepinResponse struct {
 
 func (x *CommitPVERepinResponse) Reset() {
 	*x = CommitPVERepinResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[245]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[249]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17350,7 +17599,7 @@ func (x *CommitPVERepinResponse) String() string {
 func (*CommitPVERepinResponse) ProtoMessage() {}
 
 func (x *CommitPVERepinResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[245]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[249]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17363,7 +17612,7 @@ func (x *CommitPVERepinResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitPVERepinResponse.ProtoReflect.Descriptor instead.
 func (*CommitPVERepinResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{245}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{249}
 }
 
 func (x *CommitPVERepinResponse) GetRemote() *PVEAdminRemote {
@@ -17382,7 +17631,7 @@ type ProposePVERepinResponse struct {
 
 func (x *ProposePVERepinResponse) Reset() {
 	*x = ProposePVERepinResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[246]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[250]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17394,7 +17643,7 @@ func (x *ProposePVERepinResponse) String() string {
 func (*ProposePVERepinResponse) ProtoMessage() {}
 
 func (x *ProposePVERepinResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[246]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[250]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17407,7 +17656,7 @@ func (x *ProposePVERepinResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposePVERepinResponse.ProtoReflect.Descriptor instead.
 func (*ProposePVERepinResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{246}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{250}
 }
 
 func (x *ProposePVERepinResponse) GetPermit() *ProposeExecutionResponse {
@@ -17437,7 +17686,7 @@ type PVEGuestPowerTarget struct {
 
 func (x *PVEGuestPowerTarget) Reset() {
 	*x = PVEGuestPowerTarget{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[247]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[251]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17449,7 +17698,7 @@ func (x *PVEGuestPowerTarget) String() string {
 func (*PVEGuestPowerTarget) ProtoMessage() {}
 
 func (x *PVEGuestPowerTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[247]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[251]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17462,7 +17711,7 @@ func (x *PVEGuestPowerTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEGuestPowerTarget.ProtoReflect.Descriptor instead.
 func (*PVEGuestPowerTarget) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{247}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{251}
 }
 
 func (x *PVEGuestPowerTarget) GetRemoteId() string {
@@ -17516,7 +17765,7 @@ type ProposePVEGuestPowerRequest struct {
 
 func (x *ProposePVEGuestPowerRequest) Reset() {
 	*x = ProposePVEGuestPowerRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[248]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[252]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17528,7 +17777,7 @@ func (x *ProposePVEGuestPowerRequest) String() string {
 func (*ProposePVEGuestPowerRequest) ProtoMessage() {}
 
 func (x *ProposePVEGuestPowerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[248]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[252]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17541,7 +17790,7 @@ func (x *ProposePVEGuestPowerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposePVEGuestPowerRequest.ProtoReflect.Descriptor instead.
 func (*ProposePVEGuestPowerRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{248}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{252}
 }
 
 func (x *ProposePVEGuestPowerRequest) GetTarget() *PVEGuestPowerTarget {
@@ -17560,7 +17809,7 @@ type ProposePVEGuestPowerResponse struct {
 
 func (x *ProposePVEGuestPowerResponse) Reset() {
 	*x = ProposePVEGuestPowerResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[249]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[253]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17572,7 +17821,7 @@ func (x *ProposePVEGuestPowerResponse) String() string {
 func (*ProposePVEGuestPowerResponse) ProtoMessage() {}
 
 func (x *ProposePVEGuestPowerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[249]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[253]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17585,7 +17834,7 @@ func (x *ProposePVEGuestPowerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposePVEGuestPowerResponse.ProtoReflect.Descriptor instead.
 func (*ProposePVEGuestPowerResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{249}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{253}
 }
 
 func (x *ProposePVEGuestPowerResponse) GetPermit() *ProposeExecutionResponse {
@@ -17606,7 +17855,7 @@ type CommitPVEGuestPowerRequest struct {
 
 func (x *CommitPVEGuestPowerRequest) Reset() {
 	*x = CommitPVEGuestPowerRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[250]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[254]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17618,7 +17867,7 @@ func (x *CommitPVEGuestPowerRequest) String() string {
 func (*CommitPVEGuestPowerRequest) ProtoMessage() {}
 
 func (x *CommitPVEGuestPowerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[250]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[254]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17631,7 +17880,7 @@ func (x *CommitPVEGuestPowerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitPVEGuestPowerRequest.ProtoReflect.Descriptor instead.
 func (*CommitPVEGuestPowerRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{250}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{254}
 }
 
 func (x *CommitPVEGuestPowerRequest) GetTarget() *PVEGuestPowerTarget {
@@ -17662,7 +17911,7 @@ type PVEGuestPowerStep struct {
 
 func (x *PVEGuestPowerStep) Reset() {
 	*x = PVEGuestPowerStep{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[251]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[255]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17674,7 +17923,7 @@ func (x *PVEGuestPowerStep) String() string {
 func (*PVEGuestPowerStep) ProtoMessage() {}
 
 func (x *PVEGuestPowerStep) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[251]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[255]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17687,7 +17936,7 @@ func (x *PVEGuestPowerStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEGuestPowerStep.ProtoReflect.Descriptor instead.
 func (*PVEGuestPowerStep) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{251}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{255}
 }
 
 func (x *PVEGuestPowerStep) GetState() string {
@@ -17721,7 +17970,7 @@ type CommitPVEGuestPowerResponse struct {
 
 func (x *CommitPVEGuestPowerResponse) Reset() {
 	*x = CommitPVEGuestPowerResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[252]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[256]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17733,7 +17982,7 @@ func (x *CommitPVEGuestPowerResponse) String() string {
 func (*CommitPVEGuestPowerResponse) ProtoMessage() {}
 
 func (x *CommitPVEGuestPowerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[252]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[256]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17746,7 +17995,7 @@ func (x *CommitPVEGuestPowerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitPVEGuestPowerResponse.ProtoReflect.Descriptor instead.
 func (*CommitPVEGuestPowerResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{252}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{256}
 }
 
 func (x *CommitPVEGuestPowerResponse) GetExecutionId() string {
@@ -17790,7 +18039,7 @@ type PVEGuestSnapshotTarget struct {
 
 func (x *PVEGuestSnapshotTarget) Reset() {
 	*x = PVEGuestSnapshotTarget{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[253]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[257]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17802,7 +18051,7 @@ func (x *PVEGuestSnapshotTarget) String() string {
 func (*PVEGuestSnapshotTarget) ProtoMessage() {}
 
 func (x *PVEGuestSnapshotTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[253]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[257]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17815,7 +18064,7 @@ func (x *PVEGuestSnapshotTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEGuestSnapshotTarget.ProtoReflect.Descriptor instead.
 func (*PVEGuestSnapshotTarget) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{253}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{257}
 }
 
 func (x *PVEGuestSnapshotTarget) GetRemoteId() string {
@@ -17895,7 +18144,7 @@ type PVESnapshotIdentity struct {
 
 func (x *PVESnapshotIdentity) Reset() {
 	*x = PVESnapshotIdentity{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[254]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[258]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17907,7 +18156,7 @@ func (x *PVESnapshotIdentity) String() string {
 func (*PVESnapshotIdentity) ProtoMessage() {}
 
 func (x *PVESnapshotIdentity) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[254]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[258]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17920,7 +18169,7 @@ func (x *PVESnapshotIdentity) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVESnapshotIdentity.ProtoReflect.Descriptor instead.
 func (*PVESnapshotIdentity) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{254}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{258}
 }
 
 func (x *PVESnapshotIdentity) GetName() string {
@@ -17960,7 +18209,7 @@ type ProposePVEGuestSnapshotRequest struct {
 
 func (x *ProposePVEGuestSnapshotRequest) Reset() {
 	*x = ProposePVEGuestSnapshotRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[255]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[259]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -17972,7 +18221,7 @@ func (x *ProposePVEGuestSnapshotRequest) String() string {
 func (*ProposePVEGuestSnapshotRequest) ProtoMessage() {}
 
 func (x *ProposePVEGuestSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[255]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[259]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -17985,7 +18234,7 @@ func (x *ProposePVEGuestSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposePVEGuestSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*ProposePVEGuestSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{255}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{259}
 }
 
 func (x *ProposePVEGuestSnapshotRequest) GetTarget() *PVEGuestSnapshotTarget {
@@ -18009,7 +18258,7 @@ type ProposePVEGuestSnapshotResponse struct {
 
 func (x *ProposePVEGuestSnapshotResponse) Reset() {
 	*x = ProposePVEGuestSnapshotResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[256]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[260]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18021,7 +18270,7 @@ func (x *ProposePVEGuestSnapshotResponse) String() string {
 func (*ProposePVEGuestSnapshotResponse) ProtoMessage() {}
 
 func (x *ProposePVEGuestSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[256]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[260]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18034,7 +18283,7 @@ func (x *ProposePVEGuestSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposePVEGuestSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*ProposePVEGuestSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{256}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{260}
 }
 
 func (x *ProposePVEGuestSnapshotResponse) GetPermit() *ProposeExecutionResponse {
@@ -18070,7 +18319,7 @@ type CommitPVEGuestSnapshotRequest struct {
 
 func (x *CommitPVEGuestSnapshotRequest) Reset() {
 	*x = CommitPVEGuestSnapshotRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[257]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[261]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18082,7 +18331,7 @@ func (x *CommitPVEGuestSnapshotRequest) String() string {
 func (*CommitPVEGuestSnapshotRequest) ProtoMessage() {}
 
 func (x *CommitPVEGuestSnapshotRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[257]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[261]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18095,7 +18344,7 @@ func (x *CommitPVEGuestSnapshotRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitPVEGuestSnapshotRequest.ProtoReflect.Descriptor instead.
 func (*CommitPVEGuestSnapshotRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{257}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{261}
 }
 
 func (x *CommitPVEGuestSnapshotRequest) GetTarget() *PVEGuestSnapshotTarget {
@@ -18122,7 +18371,7 @@ type CommitPVEGuestSnapshotResponse struct {
 
 func (x *CommitPVEGuestSnapshotResponse) Reset() {
 	*x = CommitPVEGuestSnapshotResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[258]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[262]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18134,7 +18383,7 @@ func (x *CommitPVEGuestSnapshotResponse) String() string {
 func (*CommitPVEGuestSnapshotResponse) ProtoMessage() {}
 
 func (x *CommitPVEGuestSnapshotResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[258]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[262]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18147,7 +18396,7 @@ func (x *CommitPVEGuestSnapshotResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitPVEGuestSnapshotResponse.ProtoReflect.Descriptor instead.
 func (*CommitPVEGuestSnapshotResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{258}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{262}
 }
 
 func (x *CommitPVEGuestSnapshotResponse) GetExecutionId() string {
@@ -18181,7 +18430,7 @@ type PVETemplateRef struct {
 
 func (x *PVETemplateRef) Reset() {
 	*x = PVETemplateRef{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[259]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[263]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18193,7 +18442,7 @@ func (x *PVETemplateRef) String() string {
 func (*PVETemplateRef) ProtoMessage() {}
 
 func (x *PVETemplateRef) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[259]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[263]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18206,7 +18455,7 @@ func (x *PVETemplateRef) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVETemplateRef.ProtoReflect.Descriptor instead.
 func (*PVETemplateRef) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{259}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{263}
 }
 
 func (x *PVETemplateRef) GetRemoteId() string {
@@ -18274,7 +18523,7 @@ type PVEProvisionNIC struct {
 
 func (x *PVEProvisionNIC) Reset() {
 	*x = PVEProvisionNIC{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[260]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[264]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18286,7 +18535,7 @@ func (x *PVEProvisionNIC) String() string {
 func (*PVEProvisionNIC) ProtoMessage() {}
 
 func (x *PVEProvisionNIC) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[260]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[264]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18299,7 +18548,7 @@ func (x *PVEProvisionNIC) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEProvisionNIC.ProtoReflect.Descriptor instead.
 func (*PVEProvisionNIC) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{260}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{264}
 }
 
 func (x *PVEProvisionNIC) GetModel() string {
@@ -18350,7 +18599,7 @@ type PVEIPAMBinding struct {
 
 func (x *PVEIPAMBinding) Reset() {
 	*x = PVEIPAMBinding{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[261]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[265]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18362,7 +18611,7 @@ func (x *PVEIPAMBinding) String() string {
 func (*PVEIPAMBinding) ProtoMessage() {}
 
 func (x *PVEIPAMBinding) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[261]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[265]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18375,7 +18624,7 @@ func (x *PVEIPAMBinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEIPAMBinding.ProtoReflect.Descriptor instead.
 func (*PVEIPAMBinding) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{261}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{265}
 }
 
 func (x *PVEIPAMBinding) GetNetworkId() string {
@@ -18473,7 +18722,7 @@ type PVEGuestProvisionSpec struct {
 
 func (x *PVEGuestProvisionSpec) Reset() {
 	*x = PVEGuestProvisionSpec{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[262]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[266]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18485,7 +18734,7 @@ func (x *PVEGuestProvisionSpec) String() string {
 func (*PVEGuestProvisionSpec) ProtoMessage() {}
 
 func (x *PVEGuestProvisionSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[262]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[266]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18498,7 +18747,7 @@ func (x *PVEGuestProvisionSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEGuestProvisionSpec.ProtoReflect.Descriptor instead.
 func (*PVEGuestProvisionSpec) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{262}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{266}
 }
 
 func (x *PVEGuestProvisionSpec) GetRemoteId() string {
@@ -18643,7 +18892,7 @@ type ProposePVEGuestProvisionRequest struct {
 
 func (x *ProposePVEGuestProvisionRequest) Reset() {
 	*x = ProposePVEGuestProvisionRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[263]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[267]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18655,7 +18904,7 @@ func (x *ProposePVEGuestProvisionRequest) String() string {
 func (*ProposePVEGuestProvisionRequest) ProtoMessage() {}
 
 func (x *ProposePVEGuestProvisionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[263]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[267]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18668,7 +18917,7 @@ func (x *ProposePVEGuestProvisionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposePVEGuestProvisionRequest.ProtoReflect.Descriptor instead.
 func (*ProposePVEGuestProvisionRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{263}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{267}
 }
 
 func (x *ProposePVEGuestProvisionRequest) GetSpec() *PVEGuestProvisionSpec {
@@ -18693,7 +18942,7 @@ type ProposePVEGuestProvisionResponse struct {
 
 func (x *ProposePVEGuestProvisionResponse) Reset() {
 	*x = ProposePVEGuestProvisionResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[264]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[268]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18705,7 +18954,7 @@ func (x *ProposePVEGuestProvisionResponse) String() string {
 func (*ProposePVEGuestProvisionResponse) ProtoMessage() {}
 
 func (x *ProposePVEGuestProvisionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[264]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[268]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18718,7 +18967,7 @@ func (x *ProposePVEGuestProvisionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposePVEGuestProvisionResponse.ProtoReflect.Descriptor instead.
 func (*ProposePVEGuestProvisionResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{264}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{268}
 }
 
 func (x *ProposePVEGuestProvisionResponse) GetPermit() *ProposeExecutionResponse {
@@ -18761,7 +19010,7 @@ type CommitPVEGuestProvisionRequest struct {
 
 func (x *CommitPVEGuestProvisionRequest) Reset() {
 	*x = CommitPVEGuestProvisionRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[265]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[269]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18773,7 +19022,7 @@ func (x *CommitPVEGuestProvisionRequest) String() string {
 func (*CommitPVEGuestProvisionRequest) ProtoMessage() {}
 
 func (x *CommitPVEGuestProvisionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[265]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[269]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18786,7 +19035,7 @@ func (x *CommitPVEGuestProvisionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitPVEGuestProvisionRequest.ProtoReflect.Descriptor instead.
 func (*CommitPVEGuestProvisionRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{265}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{269}
 }
 
 func (x *CommitPVEGuestProvisionRequest) GetSpec() *PVEGuestProvisionSpec {
@@ -18826,7 +19075,7 @@ type CommitPVEGuestProvisionResponse struct {
 
 func (x *CommitPVEGuestProvisionResponse) Reset() {
 	*x = CommitPVEGuestProvisionResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[266]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[270]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18838,7 +19087,7 @@ func (x *CommitPVEGuestProvisionResponse) String() string {
 func (*CommitPVEGuestProvisionResponse) ProtoMessage() {}
 
 func (x *CommitPVEGuestProvisionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[266]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[270]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18851,7 +19100,7 @@ func (x *CommitPVEGuestProvisionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitPVEGuestProvisionResponse.ProtoReflect.Descriptor instead.
 func (*CommitPVEGuestProvisionResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{266}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{270}
 }
 
 func (x *CommitPVEGuestProvisionResponse) GetExecutionId() string {
@@ -18909,7 +19158,7 @@ type PVEImagePrepareSpec struct {
 
 func (x *PVEImagePrepareSpec) Reset() {
 	*x = PVEImagePrepareSpec{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[267]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[271]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -18921,7 +19170,7 @@ func (x *PVEImagePrepareSpec) String() string {
 func (*PVEImagePrepareSpec) ProtoMessage() {}
 
 func (x *PVEImagePrepareSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[267]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[271]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -18934,7 +19183,7 @@ func (x *PVEImagePrepareSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEImagePrepareSpec.ProtoReflect.Descriptor instead.
 func (*PVEImagePrepareSpec) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{267}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{271}
 }
 
 func (x *PVEImagePrepareSpec) GetRemoteId() string {
@@ -18988,7 +19237,7 @@ type ProposePVEImagePrepareRequest struct {
 
 func (x *ProposePVEImagePrepareRequest) Reset() {
 	*x = ProposePVEImagePrepareRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[268]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[272]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19000,7 +19249,7 @@ func (x *ProposePVEImagePrepareRequest) String() string {
 func (*ProposePVEImagePrepareRequest) ProtoMessage() {}
 
 func (x *ProposePVEImagePrepareRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[268]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[272]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19013,7 +19262,7 @@ func (x *ProposePVEImagePrepareRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposePVEImagePrepareRequest.ProtoReflect.Descriptor instead.
 func (*ProposePVEImagePrepareRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{268}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{272}
 }
 
 func (x *ProposePVEImagePrepareRequest) GetSpec() *PVEImagePrepareSpec {
@@ -19034,7 +19283,7 @@ type ProposePVEImagePrepareResponse struct {
 
 func (x *ProposePVEImagePrepareResponse) Reset() {
 	*x = ProposePVEImagePrepareResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[269]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[273]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19046,7 +19295,7 @@ func (x *ProposePVEImagePrepareResponse) String() string {
 func (*ProposePVEImagePrepareResponse) ProtoMessage() {}
 
 func (x *ProposePVEImagePrepareResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[269]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[273]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19059,7 +19308,7 @@ func (x *ProposePVEImagePrepareResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposePVEImagePrepareResponse.ProtoReflect.Descriptor instead.
 func (*ProposePVEImagePrepareResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{269}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{273}
 }
 
 func (x *ProposePVEImagePrepareResponse) GetPermit() *ProposeExecutionResponse {
@@ -19087,7 +19336,7 @@ type CommitPVEImagePrepareRequest struct {
 
 func (x *CommitPVEImagePrepareRequest) Reset() {
 	*x = CommitPVEImagePrepareRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[270]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[274]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19099,7 +19348,7 @@ func (x *CommitPVEImagePrepareRequest) String() string {
 func (*CommitPVEImagePrepareRequest) ProtoMessage() {}
 
 func (x *CommitPVEImagePrepareRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[270]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[274]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19112,7 +19361,7 @@ func (x *CommitPVEImagePrepareRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitPVEImagePrepareRequest.ProtoReflect.Descriptor instead.
 func (*CommitPVEImagePrepareRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{270}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{274}
 }
 
 func (x *CommitPVEImagePrepareRequest) GetSpec() *PVEImagePrepareSpec {
@@ -19140,7 +19389,7 @@ type CommitPVEImagePrepareResponse struct {
 
 func (x *CommitPVEImagePrepareResponse) Reset() {
 	*x = CommitPVEImagePrepareResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[271]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[275]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19152,7 +19401,7 @@ func (x *CommitPVEImagePrepareResponse) String() string {
 func (*CommitPVEImagePrepareResponse) ProtoMessage() {}
 
 func (x *CommitPVEImagePrepareResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[271]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[275]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19165,7 +19414,7 @@ func (x *CommitPVEImagePrepareResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitPVEImagePrepareResponse.ProtoReflect.Descriptor instead.
 func (*CommitPVEImagePrepareResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{271}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{275}
 }
 
 func (x *CommitPVEImagePrepareResponse) GetExecutionId() string {
@@ -19205,7 +19454,7 @@ type PVECatalogImage struct {
 
 func (x *PVECatalogImage) Reset() {
 	*x = PVECatalogImage{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[272]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[276]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19217,7 +19466,7 @@ func (x *PVECatalogImage) String() string {
 func (*PVECatalogImage) ProtoMessage() {}
 
 func (x *PVECatalogImage) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[272]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[276]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19230,7 +19479,7 @@ func (x *PVECatalogImage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVECatalogImage.ProtoReflect.Descriptor instead.
 func (*PVECatalogImage) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{272}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{276}
 }
 
 func (x *PVECatalogImage) GetId() string {
@@ -19298,7 +19547,7 @@ type PVEImage struct {
 
 func (x *PVEImage) Reset() {
 	*x = PVEImage{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[273]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[277]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19310,7 +19559,7 @@ func (x *PVEImage) String() string {
 func (*PVEImage) ProtoMessage() {}
 
 func (x *PVEImage) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[273]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[277]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19323,7 +19572,7 @@ func (x *PVEImage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVEImage.ProtoReflect.Descriptor instead.
 func (*PVEImage) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{273}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{277}
 }
 
 func (x *PVEImage) GetImage() *PVECatalogImage {
@@ -19382,7 +19631,7 @@ type PVETemplateRecord struct {
 
 func (x *PVETemplateRecord) Reset() {
 	*x = PVETemplateRecord{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[274]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[278]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19394,7 +19643,7 @@ func (x *PVETemplateRecord) String() string {
 func (*PVETemplateRecord) ProtoMessage() {}
 
 func (x *PVETemplateRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[274]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[278]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19407,7 +19656,7 @@ func (x *PVETemplateRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PVETemplateRecord.ProtoReflect.Descriptor instead.
 func (*PVETemplateRecord) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{274}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{278}
 }
 
 func (x *PVETemplateRecord) GetRemoteId() string {
@@ -19502,7 +19751,7 @@ type ListPVEImagesRequest struct {
 
 func (x *ListPVEImagesRequest) Reset() {
 	*x = ListPVEImagesRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[275]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[279]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19514,7 +19763,7 @@ func (x *ListPVEImagesRequest) String() string {
 func (*ListPVEImagesRequest) ProtoMessage() {}
 
 func (x *ListPVEImagesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[275]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[279]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19527,7 +19776,7 @@ func (x *ListPVEImagesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPVEImagesRequest.ProtoReflect.Descriptor instead.
 func (*ListPVEImagesRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{275}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{279}
 }
 
 type ListPVEImagesResponse struct {
@@ -19545,7 +19794,7 @@ type ListPVEImagesResponse struct {
 
 func (x *ListPVEImagesResponse) Reset() {
 	*x = ListPVEImagesResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[276]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[280]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19557,7 +19806,7 @@ func (x *ListPVEImagesResponse) String() string {
 func (*ListPVEImagesResponse) ProtoMessage() {}
 
 func (x *ListPVEImagesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[276]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[280]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19570,7 +19819,7 @@ func (x *ListPVEImagesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPVEImagesResponse.ProtoReflect.Descriptor instead.
 func (*ListPVEImagesResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{276}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{280}
 }
 
 func (x *ListPVEImagesResponse) GetCatalogSequence() int64 {
@@ -19611,7 +19860,7 @@ type AddPVELocalImageRequest struct {
 
 func (x *AddPVELocalImageRequest) Reset() {
 	*x = AddPVELocalImageRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[277]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[281]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19623,7 +19872,7 @@ func (x *AddPVELocalImageRequest) String() string {
 func (*AddPVELocalImageRequest) ProtoMessage() {}
 
 func (x *AddPVELocalImageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[277]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[281]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19636,7 +19885,7 @@ func (x *AddPVELocalImageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddPVELocalImageRequest.ProtoReflect.Descriptor instead.
 func (*AddPVELocalImageRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{277}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{281}
 }
 
 func (x *AddPVELocalImageRequest) GetImage() *PVECatalogImage {
@@ -19654,7 +19903,7 @@ type AddPVELocalImageResponse struct {
 
 func (x *AddPVELocalImageResponse) Reset() {
 	*x = AddPVELocalImageResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[278]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[282]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19666,7 +19915,7 @@ func (x *AddPVELocalImageResponse) String() string {
 func (*AddPVELocalImageResponse) ProtoMessage() {}
 
 func (x *AddPVELocalImageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[278]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[282]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19679,7 +19928,7 @@ func (x *AddPVELocalImageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddPVELocalImageResponse.ProtoReflect.Descriptor instead.
 func (*AddPVELocalImageResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{278}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{282}
 }
 
 type RemovePVELocalImageRequest struct {
@@ -19692,7 +19941,7 @@ type RemovePVELocalImageRequest struct {
 
 func (x *RemovePVELocalImageRequest) Reset() {
 	*x = RemovePVELocalImageRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[279]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[283]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19704,7 +19953,7 @@ func (x *RemovePVELocalImageRequest) String() string {
 func (*RemovePVELocalImageRequest) ProtoMessage() {}
 
 func (x *RemovePVELocalImageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[279]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[283]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19717,7 +19966,7 @@ func (x *RemovePVELocalImageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemovePVELocalImageRequest.ProtoReflect.Descriptor instead.
 func (*RemovePVELocalImageRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{279}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{283}
 }
 
 func (x *RemovePVELocalImageRequest) GetImageId() string {
@@ -19737,7 +19986,7 @@ type RemovePVELocalImageResponse struct {
 
 func (x *RemovePVELocalImageResponse) Reset() {
 	*x = RemovePVELocalImageResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[280]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[284]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19749,7 +19998,7 @@ func (x *RemovePVELocalImageResponse) String() string {
 func (*RemovePVELocalImageResponse) ProtoMessage() {}
 
 func (x *RemovePVELocalImageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[280]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[284]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19762,7 +20011,7 @@ func (x *RemovePVELocalImageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemovePVELocalImageResponse.ProtoReflect.Descriptor instead.
 func (*RemovePVELocalImageResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{280}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{284}
 }
 
 func (x *RemovePVELocalImageResponse) GetRemoved() bool {
@@ -19782,7 +20031,7 @@ type ProposeReadGrantRequest struct {
 
 func (x *ProposeReadGrantRequest) Reset() {
 	*x = ProposeReadGrantRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[281]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[285]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19794,7 +20043,7 @@ func (x *ProposeReadGrantRequest) String() string {
 func (*ProposeReadGrantRequest) ProtoMessage() {}
 
 func (x *ProposeReadGrantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[281]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[285]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19807,7 +20056,7 @@ func (x *ProposeReadGrantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposeReadGrantRequest.ProtoReflect.Descriptor instead.
 func (*ProposeReadGrantRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{281}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{285}
 }
 
 func (x *ProposeReadGrantRequest) GetGrantJson() []byte {
@@ -19832,7 +20081,7 @@ type ProposeReadGrantResponse struct {
 
 func (x *ProposeReadGrantResponse) Reset() {
 	*x = ProposeReadGrantResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[282]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[286]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19844,7 +20093,7 @@ func (x *ProposeReadGrantResponse) String() string {
 func (*ProposeReadGrantResponse) ProtoMessage() {}
 
 func (x *ProposeReadGrantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[282]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[286]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19857,7 +20106,7 @@ func (x *ProposeReadGrantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposeReadGrantResponse.ProtoReflect.Descriptor instead.
 func (*ProposeReadGrantResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{282}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{286}
 }
 
 func (x *ProposeReadGrantResponse) GetGrantDigest() string {
@@ -19914,7 +20163,7 @@ type CommitReadGrantRequest struct {
 
 func (x *CommitReadGrantRequest) Reset() {
 	*x = CommitReadGrantRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[283]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[287]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19926,7 +20175,7 @@ func (x *CommitReadGrantRequest) String() string {
 func (*CommitReadGrantRequest) ProtoMessage() {}
 
 func (x *CommitReadGrantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[283]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[287]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19939,7 +20188,7 @@ func (x *CommitReadGrantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitReadGrantRequest.ProtoReflect.Descriptor instead.
 func (*CommitReadGrantRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{283}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{287}
 }
 
 func (x *CommitReadGrantRequest) GetGrantDigest() string {
@@ -19973,7 +20222,7 @@ type ReadGrant struct {
 
 func (x *ReadGrant) Reset() {
 	*x = ReadGrant{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[284]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[288]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -19985,7 +20234,7 @@ func (x *ReadGrant) String() string {
 func (*ReadGrant) ProtoMessage() {}
 
 func (x *ReadGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[284]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[288]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -19998,7 +20247,7 @@ func (x *ReadGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadGrant.ProtoReflect.Descriptor instead.
 func (*ReadGrant) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{284}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{288}
 }
 
 func (x *ReadGrant) GetGrantId() string {
@@ -20059,7 +20308,7 @@ type CommitReadGrantResponse struct {
 
 func (x *CommitReadGrantResponse) Reset() {
 	*x = CommitReadGrantResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[285]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[289]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20071,7 +20320,7 @@ func (x *CommitReadGrantResponse) String() string {
 func (*CommitReadGrantResponse) ProtoMessage() {}
 
 func (x *CommitReadGrantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[285]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[289]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20084,7 +20333,7 @@ func (x *CommitReadGrantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitReadGrantResponse.ProtoReflect.Descriptor instead.
 func (*CommitReadGrantResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{285}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{289}
 }
 
 func (x *CommitReadGrantResponse) GetGrant() *ReadGrant {
@@ -20102,7 +20351,7 @@ type ListPendingReadGrantsRequest struct {
 
 func (x *ListPendingReadGrantsRequest) Reset() {
 	*x = ListPendingReadGrantsRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[286]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[290]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20114,7 +20363,7 @@ func (x *ListPendingReadGrantsRequest) String() string {
 func (*ListPendingReadGrantsRequest) ProtoMessage() {}
 
 func (x *ListPendingReadGrantsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[286]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[290]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20127,7 +20376,7 @@ func (x *ListPendingReadGrantsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPendingReadGrantsRequest.ProtoReflect.Descriptor instead.
 func (*ListPendingReadGrantsRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{286}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{290}
 }
 
 type PendingReadGrant struct {
@@ -20141,7 +20390,7 @@ type PendingReadGrant struct {
 
 func (x *PendingReadGrant) Reset() {
 	*x = PendingReadGrant{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[287]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[291]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20153,7 +20402,7 @@ func (x *PendingReadGrant) String() string {
 func (*PendingReadGrant) ProtoMessage() {}
 
 func (x *PendingReadGrant) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[287]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[291]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20166,7 +20415,7 @@ func (x *PendingReadGrant) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PendingReadGrant.ProtoReflect.Descriptor instead.
 func (*PendingReadGrant) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{287}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{291}
 }
 
 func (x *PendingReadGrant) GetGrantDigest() string {
@@ -20201,7 +20450,7 @@ type ListPendingReadGrantsResponse struct {
 
 func (x *ListPendingReadGrantsResponse) Reset() {
 	*x = ListPendingReadGrantsResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[288]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[292]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20213,7 +20462,7 @@ func (x *ListPendingReadGrantsResponse) String() string {
 func (*ListPendingReadGrantsResponse) ProtoMessage() {}
 
 func (x *ListPendingReadGrantsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[288]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[292]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20226,7 +20475,7 @@ func (x *ListPendingReadGrantsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPendingReadGrantsResponse.ProtoReflect.Descriptor instead.
 func (*ListPendingReadGrantsResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{288}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{292}
 }
 
 func (x *ListPendingReadGrantsResponse) GetGrants() []*PendingReadGrant {
@@ -20245,7 +20494,7 @@ type ApproveReadGrantCLIRequest struct {
 
 func (x *ApproveReadGrantCLIRequest) Reset() {
 	*x = ApproveReadGrantCLIRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[289]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[293]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20257,7 +20506,7 @@ func (x *ApproveReadGrantCLIRequest) String() string {
 func (*ApproveReadGrantCLIRequest) ProtoMessage() {}
 
 func (x *ApproveReadGrantCLIRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[289]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[293]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20270,7 +20519,7 @@ func (x *ApproveReadGrantCLIRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveReadGrantCLIRequest.ProtoReflect.Descriptor instead.
 func (*ApproveReadGrantCLIRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{289}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{293}
 }
 
 func (x *ApproveReadGrantCLIRequest) GetGrantDigest() string {
@@ -20289,7 +20538,7 @@ type ApproveReadGrantCLIResponse struct {
 
 func (x *ApproveReadGrantCLIResponse) Reset() {
 	*x = ApproveReadGrantCLIResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[290]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[294]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20301,7 +20550,7 @@ func (x *ApproveReadGrantCLIResponse) String() string {
 func (*ApproveReadGrantCLIResponse) ProtoMessage() {}
 
 func (x *ApproveReadGrantCLIResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[290]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[294]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20314,7 +20563,7 @@ func (x *ApproveReadGrantCLIResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveReadGrantCLIResponse.ProtoReflect.Descriptor instead.
 func (*ApproveReadGrantCLIResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{290}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{294}
 }
 
 func (x *ApproveReadGrantCLIResponse) GetGrant() *ReadGrant {
@@ -20332,7 +20581,7 @@ type ListReadGrantsRequest struct {
 
 func (x *ListReadGrantsRequest) Reset() {
 	*x = ListReadGrantsRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[291]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[295]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20344,7 +20593,7 @@ func (x *ListReadGrantsRequest) String() string {
 func (*ListReadGrantsRequest) ProtoMessage() {}
 
 func (x *ListReadGrantsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[291]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[295]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20357,7 +20606,7 @@ func (x *ListReadGrantsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListReadGrantsRequest.ProtoReflect.Descriptor instead.
 func (*ListReadGrantsRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{291}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{295}
 }
 
 type ListReadGrantsResponse struct {
@@ -20369,7 +20618,7 @@ type ListReadGrantsResponse struct {
 
 func (x *ListReadGrantsResponse) Reset() {
 	*x = ListReadGrantsResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[292]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[296]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20381,7 +20630,7 @@ func (x *ListReadGrantsResponse) String() string {
 func (*ListReadGrantsResponse) ProtoMessage() {}
 
 func (x *ListReadGrantsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[292]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[296]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20394,7 +20643,7 @@ func (x *ListReadGrantsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListReadGrantsResponse.ProtoReflect.Descriptor instead.
 func (*ListReadGrantsResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{292}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{296}
 }
 
 func (x *ListReadGrantsResponse) GetGrants() []*ReadGrant {
@@ -20414,7 +20663,7 @@ type RevokeReadGrantRequest struct {
 
 func (x *RevokeReadGrantRequest) Reset() {
 	*x = RevokeReadGrantRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[293]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[297]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20426,7 +20675,7 @@ func (x *RevokeReadGrantRequest) String() string {
 func (*RevokeReadGrantRequest) ProtoMessage() {}
 
 func (x *RevokeReadGrantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[293]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[297]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20439,7 +20688,7 @@ func (x *RevokeReadGrantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeReadGrantRequest.ProtoReflect.Descriptor instead.
 func (*RevokeReadGrantRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{293}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{297}
 }
 
 func (x *RevokeReadGrantRequest) GetGrantId() string {
@@ -20457,7 +20706,7 @@ type RevokeReadGrantResponse struct {
 
 func (x *RevokeReadGrantResponse) Reset() {
 	*x = RevokeReadGrantResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[294]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[298]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20469,7 +20718,7 @@ func (x *RevokeReadGrantResponse) String() string {
 func (*RevokeReadGrantResponse) ProtoMessage() {}
 
 func (x *RevokeReadGrantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[294]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[298]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20482,7 +20731,7 @@ func (x *RevokeReadGrantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevokeReadGrantResponse.ProtoReflect.Descriptor instead.
 func (*RevokeReadGrantResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{294}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{298}
 }
 
 type RunReadGrantRequest struct {
@@ -20502,7 +20751,7 @@ type RunReadGrantRequest struct {
 
 func (x *RunReadGrantRequest) Reset() {
 	*x = RunReadGrantRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[295]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[299]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20514,7 +20763,7 @@ func (x *RunReadGrantRequest) String() string {
 func (*RunReadGrantRequest) ProtoMessage() {}
 
 func (x *RunReadGrantRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[295]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[299]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20527,7 +20776,7 @@ func (x *RunReadGrantRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunReadGrantRequest.ProtoReflect.Descriptor instead.
 func (*RunReadGrantRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{295}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{299}
 }
 
 func (x *RunReadGrantRequest) GetGrantId() string {
@@ -20575,7 +20824,7 @@ type RunReadGrantResponse struct {
 
 func (x *RunReadGrantResponse) Reset() {
 	*x = RunReadGrantResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[296]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[300]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20587,7 +20836,7 @@ func (x *RunReadGrantResponse) String() string {
 func (*RunReadGrantResponse) ProtoMessage() {}
 
 func (x *RunReadGrantResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[296]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[300]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20600,7 +20849,7 @@ func (x *RunReadGrantResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunReadGrantResponse.ProtoReflect.Descriptor instead.
 func (*RunReadGrantResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{296}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{300}
 }
 
 func (x *RunReadGrantResponse) GetExecutionId() string {
@@ -20640,7 +20889,7 @@ type BatchPlan struct {
 
 func (x *BatchPlan) Reset() {
 	*x = BatchPlan{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[297]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[301]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20652,7 +20901,7 @@ func (x *BatchPlan) String() string {
 func (*BatchPlan) ProtoMessage() {}
 
 func (x *BatchPlan) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[297]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[301]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20665,7 +20914,7 @@ func (x *BatchPlan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BatchPlan.ProtoReflect.Descriptor instead.
 func (*BatchPlan) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{297}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{301}
 }
 
 func (x *BatchPlan) GetBatchId() string {
@@ -20738,7 +20987,7 @@ type BatchMember struct {
 
 func (x *BatchMember) Reset() {
 	*x = BatchMember{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[298]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[302]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20750,7 +20999,7 @@ func (x *BatchMember) String() string {
 func (*BatchMember) ProtoMessage() {}
 
 func (x *BatchMember) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[298]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[302]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20763,7 +21012,7 @@ func (x *BatchMember) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BatchMember.ProtoReflect.Descriptor instead.
 func (*BatchMember) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{298}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{302}
 }
 
 func (x *BatchMember) GetMemberId() string {
@@ -20852,7 +21101,7 @@ type BatchStage struct {
 
 func (x *BatchStage) Reset() {
 	*x = BatchStage{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[299]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[303]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20864,7 +21113,7 @@ func (x *BatchStage) String() string {
 func (*BatchStage) ProtoMessage() {}
 
 func (x *BatchStage) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[299]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[303]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20877,7 +21126,7 @@ func (x *BatchStage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BatchStage.ProtoReflect.Descriptor instead.
 func (*BatchStage) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{299}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{303}
 }
 
 func (x *BatchStage) GetStageId() string {
@@ -20932,7 +21181,7 @@ type BatchDependency struct {
 
 func (x *BatchDependency) Reset() {
 	*x = BatchDependency{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[300]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[304]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20944,7 +21193,7 @@ func (x *BatchDependency) String() string {
 func (*BatchDependency) ProtoMessage() {}
 
 func (x *BatchDependency) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[300]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[304]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -20957,7 +21206,7 @@ func (x *BatchDependency) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BatchDependency.ProtoReflect.Descriptor instead.
 func (*BatchDependency) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{300}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{304}
 }
 
 func (x *BatchDependency) GetMemberId() string {
@@ -20987,7 +21236,7 @@ type BatchFinding struct {
 
 func (x *BatchFinding) Reset() {
 	*x = BatchFinding{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[301]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[305]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -20999,7 +21248,7 @@ func (x *BatchFinding) String() string {
 func (*BatchFinding) ProtoMessage() {}
 
 func (x *BatchFinding) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[301]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[305]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21012,7 +21261,7 @@ func (x *BatchFinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BatchFinding.ProtoReflect.Descriptor instead.
 func (*BatchFinding) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{301}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{305}
 }
 
 func (x *BatchFinding) GetCategory() string {
@@ -21053,7 +21302,7 @@ type BatchMemberFindings struct {
 
 func (x *BatchMemberFindings) Reset() {
 	*x = BatchMemberFindings{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[302]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[306]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21065,7 +21314,7 @@ func (x *BatchMemberFindings) String() string {
 func (*BatchMemberFindings) ProtoMessage() {}
 
 func (x *BatchMemberFindings) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[302]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[306]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21078,7 +21327,7 @@ func (x *BatchMemberFindings) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BatchMemberFindings.ProtoReflect.Descriptor instead.
 func (*BatchMemberFindings) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{302}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{306}
 }
 
 func (x *BatchMemberFindings) GetFindings() []*BatchFinding {
@@ -21100,7 +21349,7 @@ type BatchMemberInput struct {
 
 func (x *BatchMemberInput) Reset() {
 	*x = BatchMemberInput{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[303]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[307]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21112,7 +21361,7 @@ func (x *BatchMemberInput) String() string {
 func (*BatchMemberInput) ProtoMessage() {}
 
 func (x *BatchMemberInput) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[303]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[307]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21125,7 +21374,7 @@ func (x *BatchMemberInput) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BatchMemberInput.ProtoReflect.Descriptor instead.
 func (*BatchMemberInput) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{303}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{307}
 }
 
 func (x *BatchMemberInput) GetMemberId() string {
@@ -21162,7 +21411,7 @@ type ProposeBatchRequest struct {
 
 func (x *ProposeBatchRequest) Reset() {
 	*x = ProposeBatchRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[304]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[308]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21174,7 +21423,7 @@ func (x *ProposeBatchRequest) String() string {
 func (*ProposeBatchRequest) ProtoMessage() {}
 
 func (x *ProposeBatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[304]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[308]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21187,7 +21436,7 @@ func (x *ProposeBatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposeBatchRequest.ProtoReflect.Descriptor instead.
 func (*ProposeBatchRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{304}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{308}
 }
 
 func (x *ProposeBatchRequest) GetBatchJson() []byte {
@@ -21223,7 +21472,7 @@ type ProposeBatchResponse struct {
 
 func (x *ProposeBatchResponse) Reset() {
 	*x = ProposeBatchResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[305]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[309]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21235,7 +21484,7 @@ func (x *ProposeBatchResponse) String() string {
 func (*ProposeBatchResponse) ProtoMessage() {}
 
 func (x *ProposeBatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[305]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[309]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21248,7 +21497,7 @@ func (x *ProposeBatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposeBatchResponse.ProtoReflect.Descriptor instead.
 func (*ProposeBatchResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{305}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{309}
 }
 
 func (x *ProposeBatchResponse) GetBatchDigest() string {
@@ -21326,7 +21575,7 @@ type CommitBatchRequest struct {
 
 func (x *CommitBatchRequest) Reset() {
 	*x = CommitBatchRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[306]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[310]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21338,7 +21587,7 @@ func (x *CommitBatchRequest) String() string {
 func (*CommitBatchRequest) ProtoMessage() {}
 
 func (x *CommitBatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[306]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[310]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21351,7 +21600,7 @@ func (x *CommitBatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitBatchRequest.ProtoReflect.Descriptor instead.
 func (*CommitBatchRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{306}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{310}
 }
 
 func (x *CommitBatchRequest) GetBatchDigest() string {
@@ -21377,7 +21626,7 @@ type CommitBatchResponse struct {
 
 func (x *CommitBatchResponse) Reset() {
 	*x = CommitBatchResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[307]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[311]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21389,7 +21638,7 @@ func (x *CommitBatchResponse) String() string {
 func (*CommitBatchResponse) ProtoMessage() {}
 
 func (x *CommitBatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[307]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[311]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21402,7 +21651,7 @@ func (x *CommitBatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitBatchResponse.ProtoReflect.Descriptor instead.
 func (*CommitBatchResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{307}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{311}
 }
 
 func (x *CommitBatchResponse) GetState() PermitState {
@@ -21421,7 +21670,7 @@ type ReviewBatchRequest struct {
 
 func (x *ReviewBatchRequest) Reset() {
 	*x = ReviewBatchRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[308]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[312]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21433,7 +21682,7 @@ func (x *ReviewBatchRequest) String() string {
 func (*ReviewBatchRequest) ProtoMessage() {}
 
 func (x *ReviewBatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[308]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[312]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21446,7 +21695,7 @@ func (x *ReviewBatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewBatchRequest.ProtoReflect.Descriptor instead.
 func (*ReviewBatchRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{308}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{312}
 }
 
 func (x *ReviewBatchRequest) GetBatchDigest() string {
@@ -21475,7 +21724,7 @@ type ReviewBatchResponse struct {
 
 func (x *ReviewBatchResponse) Reset() {
 	*x = ReviewBatchResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[309]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[313]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21487,7 +21736,7 @@ func (x *ReviewBatchResponse) String() string {
 func (*ReviewBatchResponse) ProtoMessage() {}
 
 func (x *ReviewBatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[309]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[313]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21500,7 +21749,7 @@ func (x *ReviewBatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewBatchResponse.ProtoReflect.Descriptor instead.
 func (*ReviewBatchResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{309}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{313}
 }
 
 func (x *ReviewBatchResponse) GetBatchDigest() string {
@@ -21575,7 +21824,7 @@ type ApproveBatchCLIRequest struct {
 
 func (x *ApproveBatchCLIRequest) Reset() {
 	*x = ApproveBatchCLIRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[310]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[314]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21587,7 +21836,7 @@ func (x *ApproveBatchCLIRequest) String() string {
 func (*ApproveBatchCLIRequest) ProtoMessage() {}
 
 func (x *ApproveBatchCLIRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[310]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[314]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21600,7 +21849,7 @@ func (x *ApproveBatchCLIRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveBatchCLIRequest.ProtoReflect.Descriptor instead.
 func (*ApproveBatchCLIRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{310}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{314}
 }
 
 func (x *ApproveBatchCLIRequest) GetBatchDigest() string {
@@ -21620,7 +21869,7 @@ type ApproveBatchCLIResponse struct {
 
 func (x *ApproveBatchCLIResponse) Reset() {
 	*x = ApproveBatchCLIResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[311]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[315]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21632,7 +21881,7 @@ func (x *ApproveBatchCLIResponse) String() string {
 func (*ApproveBatchCLIResponse) ProtoMessage() {}
 
 func (x *ApproveBatchCLIResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[311]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[315]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21645,7 +21894,7 @@ func (x *ApproveBatchCLIResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveBatchCLIResponse.ProtoReflect.Descriptor instead.
 func (*ApproveBatchCLIResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{311}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{315}
 }
 
 func (x *ApproveBatchCLIResponse) GetState() PermitState {
@@ -21671,7 +21920,7 @@ type GetBatchStatusRequest struct {
 
 func (x *GetBatchStatusRequest) Reset() {
 	*x = GetBatchStatusRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[312]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[316]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21683,7 +21932,7 @@ func (x *GetBatchStatusRequest) String() string {
 func (*GetBatchStatusRequest) ProtoMessage() {}
 
 func (x *GetBatchStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[312]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[316]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21696,7 +21945,7 @@ func (x *GetBatchStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBatchStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetBatchStatusRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{312}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{316}
 }
 
 func (x *GetBatchStatusRequest) GetBatchDigest() string {
@@ -21726,7 +21975,7 @@ type GetBatchStatusResponse struct {
 
 func (x *GetBatchStatusResponse) Reset() {
 	*x = GetBatchStatusResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[313]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[317]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21738,7 +21987,7 @@ func (x *GetBatchStatusResponse) String() string {
 func (*GetBatchStatusResponse) ProtoMessage() {}
 
 func (x *GetBatchStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[313]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[317]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21751,7 +22000,7 @@ func (x *GetBatchStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBatchStatusResponse.ProtoReflect.Descriptor instead.
 func (*GetBatchStatusResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{313}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{317}
 }
 
 func (x *GetBatchStatusResponse) GetBatchDigest() string {
@@ -21835,7 +22084,7 @@ type GetBatchCredentialVersionsRequest struct {
 
 func (x *GetBatchCredentialVersionsRequest) Reset() {
 	*x = GetBatchCredentialVersionsRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[314]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[318]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21847,7 +22096,7 @@ func (x *GetBatchCredentialVersionsRequest) String() string {
 func (*GetBatchCredentialVersionsRequest) ProtoMessage() {}
 
 func (x *GetBatchCredentialVersionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[314]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[318]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21860,7 +22109,7 @@ func (x *GetBatchCredentialVersionsRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use GetBatchCredentialVersionsRequest.ProtoReflect.Descriptor instead.
 func (*GetBatchCredentialVersionsRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{314}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{318}
 }
 
 func (x *GetBatchCredentialVersionsRequest) GetCredentialRefs() []string {
@@ -21886,7 +22135,7 @@ type BatchCredentialVersion struct {
 
 func (x *BatchCredentialVersion) Reset() {
 	*x = BatchCredentialVersion{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[315]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[319]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21898,7 +22147,7 @@ func (x *BatchCredentialVersion) String() string {
 func (*BatchCredentialVersion) ProtoMessage() {}
 
 func (x *BatchCredentialVersion) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[315]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[319]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21911,7 +22160,7 @@ func (x *BatchCredentialVersion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BatchCredentialVersion.ProtoReflect.Descriptor instead.
 func (*BatchCredentialVersion) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{315}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{319}
 }
 
 func (x *BatchCredentialVersion) GetCredentialRef() string {
@@ -21950,7 +22199,7 @@ type GetBatchCredentialVersionsResponse struct {
 
 func (x *GetBatchCredentialVersionsResponse) Reset() {
 	*x = GetBatchCredentialVersionsResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[316]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[320]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -21962,7 +22211,7 @@ func (x *GetBatchCredentialVersionsResponse) String() string {
 func (*GetBatchCredentialVersionsResponse) ProtoMessage() {}
 
 func (x *GetBatchCredentialVersionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[316]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[320]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -21975,7 +22224,7 @@ func (x *GetBatchCredentialVersionsResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use GetBatchCredentialVersionsResponse.ProtoReflect.Descriptor instead.
 func (*GetBatchCredentialVersionsResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{316}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{320}
 }
 
 func (x *GetBatchCredentialVersionsResponse) GetVersions() []*BatchCredentialVersion {
@@ -22021,7 +22270,7 @@ type RunBatchMemberRequest struct {
 
 func (x *RunBatchMemberRequest) Reset() {
 	*x = RunBatchMemberRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[317]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[321]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22033,7 +22282,7 @@ func (x *RunBatchMemberRequest) String() string {
 func (*RunBatchMemberRequest) ProtoMessage() {}
 
 func (x *RunBatchMemberRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[317]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[321]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22046,7 +22295,7 @@ func (x *RunBatchMemberRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunBatchMemberRequest.ProtoReflect.Descriptor instead.
 func (*RunBatchMemberRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{317}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{321}
 }
 
 func (x *RunBatchMemberRequest) GetBatchDigest() string {
@@ -22116,7 +22365,7 @@ type RunBatchMemberResponse struct {
 
 func (x *RunBatchMemberResponse) Reset() {
 	*x = RunBatchMemberResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[318]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[322]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22128,7 +22377,7 @@ func (x *RunBatchMemberResponse) String() string {
 func (*RunBatchMemberResponse) ProtoMessage() {}
 
 func (x *RunBatchMemberResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[318]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[322]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22141,7 +22390,7 @@ func (x *RunBatchMemberResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RunBatchMemberResponse.ProtoReflect.Descriptor instead.
 func (*RunBatchMemberResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{318}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{322}
 }
 
 func (x *RunBatchMemberResponse) GetOutcome() BatchMemberOutcome {
@@ -22235,7 +22484,7 @@ type BuiltinDiffLine struct {
 
 func (x *BuiltinDiffLine) Reset() {
 	*x = BuiltinDiffLine{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[319]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[323]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22247,7 +22496,7 @@ func (x *BuiltinDiffLine) String() string {
 func (*BuiltinDiffLine) ProtoMessage() {}
 
 func (x *BuiltinDiffLine) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[319]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[323]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22260,7 +22509,7 @@ func (x *BuiltinDiffLine) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuiltinDiffLine.ProtoReflect.Descriptor instead.
 func (*BuiltinDiffLine) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{319}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{323}
 }
 
 func (x *BuiltinDiffLine) GetOp() BuiltinDiffOp {
@@ -22297,7 +22546,7 @@ type BuiltinScanFinding struct {
 
 func (x *BuiltinScanFinding) Reset() {
 	*x = BuiltinScanFinding{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[320]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[324]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22309,7 +22558,7 @@ func (x *BuiltinScanFinding) String() string {
 func (*BuiltinScanFinding) ProtoMessage() {}
 
 func (x *BuiltinScanFinding) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[320]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[324]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22322,7 +22571,7 @@ func (x *BuiltinScanFinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuiltinScanFinding.ProtoReflect.Descriptor instead.
 func (*BuiltinScanFinding) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{320}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{324}
 }
 
 func (x *BuiltinScanFinding) GetCategory() string {
@@ -22373,7 +22622,7 @@ type BuiltinActionReview struct {
 
 func (x *BuiltinActionReview) Reset() {
 	*x = BuiltinActionReview{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[321]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[325]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22385,7 +22634,7 @@ func (x *BuiltinActionReview) String() string {
 func (*BuiltinActionReview) ProtoMessage() {}
 
 func (x *BuiltinActionReview) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[321]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[325]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22398,7 +22647,7 @@ func (x *BuiltinActionReview) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuiltinActionReview.ProtoReflect.Descriptor instead.
 func (*BuiltinActionReview) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{321}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{325}
 }
 
 func (x *BuiltinActionReview) GetActionId() string {
@@ -22497,7 +22746,7 @@ type BuiltinModuleReview struct {
 
 func (x *BuiltinModuleReview) Reset() {
 	*x = BuiltinModuleReview{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[322]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[326]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22509,7 +22758,7 @@ func (x *BuiltinModuleReview) String() string {
 func (*BuiltinModuleReview) ProtoMessage() {}
 
 func (x *BuiltinModuleReview) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[322]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[326]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22522,7 +22771,7 @@ func (x *BuiltinModuleReview) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuiltinModuleReview.ProtoReflect.Descriptor instead.
 func (*BuiltinModuleReview) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{322}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{326}
 }
 
 func (x *BuiltinModuleReview) GetName() string {
@@ -22596,7 +22845,7 @@ type ReviewBuiltinTrustRequest struct {
 
 func (x *ReviewBuiltinTrustRequest) Reset() {
 	*x = ReviewBuiltinTrustRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[323]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[327]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22608,7 +22857,7 @@ func (x *ReviewBuiltinTrustRequest) String() string {
 func (*ReviewBuiltinTrustRequest) ProtoMessage() {}
 
 func (x *ReviewBuiltinTrustRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[323]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[327]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22621,7 +22870,7 @@ func (x *ReviewBuiltinTrustRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewBuiltinTrustRequest.ProtoReflect.Descriptor instead.
 func (*ReviewBuiltinTrustRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{323}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{327}
 }
 
 type ReviewBuiltinTrustResponse struct {
@@ -22641,7 +22890,7 @@ type ReviewBuiltinTrustResponse struct {
 
 func (x *ReviewBuiltinTrustResponse) Reset() {
 	*x = ReviewBuiltinTrustResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[324]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[328]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22653,7 +22902,7 @@ func (x *ReviewBuiltinTrustResponse) String() string {
 func (*ReviewBuiltinTrustResponse) ProtoMessage() {}
 
 func (x *ReviewBuiltinTrustResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[324]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[328]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22666,7 +22915,7 @@ func (x *ReviewBuiltinTrustResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewBuiltinTrustResponse.ProtoReflect.Descriptor instead.
 func (*ReviewBuiltinTrustResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{324}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{328}
 }
 
 func (x *ReviewBuiltinTrustResponse) GetManifestDigest() string {
@@ -22739,7 +22988,7 @@ type CommitBuiltinTrustRequest struct {
 
 func (x *CommitBuiltinTrustRequest) Reset() {
 	*x = CommitBuiltinTrustRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[325]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[329]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22751,7 +23000,7 @@ func (x *CommitBuiltinTrustRequest) String() string {
 func (*CommitBuiltinTrustRequest) ProtoMessage() {}
 
 func (x *CommitBuiltinTrustRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[325]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[329]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22764,7 +23013,7 @@ func (x *CommitBuiltinTrustRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitBuiltinTrustRequest.ProtoReflect.Descriptor instead.
 func (*CommitBuiltinTrustRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{325}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{329}
 }
 
 func (x *CommitBuiltinTrustRequest) GetManifestDigest() string {
@@ -22803,7 +23052,7 @@ type BuiltinTrustTuple struct {
 
 func (x *BuiltinTrustTuple) Reset() {
 	*x = BuiltinTrustTuple{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[326]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[330]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22815,7 +23064,7 @@ func (x *BuiltinTrustTuple) String() string {
 func (*BuiltinTrustTuple) ProtoMessage() {}
 
 func (x *BuiltinTrustTuple) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[326]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[330]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22828,7 +23077,7 @@ func (x *BuiltinTrustTuple) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuiltinTrustTuple.ProtoReflect.Descriptor instead.
 func (*BuiltinTrustTuple) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{326}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{330}
 }
 
 func (x *BuiltinTrustTuple) GetModule() string {
@@ -22883,7 +23132,7 @@ type UnpinBuiltinVersionRequest struct {
 
 func (x *UnpinBuiltinVersionRequest) Reset() {
 	*x = UnpinBuiltinVersionRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[327]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[331]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22895,7 +23144,7 @@ func (x *UnpinBuiltinVersionRequest) String() string {
 func (*UnpinBuiltinVersionRequest) ProtoMessage() {}
 
 func (x *UnpinBuiltinVersionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[327]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[331]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22908,7 +23157,7 @@ func (x *UnpinBuiltinVersionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnpinBuiltinVersionRequest.ProtoReflect.Descriptor instead.
 func (*UnpinBuiltinVersionRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{327}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{331}
 }
 
 func (x *UnpinBuiltinVersionRequest) GetVersion() string {
@@ -22931,7 +23180,7 @@ type UnpinBuiltinVersionResponse struct {
 
 func (x *UnpinBuiltinVersionResponse) Reset() {
 	*x = UnpinBuiltinVersionResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[328]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[332]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -22943,7 +23192,7 @@ func (x *UnpinBuiltinVersionResponse) String() string {
 func (*UnpinBuiltinVersionResponse) ProtoMessage() {}
 
 func (x *UnpinBuiltinVersionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[328]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[332]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -22956,7 +23205,7 @@ func (x *UnpinBuiltinVersionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnpinBuiltinVersionResponse.ProtoReflect.Descriptor instead.
 func (*UnpinBuiltinVersionResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{328}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{332}
 }
 
 func (x *UnpinBuiltinVersionResponse) GetVersion() string {
@@ -23003,7 +23252,7 @@ type CommitBuiltinTrustResponse struct {
 
 func (x *CommitBuiltinTrustResponse) Reset() {
 	*x = CommitBuiltinTrustResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[329]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[333]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23015,7 +23264,7 @@ func (x *CommitBuiltinTrustResponse) String() string {
 func (*CommitBuiltinTrustResponse) ProtoMessage() {}
 
 func (x *CommitBuiltinTrustResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[329]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[333]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23028,7 +23277,7 @@ func (x *CommitBuiltinTrustResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitBuiltinTrustResponse.ProtoReflect.Descriptor instead.
 func (*CommitBuiltinTrustResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{329}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{333}
 }
 
 func (x *CommitBuiltinTrustResponse) GetManifestDigest() string {
@@ -23095,7 +23344,7 @@ type GetBuiltinTrustStatusRequest struct {
 
 func (x *GetBuiltinTrustStatusRequest) Reset() {
 	*x = GetBuiltinTrustStatusRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[330]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[334]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23107,7 +23356,7 @@ func (x *GetBuiltinTrustStatusRequest) String() string {
 func (*GetBuiltinTrustStatusRequest) ProtoMessage() {}
 
 func (x *GetBuiltinTrustStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[330]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[334]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23120,7 +23369,7 @@ func (x *GetBuiltinTrustStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBuiltinTrustStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetBuiltinTrustStatusRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{330}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{334}
 }
 
 // The trust state of one built-in module version; metadata only.
@@ -23140,7 +23389,7 @@ type BuiltinTrustEntry struct {
 
 func (x *BuiltinTrustEntry) Reset() {
 	*x = BuiltinTrustEntry{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[331]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[335]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23152,7 +23401,7 @@ func (x *BuiltinTrustEntry) String() string {
 func (*BuiltinTrustEntry) ProtoMessage() {}
 
 func (x *BuiltinTrustEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[331]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[335]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23165,7 +23414,7 @@ func (x *BuiltinTrustEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BuiltinTrustEntry.ProtoReflect.Descriptor instead.
 func (*BuiltinTrustEntry) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{331}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{335}
 }
 
 func (x *BuiltinTrustEntry) GetName() string {
@@ -23224,7 +23473,7 @@ type GetBuiltinTrustStatusResponse struct {
 
 func (x *GetBuiltinTrustStatusResponse) Reset() {
 	*x = GetBuiltinTrustStatusResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[332]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[336]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23236,7 +23485,7 @@ func (x *GetBuiltinTrustStatusResponse) String() string {
 func (*GetBuiltinTrustStatusResponse) ProtoMessage() {}
 
 func (x *GetBuiltinTrustStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[332]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[336]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23249,7 +23498,7 @@ func (x *GetBuiltinTrustStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetBuiltinTrustStatusResponse.ProtoReflect.Descriptor instead.
 func (*GetBuiltinTrustStatusResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{332}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{336}
 }
 
 func (x *GetBuiltinTrustStatusResponse) GetState() BuiltinTrustState {
@@ -23304,7 +23553,7 @@ type ReleaseRoot struct {
 
 func (x *ReleaseRoot) Reset() {
 	*x = ReleaseRoot{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[333]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[337]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23316,7 +23565,7 @@ func (x *ReleaseRoot) String() string {
 func (*ReleaseRoot) ProtoMessage() {}
 
 func (x *ReleaseRoot) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[333]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[337]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23329,7 +23578,7 @@ func (x *ReleaseRoot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReleaseRoot.ProtoReflect.Descriptor instead.
 func (*ReleaseRoot) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{333}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{337}
 }
 
 func (x *ReleaseRoot) GetId() string {
@@ -23368,7 +23617,7 @@ type ReviewRootRotationRequest struct {
 
 func (x *ReviewRootRotationRequest) Reset() {
 	*x = ReviewRootRotationRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[334]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[338]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23380,7 +23629,7 @@ func (x *ReviewRootRotationRequest) String() string {
 func (*ReviewRootRotationRequest) ProtoMessage() {}
 
 func (x *ReviewRootRotationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[334]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[338]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23393,7 +23642,7 @@ func (x *ReviewRootRotationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewRootRotationRequest.ProtoReflect.Descriptor instead.
 func (*ReviewRootRotationRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{334}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{338}
 }
 
 type ReviewRootRotationResponse struct {
@@ -23419,7 +23668,7 @@ type ReviewRootRotationResponse struct {
 
 func (x *ReviewRootRotationResponse) Reset() {
 	*x = ReviewRootRotationResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[335]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[339]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23431,7 +23680,7 @@ func (x *ReviewRootRotationResponse) String() string {
 func (*ReviewRootRotationResponse) ProtoMessage() {}
 
 func (x *ReviewRootRotationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[335]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[339]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23444,7 +23693,7 @@ func (x *ReviewRootRotationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewRootRotationResponse.ProtoReflect.Descriptor instead.
 func (*ReviewRootRotationResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{335}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{339}
 }
 
 func (x *ReviewRootRotationResponse) GetRotationDigest() string {
@@ -23520,7 +23769,7 @@ type CommitRootRotationRequest struct {
 
 func (x *CommitRootRotationRequest) Reset() {
 	*x = CommitRootRotationRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[336]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[340]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23532,7 +23781,7 @@ func (x *CommitRootRotationRequest) String() string {
 func (*CommitRootRotationRequest) ProtoMessage() {}
 
 func (x *CommitRootRotationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[336]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[340]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23545,7 +23794,7 @@ func (x *CommitRootRotationRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitRootRotationRequest.ProtoReflect.Descriptor instead.
 func (*CommitRootRotationRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{336}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{340}
 }
 
 func (x *CommitRootRotationRequest) GetRotationDigest() string {
@@ -23570,7 +23819,7 @@ type CommitRootRotationResponse struct {
 
 func (x *CommitRootRotationResponse) Reset() {
 	*x = CommitRootRotationResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[337]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[341]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23582,7 +23831,7 @@ func (x *CommitRootRotationResponse) String() string {
 func (*CommitRootRotationResponse) ProtoMessage() {}
 
 func (x *CommitRootRotationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[337]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[341]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23595,7 +23844,7 @@ func (x *CommitRootRotationResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitRootRotationResponse.ProtoReflect.Descriptor instead.
 func (*CommitRootRotationResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{337}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{341}
 }
 
 func (x *CommitRootRotationResponse) GetRotationDigest() string {
@@ -23665,7 +23914,7 @@ type AddPrivateRegistryRequest struct {
 
 func (x *AddPrivateRegistryRequest) Reset() {
 	*x = AddPrivateRegistryRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[338]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[342]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23677,7 +23926,7 @@ func (x *AddPrivateRegistryRequest) String() string {
 func (*AddPrivateRegistryRequest) ProtoMessage() {}
 
 func (x *AddPrivateRegistryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[338]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[342]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23690,7 +23939,7 @@ func (x *AddPrivateRegistryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddPrivateRegistryRequest.ProtoReflect.Descriptor instead.
 func (*AddPrivateRegistryRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{338}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{342}
 }
 
 func (x *AddPrivateRegistryRequest) GetRegistryId() string {
@@ -23779,7 +24028,7 @@ type AddPrivateRegistryResponse struct {
 
 func (x *AddPrivateRegistryResponse) Reset() {
 	*x = AddPrivateRegistryResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[339]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[343]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23791,7 +24040,7 @@ func (x *AddPrivateRegistryResponse) String() string {
 func (*AddPrivateRegistryResponse) ProtoMessage() {}
 
 func (x *AddPrivateRegistryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[339]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[343]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23804,7 +24053,7 @@ func (x *AddPrivateRegistryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AddPrivateRegistryResponse.ProtoReflect.Descriptor instead.
 func (*AddPrivateRegistryResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{339}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{343}
 }
 
 func (x *AddPrivateRegistryResponse) GetRegistry() *PrivateRegistryInfo {
@@ -23826,7 +24075,7 @@ type RotatePrivateRegistryCredentialRequest struct {
 
 func (x *RotatePrivateRegistryCredentialRequest) Reset() {
 	*x = RotatePrivateRegistryCredentialRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[340]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[344]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23838,7 +24087,7 @@ func (x *RotatePrivateRegistryCredentialRequest) String() string {
 func (*RotatePrivateRegistryCredentialRequest) ProtoMessage() {}
 
 func (x *RotatePrivateRegistryCredentialRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[340]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[344]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23851,7 +24100,7 @@ func (x *RotatePrivateRegistryCredentialRequest) ProtoReflect() protoreflect.Mes
 
 // Deprecated: Use RotatePrivateRegistryCredentialRequest.ProtoReflect.Descriptor instead.
 func (*RotatePrivateRegistryCredentialRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{340}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{344}
 }
 
 func (x *RotatePrivateRegistryCredentialRequest) GetRegistryId() string {
@@ -23891,7 +24140,7 @@ type RotatePrivateRegistryCredentialResponse struct {
 
 func (x *RotatePrivateRegistryCredentialResponse) Reset() {
 	*x = RotatePrivateRegistryCredentialResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[341]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[345]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23903,7 +24152,7 @@ func (x *RotatePrivateRegistryCredentialResponse) String() string {
 func (*RotatePrivateRegistryCredentialResponse) ProtoMessage() {}
 
 func (x *RotatePrivateRegistryCredentialResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[341]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[345]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23916,7 +24165,7 @@ func (x *RotatePrivateRegistryCredentialResponse) ProtoReflect() protoreflect.Me
 
 // Deprecated: Use RotatePrivateRegistryCredentialResponse.ProtoReflect.Descriptor instead.
 func (*RotatePrivateRegistryCredentialResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{341}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{345}
 }
 
 func (x *RotatePrivateRegistryCredentialResponse) GetRegistry() *PrivateRegistryInfo {
@@ -23935,7 +24184,7 @@ type RemovePrivateRegistryRequest struct {
 
 func (x *RemovePrivateRegistryRequest) Reset() {
 	*x = RemovePrivateRegistryRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[342]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[346]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23947,7 +24196,7 @@ func (x *RemovePrivateRegistryRequest) String() string {
 func (*RemovePrivateRegistryRequest) ProtoMessage() {}
 
 func (x *RemovePrivateRegistryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[342]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[346]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -23960,7 +24209,7 @@ func (x *RemovePrivateRegistryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemovePrivateRegistryRequest.ProtoReflect.Descriptor instead.
 func (*RemovePrivateRegistryRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{342}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{346}
 }
 
 func (x *RemovePrivateRegistryRequest) GetRegistryId() string {
@@ -23978,7 +24227,7 @@ type RemovePrivateRegistryResponse struct {
 
 func (x *RemovePrivateRegistryResponse) Reset() {
 	*x = RemovePrivateRegistryResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[343]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[347]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -23990,7 +24239,7 @@ func (x *RemovePrivateRegistryResponse) String() string {
 func (*RemovePrivateRegistryResponse) ProtoMessage() {}
 
 func (x *RemovePrivateRegistryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[343]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[347]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24003,7 +24252,7 @@ func (x *RemovePrivateRegistryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemovePrivateRegistryResponse.ProtoReflect.Descriptor instead.
 func (*RemovePrivateRegistryResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{343}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{347}
 }
 
 type ListPrivateRegistriesRequest struct {
@@ -24014,7 +24263,7 @@ type ListPrivateRegistriesRequest struct {
 
 func (x *ListPrivateRegistriesRequest) Reset() {
 	*x = ListPrivateRegistriesRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[344]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[348]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24026,7 +24275,7 @@ func (x *ListPrivateRegistriesRequest) String() string {
 func (*ListPrivateRegistriesRequest) ProtoMessage() {}
 
 func (x *ListPrivateRegistriesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[344]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[348]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24039,7 +24288,7 @@ func (x *ListPrivateRegistriesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPrivateRegistriesRequest.ProtoReflect.Descriptor instead.
 func (*ListPrivateRegistriesRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{344}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{348}
 }
 
 type ListPrivateRegistriesResponse struct {
@@ -24051,7 +24300,7 @@ type ListPrivateRegistriesResponse struct {
 
 func (x *ListPrivateRegistriesResponse) Reset() {
 	*x = ListPrivateRegistriesResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[345]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[349]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24063,7 +24312,7 @@ func (x *ListPrivateRegistriesResponse) String() string {
 func (*ListPrivateRegistriesResponse) ProtoMessage() {}
 
 func (x *ListPrivateRegistriesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[345]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[349]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24076,7 +24325,7 @@ func (x *ListPrivateRegistriesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPrivateRegistriesResponse.ProtoReflect.Descriptor instead.
 func (*ListPrivateRegistriesResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{345}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{349}
 }
 
 func (x *ListPrivateRegistriesResponse) GetRegistries() []*PrivateRegistryInfo {
@@ -24115,7 +24364,7 @@ type PrivateRegistryInfo struct {
 
 func (x *PrivateRegistryInfo) Reset() {
 	*x = PrivateRegistryInfo{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[346]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[350]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24127,7 +24376,7 @@ func (x *PrivateRegistryInfo) String() string {
 func (*PrivateRegistryInfo) ProtoMessage() {}
 
 func (x *PrivateRegistryInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[346]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[350]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24140,7 +24389,7 @@ func (x *PrivateRegistryInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PrivateRegistryInfo.ProtoReflect.Descriptor instead.
 func (*PrivateRegistryInfo) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{346}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{350}
 }
 
 func (x *PrivateRegistryInfo) GetRegistryId() string {
@@ -24248,7 +24497,7 @@ type ReadPrivateRegistryRequest struct {
 
 func (x *ReadPrivateRegistryRequest) Reset() {
 	*x = ReadPrivateRegistryRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[347]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[351]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24260,7 +24509,7 @@ func (x *ReadPrivateRegistryRequest) String() string {
 func (*ReadPrivateRegistryRequest) ProtoMessage() {}
 
 func (x *ReadPrivateRegistryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[347]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[351]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24273,7 +24522,7 @@ func (x *ReadPrivateRegistryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadPrivateRegistryRequest.ProtoReflect.Descriptor instead.
 func (*ReadPrivateRegistryRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{347}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{351}
 }
 
 func (x *ReadPrivateRegistryRequest) GetRegistryId() string {
@@ -24332,7 +24581,7 @@ type ReadPrivateRegistryResponse struct {
 
 func (x *ReadPrivateRegistryResponse) Reset() {
 	*x = ReadPrivateRegistryResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[348]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[352]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24344,7 +24593,7 @@ func (x *ReadPrivateRegistryResponse) String() string {
 func (*ReadPrivateRegistryResponse) ProtoMessage() {}
 
 func (x *ReadPrivateRegistryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[348]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[352]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24357,7 +24606,7 @@ func (x *ReadPrivateRegistryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadPrivateRegistryResponse.ProtoReflect.Descriptor instead.
 func (*ReadPrivateRegistryResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{348}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{352}
 }
 
 func (x *ReadPrivateRegistryResponse) GetRegistryId() string {
@@ -24443,7 +24692,7 @@ type PutContainerDefinitionRequest struct {
 
 func (x *PutContainerDefinitionRequest) Reset() {
 	*x = PutContainerDefinitionRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[349]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[353]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24455,7 +24704,7 @@ func (x *PutContainerDefinitionRequest) String() string {
 func (*PutContainerDefinitionRequest) ProtoMessage() {}
 
 func (x *PutContainerDefinitionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[349]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[353]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24468,7 +24717,7 @@ func (x *PutContainerDefinitionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PutContainerDefinitionRequest.ProtoReflect.Descriptor instead.
 func (*PutContainerDefinitionRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{349}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{353}
 }
 
 func (x *PutContainerDefinitionRequest) GetHostId() string {
@@ -24517,7 +24766,7 @@ type ContainerDefinitionEnv struct {
 
 func (x *ContainerDefinitionEnv) Reset() {
 	*x = ContainerDefinitionEnv{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[350]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[354]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24529,7 +24778,7 @@ func (x *ContainerDefinitionEnv) String() string {
 func (*ContainerDefinitionEnv) ProtoMessage() {}
 
 func (x *ContainerDefinitionEnv) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[350]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[354]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24542,7 +24791,7 @@ func (x *ContainerDefinitionEnv) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerDefinitionEnv.ProtoReflect.Descriptor instead.
 func (*ContainerDefinitionEnv) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{350}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{354}
 }
 
 func (x *ContainerDefinitionEnv) GetName() string {
@@ -24568,7 +24817,7 @@ type PutContainerDefinitionResponse struct {
 
 func (x *PutContainerDefinitionResponse) Reset() {
 	*x = PutContainerDefinitionResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[351]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[355]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24580,7 +24829,7 @@ func (x *PutContainerDefinitionResponse) String() string {
 func (*PutContainerDefinitionResponse) ProtoMessage() {}
 
 func (x *PutContainerDefinitionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[351]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[355]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24593,7 +24842,7 @@ func (x *PutContainerDefinitionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PutContainerDefinitionResponse.ProtoReflect.Descriptor instead.
 func (*PutContainerDefinitionResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{351}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{355}
 }
 
 func (x *PutContainerDefinitionResponse) GetDefinition() *ContainerDefinitionInfo {
@@ -24616,7 +24865,7 @@ type RemoveContainerDefinitionRequest struct {
 
 func (x *RemoveContainerDefinitionRequest) Reset() {
 	*x = RemoveContainerDefinitionRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[352]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[356]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24628,7 +24877,7 @@ func (x *RemoveContainerDefinitionRequest) String() string {
 func (*RemoveContainerDefinitionRequest) ProtoMessage() {}
 
 func (x *RemoveContainerDefinitionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[352]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[356]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24641,7 +24890,7 @@ func (x *RemoveContainerDefinitionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveContainerDefinitionRequest.ProtoReflect.Descriptor instead.
 func (*RemoveContainerDefinitionRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{352}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{356}
 }
 
 func (x *RemoveContainerDefinitionRequest) GetHostId() string {
@@ -24675,7 +24924,7 @@ type RemoveContainerDefinitionResponse struct {
 
 func (x *RemoveContainerDefinitionResponse) Reset() {
 	*x = RemoveContainerDefinitionResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[353]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[357]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24687,7 +24936,7 @@ func (x *RemoveContainerDefinitionResponse) String() string {
 func (*RemoveContainerDefinitionResponse) ProtoMessage() {}
 
 func (x *RemoveContainerDefinitionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[353]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[357]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24700,7 +24949,7 @@ func (x *RemoveContainerDefinitionResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use RemoveContainerDefinitionResponse.ProtoReflect.Descriptor instead.
 func (*RemoveContainerDefinitionResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{353}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{357}
 }
 
 func (x *RemoveContainerDefinitionResponse) GetVersions() []uint64 {
@@ -24720,7 +24969,7 @@ type ListContainerDefinitionsRequest struct {
 
 func (x *ListContainerDefinitionsRequest) Reset() {
 	*x = ListContainerDefinitionsRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[354]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[358]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24732,7 +24981,7 @@ func (x *ListContainerDefinitionsRequest) String() string {
 func (*ListContainerDefinitionsRequest) ProtoMessage() {}
 
 func (x *ListContainerDefinitionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[354]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[358]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24745,7 +24994,7 @@ func (x *ListContainerDefinitionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListContainerDefinitionsRequest.ProtoReflect.Descriptor instead.
 func (*ListContainerDefinitionsRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{354}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{358}
 }
 
 func (x *ListContainerDefinitionsRequest) GetHostId() string {
@@ -24764,7 +25013,7 @@ type ListContainerDefinitionsResponse struct {
 
 func (x *ListContainerDefinitionsResponse) Reset() {
 	*x = ListContainerDefinitionsResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[355]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[359]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24776,7 +25025,7 @@ func (x *ListContainerDefinitionsResponse) String() string {
 func (*ListContainerDefinitionsResponse) ProtoMessage() {}
 
 func (x *ListContainerDefinitionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[355]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[359]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24789,7 +25038,7 @@ func (x *ListContainerDefinitionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListContainerDefinitionsResponse.ProtoReflect.Descriptor instead.
 func (*ListContainerDefinitionsResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{355}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{359}
 }
 
 func (x *ListContainerDefinitionsResponse) GetDefinitions() []*ContainerDefinitionInfo {
@@ -24817,7 +25066,7 @@ type ContainerDefinitionInfo struct {
 
 func (x *ContainerDefinitionInfo) Reset() {
 	*x = ContainerDefinitionInfo{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[356]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[360]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24829,7 +25078,7 @@ func (x *ContainerDefinitionInfo) String() string {
 func (*ContainerDefinitionInfo) ProtoMessage() {}
 
 func (x *ContainerDefinitionInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[356]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[360]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24842,7 +25091,7 @@ func (x *ContainerDefinitionInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerDefinitionInfo.ProtoReflect.Descriptor instead.
 func (*ContainerDefinitionInfo) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{356}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{360}
 }
 
 func (x *ContainerDefinitionInfo) GetHostId() string {
@@ -24904,7 +25153,7 @@ type ListContainerRecreationsRequest struct {
 
 func (x *ListContainerRecreationsRequest) Reset() {
 	*x = ListContainerRecreationsRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[357]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[361]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24916,7 +25165,7 @@ func (x *ListContainerRecreationsRequest) String() string {
 func (*ListContainerRecreationsRequest) ProtoMessage() {}
 
 func (x *ListContainerRecreationsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[357]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[361]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24929,7 +25178,7 @@ func (x *ListContainerRecreationsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListContainerRecreationsRequest.ProtoReflect.Descriptor instead.
 func (*ListContainerRecreationsRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{357}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{361}
 }
 
 func (x *ListContainerRecreationsRequest) GetHostId() string {
@@ -24948,7 +25197,7 @@ type ListContainerRecreationsResponse struct {
 
 func (x *ListContainerRecreationsResponse) Reset() {
 	*x = ListContainerRecreationsResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[358]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[362]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -24960,7 +25209,7 @@ func (x *ListContainerRecreationsResponse) String() string {
 func (*ListContainerRecreationsResponse) ProtoMessage() {}
 
 func (x *ListContainerRecreationsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[358]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[362]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -24973,7 +25222,7 @@ func (x *ListContainerRecreationsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListContainerRecreationsResponse.ProtoReflect.Descriptor instead.
 func (*ListContainerRecreationsResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{358}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{362}
 }
 
 func (x *ListContainerRecreationsResponse) GetRecreations() []*ContainerRecreationInfo {
@@ -25022,7 +25271,7 @@ type ContainerRecreationInfo struct {
 
 func (x *ContainerRecreationInfo) Reset() {
 	*x = ContainerRecreationInfo{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[359]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[363]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25034,7 +25283,7 @@ func (x *ContainerRecreationInfo) String() string {
 func (*ContainerRecreationInfo) ProtoMessage() {}
 
 func (x *ContainerRecreationInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[359]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[363]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25047,7 +25296,7 @@ func (x *ContainerRecreationInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerRecreationInfo.ProtoReflect.Descriptor instead.
 func (*ContainerRecreationInfo) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{359}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{363}
 }
 
 func (x *ContainerRecreationInfo) GetExecutionId() string {
@@ -25202,7 +25451,7 @@ type ContainerRecreationVerdict struct {
 
 func (x *ContainerRecreationVerdict) Reset() {
 	*x = ContainerRecreationVerdict{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[360]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[364]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25214,7 +25463,7 @@ func (x *ContainerRecreationVerdict) String() string {
 func (*ContainerRecreationVerdict) ProtoMessage() {}
 
 func (x *ContainerRecreationVerdict) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[360]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[364]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25227,7 +25476,7 @@ func (x *ContainerRecreationVerdict) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerRecreationVerdict.ProtoReflect.Descriptor instead.
 func (*ContainerRecreationVerdict) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{360}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{364}
 }
 
 func (x *ContainerRecreationVerdict) GetJudged() bool {
@@ -25277,7 +25526,7 @@ type ContainerRecreationImage struct {
 
 func (x *ContainerRecreationImage) Reset() {
 	*x = ContainerRecreationImage{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[361]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[365]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25289,7 +25538,7 @@ func (x *ContainerRecreationImage) String() string {
 func (*ContainerRecreationImage) ProtoMessage() {}
 
 func (x *ContainerRecreationImage) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[361]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[365]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25302,7 +25551,7 @@ func (x *ContainerRecreationImage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerRecreationImage.ProtoReflect.Descriptor instead.
 func (*ContainerRecreationImage) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{361}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{365}
 }
 
 func (x *ContainerRecreationImage) GetService() string {
@@ -25408,7 +25657,7 @@ type ContainerRecreationTarget struct {
 
 func (x *ContainerRecreationTarget) Reset() {
 	*x = ContainerRecreationTarget{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[362]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[366]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25420,7 +25669,7 @@ func (x *ContainerRecreationTarget) String() string {
 func (*ContainerRecreationTarget) ProtoMessage() {}
 
 func (x *ContainerRecreationTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[362]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[366]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25433,7 +25682,7 @@ func (x *ContainerRecreationTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerRecreationTarget.ProtoReflect.Descriptor instead.
 func (*ContainerRecreationTarget) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{362}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{366}
 }
 
 func (x *ContainerRecreationTarget) GetService() string {
@@ -25505,7 +25754,7 @@ type ContainerRecreationDependency struct {
 
 func (x *ContainerRecreationDependency) Reset() {
 	*x = ContainerRecreationDependency{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[363]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[367]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25517,7 +25766,7 @@ func (x *ContainerRecreationDependency) String() string {
 func (*ContainerRecreationDependency) ProtoMessage() {}
 
 func (x *ContainerRecreationDependency) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[363]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[367]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25530,7 +25779,7 @@ func (x *ContainerRecreationDependency) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerRecreationDependency.ProtoReflect.Descriptor instead.
 func (*ContainerRecreationDependency) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{363}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{367}
 }
 
 func (x *ContainerRecreationDependency) GetService() string {
@@ -25573,7 +25822,7 @@ type ContainerRecreationDependencyMember struct {
 
 func (x *ContainerRecreationDependencyMember) Reset() {
 	*x = ContainerRecreationDependencyMember{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[364]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[368]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25585,7 +25834,7 @@ func (x *ContainerRecreationDependencyMember) String() string {
 func (*ContainerRecreationDependencyMember) ProtoMessage() {}
 
 func (x *ContainerRecreationDependencyMember) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[364]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[368]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25598,7 +25847,7 @@ func (x *ContainerRecreationDependencyMember) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use ContainerRecreationDependencyMember.ProtoReflect.Descriptor instead.
 func (*ContainerRecreationDependencyMember) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{364}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{368}
 }
 
 func (x *ContainerRecreationDependencyMember) GetContainerId() string {
@@ -25641,7 +25890,7 @@ type ContainerRecoveryPlanInfo struct {
 
 func (x *ContainerRecoveryPlanInfo) Reset() {
 	*x = ContainerRecoveryPlanInfo{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[365]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[369]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25653,7 +25902,7 @@ func (x *ContainerRecoveryPlanInfo) String() string {
 func (*ContainerRecoveryPlanInfo) ProtoMessage() {}
 
 func (x *ContainerRecoveryPlanInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[365]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[369]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25666,7 +25915,7 @@ func (x *ContainerRecoveryPlanInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContainerRecoveryPlanInfo.ProtoReflect.Descriptor instead.
 func (*ContainerRecoveryPlanInfo) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{365}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{369}
 }
 
 func (x *ContainerRecoveryPlanInfo) GetHostId() string {
@@ -25745,7 +25994,7 @@ type SetContainerRecoveryPlanRequest struct {
 
 func (x *SetContainerRecoveryPlanRequest) Reset() {
 	*x = SetContainerRecoveryPlanRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[366]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[370]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25757,7 +26006,7 @@ func (x *SetContainerRecoveryPlanRequest) String() string {
 func (*SetContainerRecoveryPlanRequest) ProtoMessage() {}
 
 func (x *SetContainerRecoveryPlanRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[366]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[370]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25770,7 +26019,7 @@ func (x *SetContainerRecoveryPlanRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetContainerRecoveryPlanRequest.ProtoReflect.Descriptor instead.
 func (*SetContainerRecoveryPlanRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{366}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{370}
 }
 
 func (x *SetContainerRecoveryPlanRequest) GetHostId() string {
@@ -25837,7 +26086,7 @@ type SetContainerRecoveryPlanResponse struct {
 
 func (x *SetContainerRecoveryPlanResponse) Reset() {
 	*x = SetContainerRecoveryPlanResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[367]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[371]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25849,7 +26098,7 @@ func (x *SetContainerRecoveryPlanResponse) String() string {
 func (*SetContainerRecoveryPlanResponse) ProtoMessage() {}
 
 func (x *SetContainerRecoveryPlanResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[367]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[371]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25862,7 +26111,7 @@ func (x *SetContainerRecoveryPlanResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetContainerRecoveryPlanResponse.ProtoReflect.Descriptor instead.
 func (*SetContainerRecoveryPlanResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{367}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{371}
 }
 
 func (x *SetContainerRecoveryPlanResponse) GetPlan() *ContainerRecoveryPlanInfo {
@@ -25882,7 +26131,7 @@ type ClearContainerRecoveryPlanRequest struct {
 
 func (x *ClearContainerRecoveryPlanRequest) Reset() {
 	*x = ClearContainerRecoveryPlanRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[368]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[372]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25894,7 +26143,7 @@ func (x *ClearContainerRecoveryPlanRequest) String() string {
 func (*ClearContainerRecoveryPlanRequest) ProtoMessage() {}
 
 func (x *ClearContainerRecoveryPlanRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[368]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[372]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25907,7 +26156,7 @@ func (x *ClearContainerRecoveryPlanRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use ClearContainerRecoveryPlanRequest.ProtoReflect.Descriptor instead.
 func (*ClearContainerRecoveryPlanRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{368}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{372}
 }
 
 func (x *ClearContainerRecoveryPlanRequest) GetHostId() string {
@@ -25932,7 +26181,7 @@ type ClearContainerRecoveryPlanResponse struct {
 
 func (x *ClearContainerRecoveryPlanResponse) Reset() {
 	*x = ClearContainerRecoveryPlanResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[369]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[373]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25944,7 +26193,7 @@ func (x *ClearContainerRecoveryPlanResponse) String() string {
 func (*ClearContainerRecoveryPlanResponse) ProtoMessage() {}
 
 func (x *ClearContainerRecoveryPlanResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[369]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[373]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25957,7 +26206,7 @@ func (x *ClearContainerRecoveryPlanResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use ClearContainerRecoveryPlanResponse.ProtoReflect.Descriptor instead.
 func (*ClearContainerRecoveryPlanResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{369}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{373}
 }
 
 type ResolveContainerRecreationRequest struct {
@@ -25972,7 +26221,7 @@ type ResolveContainerRecreationRequest struct {
 
 func (x *ResolveContainerRecreationRequest) Reset() {
 	*x = ResolveContainerRecreationRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[370]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[374]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -25984,7 +26233,7 @@ func (x *ResolveContainerRecreationRequest) String() string {
 func (*ResolveContainerRecreationRequest) ProtoMessage() {}
 
 func (x *ResolveContainerRecreationRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[370]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[374]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -25997,7 +26246,7 @@ func (x *ResolveContainerRecreationRequest) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use ResolveContainerRecreationRequest.ProtoReflect.Descriptor instead.
 func (*ResolveContainerRecreationRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{370}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{374}
 }
 
 func (x *ResolveContainerRecreationRequest) GetExecutionId() string {
@@ -26023,7 +26272,7 @@ type ResolveContainerRecreationResponse struct {
 
 func (x *ResolveContainerRecreationResponse) Reset() {
 	*x = ResolveContainerRecreationResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[371]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[375]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26035,7 +26284,7 @@ func (x *ResolveContainerRecreationResponse) String() string {
 func (*ResolveContainerRecreationResponse) ProtoMessage() {}
 
 func (x *ResolveContainerRecreationResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[371]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[375]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26048,7 +26297,7 @@ func (x *ResolveContainerRecreationResponse) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use ResolveContainerRecreationResponse.ProtoReflect.Descriptor instead.
 func (*ResolveContainerRecreationResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{371}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{375}
 }
 
 func (x *ResolveContainerRecreationResponse) GetRecreation() *ContainerRecreationInfo {
@@ -26098,7 +26347,7 @@ type NetDeviceInfo struct {
 
 func (x *NetDeviceInfo) Reset() {
 	*x = NetDeviceInfo{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[372]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[376]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26110,7 +26359,7 @@ func (x *NetDeviceInfo) String() string {
 func (*NetDeviceInfo) ProtoMessage() {}
 
 func (x *NetDeviceInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[372]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[376]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26123,7 +26372,7 @@ func (x *NetDeviceInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDeviceInfo.ProtoReflect.Descriptor instead.
 func (*NetDeviceInfo) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{372}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{376}
 }
 
 func (x *NetDeviceInfo) GetDeviceId() string {
@@ -26255,7 +26504,7 @@ type NetDeviceProbeFacts struct {
 
 func (x *NetDeviceProbeFacts) Reset() {
 	*x = NetDeviceProbeFacts{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[373]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[377]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26267,7 +26516,7 @@ func (x *NetDeviceProbeFacts) String() string {
 func (*NetDeviceProbeFacts) ProtoMessage() {}
 
 func (x *NetDeviceProbeFacts) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[373]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[377]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26280,7 +26529,7 @@ func (x *NetDeviceProbeFacts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDeviceProbeFacts.ProtoReflect.Descriptor instead.
 func (*NetDeviceProbeFacts) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{373}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{377}
 }
 
 func (x *NetDeviceProbeFacts) GetSshServerVersion() string {
@@ -26338,7 +26587,7 @@ type ProbeNetDeviceRequest struct {
 
 func (x *ProbeNetDeviceRequest) Reset() {
 	*x = ProbeNetDeviceRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[374]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[378]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26350,7 +26599,7 @@ func (x *ProbeNetDeviceRequest) String() string {
 func (*ProbeNetDeviceRequest) ProtoMessage() {}
 
 func (x *ProbeNetDeviceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[374]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[378]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26363,7 +26612,7 @@ func (x *ProbeNetDeviceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeNetDeviceRequest.ProtoReflect.Descriptor instead.
 func (*ProbeNetDeviceRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{374}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{378}
 }
 
 func (x *ProbeNetDeviceRequest) GetFamily() string {
@@ -26407,7 +26656,7 @@ type ProbeNetDeviceResponse struct {
 
 func (x *ProbeNetDeviceResponse) Reset() {
 	*x = ProbeNetDeviceResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[375]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[379]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26419,7 +26668,7 @@ func (x *ProbeNetDeviceResponse) String() string {
 func (*ProbeNetDeviceResponse) ProtoMessage() {}
 
 func (x *ProbeNetDeviceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[375]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[379]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26432,7 +26681,7 @@ func (x *ProbeNetDeviceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeNetDeviceResponse.ProtoReflect.Descriptor instead.
 func (*ProbeNetDeviceResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{375}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{379}
 }
 
 func (x *ProbeNetDeviceResponse) GetEndpointIp() string {
@@ -26497,7 +26746,7 @@ type RegisterNetDeviceRequest struct {
 
 func (x *RegisterNetDeviceRequest) Reset() {
 	*x = RegisterNetDeviceRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[376]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[380]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26509,7 +26758,7 @@ func (x *RegisterNetDeviceRequest) String() string {
 func (*RegisterNetDeviceRequest) ProtoMessage() {}
 
 func (x *RegisterNetDeviceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[376]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[380]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26522,7 +26771,7 @@ func (x *RegisterNetDeviceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterNetDeviceRequest.ProtoReflect.Descriptor instead.
 func (*RegisterNetDeviceRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{376}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{380}
 }
 
 func (x *RegisterNetDeviceRequest) GetDeviceId() string {
@@ -26590,7 +26839,7 @@ type RegisterNetDeviceResponse struct {
 
 func (x *RegisterNetDeviceResponse) Reset() {
 	*x = RegisterNetDeviceResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[377]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[381]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26602,7 +26851,7 @@ func (x *RegisterNetDeviceResponse) String() string {
 func (*RegisterNetDeviceResponse) ProtoMessage() {}
 
 func (x *RegisterNetDeviceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[377]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[381]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26615,7 +26864,7 @@ func (x *RegisterNetDeviceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RegisterNetDeviceResponse.ProtoReflect.Descriptor instead.
 func (*RegisterNetDeviceResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{377}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{381}
 }
 
 func (x *RegisterNetDeviceResponse) GetDevice() *NetDeviceInfo {
@@ -26641,7 +26890,7 @@ type SetNetDeviceCredentialRequest struct {
 
 func (x *SetNetDeviceCredentialRequest) Reset() {
 	*x = SetNetDeviceCredentialRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[378]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[382]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26653,7 +26902,7 @@ func (x *SetNetDeviceCredentialRequest) String() string {
 func (*SetNetDeviceCredentialRequest) ProtoMessage() {}
 
 func (x *SetNetDeviceCredentialRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[378]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[382]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26666,7 +26915,7 @@ func (x *SetNetDeviceCredentialRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetNetDeviceCredentialRequest.ProtoReflect.Descriptor instead.
 func (*SetNetDeviceCredentialRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{378}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{382}
 }
 
 func (x *SetNetDeviceCredentialRequest) GetDeviceId() string {
@@ -26699,7 +26948,7 @@ type SetNetDeviceCredentialResponse struct {
 
 func (x *SetNetDeviceCredentialResponse) Reset() {
 	*x = SetNetDeviceCredentialResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[379]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[383]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26711,7 +26960,7 @@ func (x *SetNetDeviceCredentialResponse) String() string {
 func (*SetNetDeviceCredentialResponse) ProtoMessage() {}
 
 func (x *SetNetDeviceCredentialResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[379]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[383]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26724,7 +26973,7 @@ func (x *SetNetDeviceCredentialResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetNetDeviceCredentialResponse.ProtoReflect.Descriptor instead.
 func (*SetNetDeviceCredentialResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{379}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{383}
 }
 
 func (x *SetNetDeviceCredentialResponse) GetDevice() *NetDeviceInfo {
@@ -26750,7 +26999,7 @@ type RotateNetDeviceCredentialRequest struct {
 
 func (x *RotateNetDeviceCredentialRequest) Reset() {
 	*x = RotateNetDeviceCredentialRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[380]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[384]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26762,7 +27011,7 @@ func (x *RotateNetDeviceCredentialRequest) String() string {
 func (*RotateNetDeviceCredentialRequest) ProtoMessage() {}
 
 func (x *RotateNetDeviceCredentialRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[380]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[384]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26775,7 +27024,7 @@ func (x *RotateNetDeviceCredentialRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RotateNetDeviceCredentialRequest.ProtoReflect.Descriptor instead.
 func (*RotateNetDeviceCredentialRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{380}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{384}
 }
 
 func (x *RotateNetDeviceCredentialRequest) GetDeviceId() string {
@@ -26815,7 +27064,7 @@ type RotateNetDeviceCredentialResponse struct {
 
 func (x *RotateNetDeviceCredentialResponse) Reset() {
 	*x = RotateNetDeviceCredentialResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[381]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[385]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26827,7 +27076,7 @@ func (x *RotateNetDeviceCredentialResponse) String() string {
 func (*RotateNetDeviceCredentialResponse) ProtoMessage() {}
 
 func (x *RotateNetDeviceCredentialResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[381]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[385]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26840,7 +27089,7 @@ func (x *RotateNetDeviceCredentialResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use RotateNetDeviceCredentialResponse.ProtoReflect.Descriptor instead.
 func (*RotateNetDeviceCredentialResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{381}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{385}
 }
 
 func (x *RotateNetDeviceCredentialResponse) GetDevice() *NetDeviceInfo {
@@ -26862,7 +27111,7 @@ type SetNetDeviceLogCredentialRequest struct {
 
 func (x *SetNetDeviceLogCredentialRequest) Reset() {
 	*x = SetNetDeviceLogCredentialRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[382]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[386]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26874,7 +27123,7 @@ func (x *SetNetDeviceLogCredentialRequest) String() string {
 func (*SetNetDeviceLogCredentialRequest) ProtoMessage() {}
 
 func (x *SetNetDeviceLogCredentialRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[382]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[386]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26887,7 +27136,7 @@ func (x *SetNetDeviceLogCredentialRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetNetDeviceLogCredentialRequest.ProtoReflect.Descriptor instead.
 func (*SetNetDeviceLogCredentialRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{382}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{386}
 }
 
 func (x *SetNetDeviceLogCredentialRequest) GetDeviceId() string {
@@ -26913,7 +27162,7 @@ type SetNetDeviceLogCredentialResponse struct {
 
 func (x *SetNetDeviceLogCredentialResponse) Reset() {
 	*x = SetNetDeviceLogCredentialResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[383]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[387]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26925,7 +27174,7 @@ func (x *SetNetDeviceLogCredentialResponse) String() string {
 func (*SetNetDeviceLogCredentialResponse) ProtoMessage() {}
 
 func (x *SetNetDeviceLogCredentialResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[383]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[387]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26938,7 +27187,7 @@ func (x *SetNetDeviceLogCredentialResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use SetNetDeviceLogCredentialResponse.ProtoReflect.Descriptor instead.
 func (*SetNetDeviceLogCredentialResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{383}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{387}
 }
 
 func (x *SetNetDeviceLogCredentialResponse) GetDevice() *NetDeviceInfo {
@@ -26962,7 +27211,7 @@ type RotateNetDeviceLogCredentialRequest struct {
 
 func (x *RotateNetDeviceLogCredentialRequest) Reset() {
 	*x = RotateNetDeviceLogCredentialRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[384]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[388]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -26974,7 +27223,7 @@ func (x *RotateNetDeviceLogCredentialRequest) String() string {
 func (*RotateNetDeviceLogCredentialRequest) ProtoMessage() {}
 
 func (x *RotateNetDeviceLogCredentialRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[384]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[388]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -26987,7 +27236,7 @@ func (x *RotateNetDeviceLogCredentialRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use RotateNetDeviceLogCredentialRequest.ProtoReflect.Descriptor instead.
 func (*RotateNetDeviceLogCredentialRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{384}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{388}
 }
 
 func (x *RotateNetDeviceLogCredentialRequest) GetDeviceId() string {
@@ -27020,7 +27269,7 @@ type RotateNetDeviceLogCredentialResponse struct {
 
 func (x *RotateNetDeviceLogCredentialResponse) Reset() {
 	*x = RotateNetDeviceLogCredentialResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[385]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[389]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27032,7 +27281,7 @@ func (x *RotateNetDeviceLogCredentialResponse) String() string {
 func (*RotateNetDeviceLogCredentialResponse) ProtoMessage() {}
 
 func (x *RotateNetDeviceLogCredentialResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[385]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[389]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27045,7 +27294,7 @@ func (x *RotateNetDeviceLogCredentialResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use RotateNetDeviceLogCredentialResponse.ProtoReflect.Descriptor instead.
 func (*RotateNetDeviceLogCredentialResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{385}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{389}
 }
 
 func (x *RotateNetDeviceLogCredentialResponse) GetDevice() *NetDeviceInfo {
@@ -27068,7 +27317,7 @@ type ProposeNetDeviceRepinRequest struct {
 
 func (x *ProposeNetDeviceRepinRequest) Reset() {
 	*x = ProposeNetDeviceRepinRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[386]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[390]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27080,7 +27329,7 @@ func (x *ProposeNetDeviceRepinRequest) String() string {
 func (*ProposeNetDeviceRepinRequest) ProtoMessage() {}
 
 func (x *ProposeNetDeviceRepinRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[386]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[390]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27093,7 +27342,7 @@ func (x *ProposeNetDeviceRepinRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposeNetDeviceRepinRequest.ProtoReflect.Descriptor instead.
 func (*ProposeNetDeviceRepinRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{386}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{390}
 }
 
 func (x *ProposeNetDeviceRepinRequest) GetDeviceId() string {
@@ -27128,7 +27377,7 @@ type ProposeNetDeviceRepinResponse struct {
 
 func (x *ProposeNetDeviceRepinResponse) Reset() {
 	*x = ProposeNetDeviceRepinResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[387]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[391]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27140,7 +27389,7 @@ func (x *ProposeNetDeviceRepinResponse) String() string {
 func (*ProposeNetDeviceRepinResponse) ProtoMessage() {}
 
 func (x *ProposeNetDeviceRepinResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[387]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[391]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27153,7 +27402,7 @@ func (x *ProposeNetDeviceRepinResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposeNetDeviceRepinResponse.ProtoReflect.Descriptor instead.
 func (*ProposeNetDeviceRepinResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{387}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{391}
 }
 
 func (x *ProposeNetDeviceRepinResponse) GetPermit() *ProposeExecutionResponse {
@@ -27177,7 +27426,7 @@ type CommitNetDeviceRepinRequest struct {
 
 func (x *CommitNetDeviceRepinRequest) Reset() {
 	*x = CommitNetDeviceRepinRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[388]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[392]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27189,7 +27438,7 @@ func (x *CommitNetDeviceRepinRequest) String() string {
 func (*CommitNetDeviceRepinRequest) ProtoMessage() {}
 
 func (x *CommitNetDeviceRepinRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[388]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[392]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27202,7 +27451,7 @@ func (x *CommitNetDeviceRepinRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitNetDeviceRepinRequest.ProtoReflect.Descriptor instead.
 func (*CommitNetDeviceRepinRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{388}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{392}
 }
 
 func (x *CommitNetDeviceRepinRequest) GetDeviceId() string {
@@ -27242,7 +27491,7 @@ type CommitNetDeviceRepinResponse struct {
 
 func (x *CommitNetDeviceRepinResponse) Reset() {
 	*x = CommitNetDeviceRepinResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[389]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[393]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27254,7 +27503,7 @@ func (x *CommitNetDeviceRepinResponse) String() string {
 func (*CommitNetDeviceRepinResponse) ProtoMessage() {}
 
 func (x *CommitNetDeviceRepinResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[389]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[393]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27267,7 +27516,7 @@ func (x *CommitNetDeviceRepinResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitNetDeviceRepinResponse.ProtoReflect.Descriptor instead.
 func (*CommitNetDeviceRepinResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{389}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{393}
 }
 
 func (x *CommitNetDeviceRepinResponse) GetDevice() *NetDeviceInfo {
@@ -27288,7 +27537,7 @@ type BlockNetDeviceRequest struct {
 
 func (x *BlockNetDeviceRequest) Reset() {
 	*x = BlockNetDeviceRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[390]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[394]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27300,7 +27549,7 @@ func (x *BlockNetDeviceRequest) String() string {
 func (*BlockNetDeviceRequest) ProtoMessage() {}
 
 func (x *BlockNetDeviceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[390]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[394]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27313,7 +27562,7 @@ func (x *BlockNetDeviceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BlockNetDeviceRequest.ProtoReflect.Descriptor instead.
 func (*BlockNetDeviceRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{390}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{394}
 }
 
 func (x *BlockNetDeviceRequest) GetDeviceId() string {
@@ -27339,7 +27588,7 @@ type BlockNetDeviceResponse struct {
 
 func (x *BlockNetDeviceResponse) Reset() {
 	*x = BlockNetDeviceResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[391]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[395]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27351,7 +27600,7 @@ func (x *BlockNetDeviceResponse) String() string {
 func (*BlockNetDeviceResponse) ProtoMessage() {}
 
 func (x *BlockNetDeviceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[391]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[395]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27364,7 +27613,7 @@ func (x *BlockNetDeviceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BlockNetDeviceResponse.ProtoReflect.Descriptor instead.
 func (*BlockNetDeviceResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{391}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{395}
 }
 
 func (x *BlockNetDeviceResponse) GetDevice() *NetDeviceInfo {
@@ -27385,7 +27634,7 @@ type UnblockNetDeviceRequest struct {
 
 func (x *UnblockNetDeviceRequest) Reset() {
 	*x = UnblockNetDeviceRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[392]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[396]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27397,7 +27646,7 @@ func (x *UnblockNetDeviceRequest) String() string {
 func (*UnblockNetDeviceRequest) ProtoMessage() {}
 
 func (x *UnblockNetDeviceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[392]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[396]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27410,7 +27659,7 @@ func (x *UnblockNetDeviceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnblockNetDeviceRequest.ProtoReflect.Descriptor instead.
 func (*UnblockNetDeviceRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{392}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{396}
 }
 
 func (x *UnblockNetDeviceRequest) GetDeviceId() string {
@@ -27436,7 +27685,7 @@ type UnblockNetDeviceResponse struct {
 
 func (x *UnblockNetDeviceResponse) Reset() {
 	*x = UnblockNetDeviceResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[393]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[397]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27448,7 +27697,7 @@ func (x *UnblockNetDeviceResponse) String() string {
 func (*UnblockNetDeviceResponse) ProtoMessage() {}
 
 func (x *UnblockNetDeviceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[393]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[397]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27461,7 +27710,7 @@ func (x *UnblockNetDeviceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UnblockNetDeviceResponse.ProtoReflect.Descriptor instead.
 func (*UnblockNetDeviceResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{393}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{397}
 }
 
 func (x *UnblockNetDeviceResponse) GetDevice() *NetDeviceInfo {
@@ -27482,7 +27731,7 @@ type RemoveNetDeviceRequest struct {
 
 func (x *RemoveNetDeviceRequest) Reset() {
 	*x = RemoveNetDeviceRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[394]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[398]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27494,7 +27743,7 @@ func (x *RemoveNetDeviceRequest) String() string {
 func (*RemoveNetDeviceRequest) ProtoMessage() {}
 
 func (x *RemoveNetDeviceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[394]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[398]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27507,7 +27756,7 @@ func (x *RemoveNetDeviceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveNetDeviceRequest.ProtoReflect.Descriptor instead.
 func (*RemoveNetDeviceRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{394}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{398}
 }
 
 func (x *RemoveNetDeviceRequest) GetDeviceId() string {
@@ -27533,7 +27782,7 @@ type RemoveNetDeviceResponse struct {
 
 func (x *RemoveNetDeviceResponse) Reset() {
 	*x = RemoveNetDeviceResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[395]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[399]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27545,7 +27794,7 @@ func (x *RemoveNetDeviceResponse) String() string {
 func (*RemoveNetDeviceResponse) ProtoMessage() {}
 
 func (x *RemoveNetDeviceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[395]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[399]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27558,7 +27807,7 @@ func (x *RemoveNetDeviceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RemoveNetDeviceResponse.ProtoReflect.Descriptor instead.
 func (*RemoveNetDeviceResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{395}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{399}
 }
 
 func (x *RemoveNetDeviceResponse) GetDevice() *NetDeviceInfo {
@@ -27576,7 +27825,7 @@ type ListNetDevicesRequest struct {
 
 func (x *ListNetDevicesRequest) Reset() {
 	*x = ListNetDevicesRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[396]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[400]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27588,7 +27837,7 @@ func (x *ListNetDevicesRequest) String() string {
 func (*ListNetDevicesRequest) ProtoMessage() {}
 
 func (x *ListNetDevicesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[396]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[400]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27601,7 +27850,7 @@ func (x *ListNetDevicesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListNetDevicesRequest.ProtoReflect.Descriptor instead.
 func (*ListNetDevicesRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{396}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{400}
 }
 
 type ListNetDevicesResponse struct {
@@ -27613,7 +27862,7 @@ type ListNetDevicesResponse struct {
 
 func (x *ListNetDevicesResponse) Reset() {
 	*x = ListNetDevicesResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[397]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[401]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27625,7 +27874,7 @@ func (x *ListNetDevicesResponse) String() string {
 func (*ListNetDevicesResponse) ProtoMessage() {}
 
 func (x *ListNetDevicesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[397]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[401]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27638,7 +27887,7 @@ func (x *ListNetDevicesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListNetDevicesResponse.ProtoReflect.Descriptor instead.
 func (*ListNetDevicesResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{397}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{401}
 }
 
 func (x *ListNetDevicesResponse) GetDevices() []*NetDeviceInfo {
@@ -27663,7 +27912,7 @@ type ReadNetDeviceRequest struct {
 
 func (x *ReadNetDeviceRequest) Reset() {
 	*x = ReadNetDeviceRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[398]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[402]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27675,7 +27924,7 @@ func (x *ReadNetDeviceRequest) String() string {
 func (*ReadNetDeviceRequest) ProtoMessage() {}
 
 func (x *ReadNetDeviceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[398]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[402]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27688,7 +27937,7 @@ func (x *ReadNetDeviceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadNetDeviceRequest.ProtoReflect.Descriptor instead.
 func (*ReadNetDeviceRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{398}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{402}
 }
 
 func (x *ReadNetDeviceRequest) GetDeviceId() string {
@@ -27747,7 +27996,7 @@ type ReadNetDeviceResponse struct {
 
 func (x *ReadNetDeviceResponse) Reset() {
 	*x = ReadNetDeviceResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[399]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[403]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -27759,7 +28008,7 @@ func (x *ReadNetDeviceResponse) String() string {
 func (*ReadNetDeviceResponse) ProtoMessage() {}
 
 func (x *ReadNetDeviceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[399]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[403]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -27772,7 +28021,7 @@ func (x *ReadNetDeviceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadNetDeviceResponse.ProtoReflect.Descriptor instead.
 func (*ReadNetDeviceResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{399}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{403}
 }
 
 func (x *ReadNetDeviceResponse) GetDeviceId() string {
@@ -28006,7 +28255,7 @@ type NetDevCBSVersion struct {
 
 func (x *NetDevCBSVersion) Reset() {
 	*x = NetDevCBSVersion{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[400]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[404]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28018,7 +28267,7 @@ func (x *NetDevCBSVersion) String() string {
 func (*NetDevCBSVersion) ProtoMessage() {}
 
 func (x *NetDevCBSVersion) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[400]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[404]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28031,7 +28280,7 @@ func (x *NetDevCBSVersion) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevCBSVersion.ProtoReflect.Descriptor instead.
 func (*NetDevCBSVersion) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{400}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{404}
 }
 
 func (x *NetDevCBSVersion) GetModel() string {
@@ -28066,7 +28315,7 @@ type NetDevVLAN struct {
 
 func (x *NetDevVLAN) Reset() {
 	*x = NetDevVLAN{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[401]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[405]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28078,7 +28327,7 @@ func (x *NetDevVLAN) String() string {
 func (*NetDevVLAN) ProtoMessage() {}
 
 func (x *NetDevVLAN) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[401]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[405]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28091,7 +28340,7 @@ func (x *NetDevVLAN) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevVLAN.ProtoReflect.Descriptor instead.
 func (*NetDevVLAN) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{401}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{405}
 }
 
 func (x *NetDevVLAN) GetId() uint32 {
@@ -28117,7 +28366,7 @@ type NetDevVLANs struct {
 
 func (x *NetDevVLANs) Reset() {
 	*x = NetDevVLANs{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[402]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[406]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28129,7 +28378,7 @@ func (x *NetDevVLANs) String() string {
 func (*NetDevVLANs) ProtoMessage() {}
 
 func (x *NetDevVLANs) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[402]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[406]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28142,7 +28391,7 @@ func (x *NetDevVLANs) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevVLANs.ProtoReflect.Descriptor instead.
 func (*NetDevVLANs) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{402}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{406}
 }
 
 func (x *NetDevVLANs) GetVlans() []*NetDevVLAN {
@@ -28170,7 +28419,7 @@ type NetDevPort struct {
 
 func (x *NetDevPort) Reset() {
 	*x = NetDevPort{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[403]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[407]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28182,7 +28431,7 @@ func (x *NetDevPort) String() string {
 func (*NetDevPort) ProtoMessage() {}
 
 func (x *NetDevPort) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[403]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[407]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28195,7 +28444,7 @@ func (x *NetDevPort) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevPort.ProtoReflect.Descriptor instead.
 func (*NetDevPort) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{403}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{407}
 }
 
 func (x *NetDevPort) GetName() string {
@@ -28270,7 +28519,7 @@ type NetDevPorts struct {
 
 func (x *NetDevPorts) Reset() {
 	*x = NetDevPorts{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[404]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[408]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28282,7 +28531,7 @@ func (x *NetDevPorts) String() string {
 func (*NetDevPorts) ProtoMessage() {}
 
 func (x *NetDevPorts) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[404]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[408]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28295,7 +28544,7 @@ func (x *NetDevPorts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevPorts.ProtoReflect.Descriptor instead.
 func (*NetDevPorts) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{404}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{408}
 }
 
 func (x *NetDevPorts) GetPorts() []*NetDevPort {
@@ -28319,7 +28568,7 @@ type NetDevMACEntry struct {
 
 func (x *NetDevMACEntry) Reset() {
 	*x = NetDevMACEntry{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[405]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[409]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28331,7 +28580,7 @@ func (x *NetDevMACEntry) String() string {
 func (*NetDevMACEntry) ProtoMessage() {}
 
 func (x *NetDevMACEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[405]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[409]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28344,7 +28593,7 @@ func (x *NetDevMACEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevMACEntry.ProtoReflect.Descriptor instead.
 func (*NetDevMACEntry) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{405}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{409}
 }
 
 func (x *NetDevMACEntry) GetVlan() uint32 {
@@ -28384,7 +28633,7 @@ type NetDevMACTable struct {
 
 func (x *NetDevMACTable) Reset() {
 	*x = NetDevMACTable{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[406]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[410]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28396,7 +28645,7 @@ func (x *NetDevMACTable) String() string {
 func (*NetDevMACTable) ProtoMessage() {}
 
 func (x *NetDevMACTable) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[406]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[410]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28409,7 +28658,7 @@ func (x *NetDevMACTable) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevMACTable.ProtoReflect.Descriptor instead.
 func (*NetDevMACTable) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{406}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{410}
 }
 
 func (x *NetDevMACTable) GetEntries() []*NetDevMACEntry {
@@ -28434,7 +28683,7 @@ type NetDevLLDPNeighbor struct {
 
 func (x *NetDevLLDPNeighbor) Reset() {
 	*x = NetDevLLDPNeighbor{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[407]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[411]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28446,7 +28695,7 @@ func (x *NetDevLLDPNeighbor) String() string {
 func (*NetDevLLDPNeighbor) ProtoMessage() {}
 
 func (x *NetDevLLDPNeighbor) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[407]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[411]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28459,7 +28708,7 @@ func (x *NetDevLLDPNeighbor) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevLLDPNeighbor.ProtoReflect.Descriptor instead.
 func (*NetDevLLDPNeighbor) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{407}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{411}
 }
 
 func (x *NetDevLLDPNeighbor) GetLocalPort() string {
@@ -28513,7 +28762,7 @@ type NetDevLLDPNeighbors struct {
 
 func (x *NetDevLLDPNeighbors) Reset() {
 	*x = NetDevLLDPNeighbors{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[408]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[412]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28525,7 +28774,7 @@ func (x *NetDevLLDPNeighbors) String() string {
 func (*NetDevLLDPNeighbors) ProtoMessage() {}
 
 func (x *NetDevLLDPNeighbors) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[408]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[412]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28538,7 +28787,7 @@ func (x *NetDevLLDPNeighbors) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevLLDPNeighbors.ProtoReflect.Descriptor instead.
 func (*NetDevLLDPNeighbors) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{408}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{412}
 }
 
 func (x *NetDevLLDPNeighbors) GetNeighbors() []*NetDevLLDPNeighbor {
@@ -28560,7 +28809,7 @@ type NetDevZone struct {
 
 func (x *NetDevZone) Reset() {
 	*x = NetDevZone{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[409]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[413]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28572,7 +28821,7 @@ func (x *NetDevZone) String() string {
 func (*NetDevZone) ProtoMessage() {}
 
 func (x *NetDevZone) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[409]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[413]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28585,7 +28834,7 @@ func (x *NetDevZone) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevZone.ProtoReflect.Descriptor instead.
 func (*NetDevZone) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{409}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{413}
 }
 
 func (x *NetDevZone) GetName() string {
@@ -28618,7 +28867,7 @@ type NetDevZones struct {
 
 func (x *NetDevZones) Reset() {
 	*x = NetDevZones{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[410]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[414]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28630,7 +28879,7 @@ func (x *NetDevZones) String() string {
 func (*NetDevZones) ProtoMessage() {}
 
 func (x *NetDevZones) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[410]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[414]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28643,7 +28892,7 @@ func (x *NetDevZones) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevZones.ProtoReflect.Descriptor instead.
 func (*NetDevZones) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{410}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{414}
 }
 
 func (x *NetDevZones) GetZones() []*NetDevZone {
@@ -28667,7 +28916,7 @@ type NetDevAddressObject struct {
 
 func (x *NetDevAddressObject) Reset() {
 	*x = NetDevAddressObject{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[411]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[415]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28679,7 +28928,7 @@ func (x *NetDevAddressObject) String() string {
 func (*NetDevAddressObject) ProtoMessage() {}
 
 func (x *NetDevAddressObject) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[411]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[415]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28692,7 +28941,7 @@ func (x *NetDevAddressObject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevAddressObject.ProtoReflect.Descriptor instead.
 func (*NetDevAddressObject) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{411}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{415}
 }
 
 func (x *NetDevAddressObject) GetName() string {
@@ -28745,7 +28994,7 @@ type NetDevServiceObject struct {
 
 func (x *NetDevServiceObject) Reset() {
 	*x = NetDevServiceObject{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[412]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[416]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28757,7 +29006,7 @@ func (x *NetDevServiceObject) String() string {
 func (*NetDevServiceObject) ProtoMessage() {}
 
 func (x *NetDevServiceObject) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[412]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[416]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28770,7 +29019,7 @@ func (x *NetDevServiceObject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevServiceObject.ProtoReflect.Descriptor instead.
 func (*NetDevServiceObject) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{412}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{416}
 }
 
 func (x *NetDevServiceObject) GetName() string {
@@ -28830,7 +29079,7 @@ type NetDevGroup struct {
 
 func (x *NetDevGroup) Reset() {
 	*x = NetDevGroup{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[413]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[417]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28842,7 +29091,7 @@ func (x *NetDevGroup) String() string {
 func (*NetDevGroup) ProtoMessage() {}
 
 func (x *NetDevGroup) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[413]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[417]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28855,7 +29104,7 @@ func (x *NetDevGroup) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevGroup.ProtoReflect.Descriptor instead.
 func (*NetDevGroup) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{413}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{417}
 }
 
 func (x *NetDevGroup) GetName() string {
@@ -28910,7 +29159,7 @@ type NetDevObjects struct {
 
 func (x *NetDevObjects) Reset() {
 	*x = NetDevObjects{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[414]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[418]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -28922,7 +29171,7 @@ func (x *NetDevObjects) String() string {
 func (*NetDevObjects) ProtoMessage() {}
 
 func (x *NetDevObjects) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[414]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[418]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -28935,7 +29184,7 @@ func (x *NetDevObjects) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevObjects.ProtoReflect.Descriptor instead.
 func (*NetDevObjects) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{414}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{418}
 }
 
 func (x *NetDevObjects) GetAddresses() []*NetDevAddressObject {
@@ -29010,7 +29259,7 @@ type NetDevSecurityRule struct {
 
 func (x *NetDevSecurityRule) Reset() {
 	*x = NetDevSecurityRule{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[415]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[419]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29022,7 +29271,7 @@ func (x *NetDevSecurityRule) String() string {
 func (*NetDevSecurityRule) ProtoMessage() {}
 
 func (x *NetDevSecurityRule) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[415]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[419]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29035,7 +29284,7 @@ func (x *NetDevSecurityRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevSecurityRule.ProtoReflect.Descriptor instead.
 func (*NetDevSecurityRule) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{415}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{419}
 }
 
 func (x *NetDevSecurityRule) GetName() string {
@@ -29146,7 +29395,7 @@ type NetDevSecurityRules struct {
 
 func (x *NetDevSecurityRules) Reset() {
 	*x = NetDevSecurityRules{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[416]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[420]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29158,7 +29407,7 @@ func (x *NetDevSecurityRules) String() string {
 func (*NetDevSecurityRules) ProtoMessage() {}
 
 func (x *NetDevSecurityRules) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[416]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[420]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29171,7 +29420,7 @@ func (x *NetDevSecurityRules) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevSecurityRules.ProtoReflect.Descriptor instead.
 func (*NetDevSecurityRules) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{416}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{420}
 }
 
 func (x *NetDevSecurityRules) GetRules() []*NetDevSecurityRule {
@@ -29202,7 +29451,7 @@ type NetDevNATRule struct {
 
 func (x *NetDevNATRule) Reset() {
 	*x = NetDevNATRule{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[417]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[421]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29214,7 +29463,7 @@ func (x *NetDevNATRule) String() string {
 func (*NetDevNATRule) ProtoMessage() {}
 
 func (x *NetDevNATRule) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[417]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[421]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29227,7 +29476,7 @@ func (x *NetDevNATRule) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevNATRule.ProtoReflect.Descriptor instead.
 func (*NetDevNATRule) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{417}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{421}
 }
 
 func (x *NetDevNATRule) GetName() string {
@@ -29324,7 +29573,7 @@ type NetDevNATRules struct {
 
 func (x *NetDevNATRules) Reset() {
 	*x = NetDevNATRules{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[418]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[422]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29336,7 +29585,7 @@ func (x *NetDevNATRules) String() string {
 func (*NetDevNATRules) ProtoMessage() {}
 
 func (x *NetDevNATRules) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[418]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[422]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29349,7 +29598,7 @@ func (x *NetDevNATRules) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevNATRules.ProtoReflect.Descriptor instead.
 func (*NetDevNATRules) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{418}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{422}
 }
 
 func (x *NetDevNATRules) GetRules() []*NetDevNATRule {
@@ -29373,7 +29622,7 @@ type NetDevRuleHitCount struct {
 
 func (x *NetDevRuleHitCount) Reset() {
 	*x = NetDevRuleHitCount{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[419]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[423]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29385,7 +29634,7 @@ func (x *NetDevRuleHitCount) String() string {
 func (*NetDevRuleHitCount) ProtoMessage() {}
 
 func (x *NetDevRuleHitCount) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[419]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[423]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29398,7 +29647,7 @@ func (x *NetDevRuleHitCount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevRuleHitCount.ProtoReflect.Descriptor instead.
 func (*NetDevRuleHitCount) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{419}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{423}
 }
 
 func (x *NetDevRuleHitCount) GetRuleName() string {
@@ -29445,7 +29694,7 @@ type NetDevRuleHitCounts struct {
 
 func (x *NetDevRuleHitCounts) Reset() {
 	*x = NetDevRuleHitCounts{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[420]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[424]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29457,7 +29706,7 @@ func (x *NetDevRuleHitCounts) String() string {
 func (*NetDevRuleHitCounts) ProtoMessage() {}
 
 func (x *NetDevRuleHitCounts) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[420]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[424]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29470,7 +29719,7 @@ func (x *NetDevRuleHitCounts) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevRuleHitCounts.ProtoReflect.Descriptor instead.
 func (*NetDevRuleHitCounts) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{420}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{424}
 }
 
 func (x *NetDevRuleHitCounts) GetEntries() []*NetDevRuleHitCount {
@@ -29492,7 +29741,7 @@ type NetDevFWLogAttrSet struct {
 
 func (x *NetDevFWLogAttrSet) Reset() {
 	*x = NetDevFWLogAttrSet{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[421]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[425]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29504,7 +29753,7 @@ func (x *NetDevFWLogAttrSet) String() string {
 func (*NetDevFWLogAttrSet) ProtoMessage() {}
 
 func (x *NetDevFWLogAttrSet) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[421]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[425]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29517,7 +29766,7 @@ func (x *NetDevFWLogAttrSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevFWLogAttrSet.ProtoReflect.Descriptor instead.
 func (*NetDevFWLogAttrSet) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{421}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{425}
 }
 
 func (x *NetDevFWLogAttrSet) GetValues() []string {
@@ -29558,7 +29807,7 @@ type NetDevFWTrafficAggregate struct {
 
 func (x *NetDevFWTrafficAggregate) Reset() {
 	*x = NetDevFWTrafficAggregate{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[422]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[426]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29570,7 +29819,7 @@ func (x *NetDevFWTrafficAggregate) String() string {
 func (*NetDevFWTrafficAggregate) ProtoMessage() {}
 
 func (x *NetDevFWTrafficAggregate) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[422]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[426]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29583,7 +29832,7 @@ func (x *NetDevFWTrafficAggregate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevFWTrafficAggregate.ProtoReflect.Descriptor instead.
 func (*NetDevFWTrafficAggregate) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{422}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{426}
 }
 
 func (x *NetDevFWTrafficAggregate) GetSrc() string {
@@ -29709,7 +29958,7 @@ type NetDevFWThreatAggregate struct {
 
 func (x *NetDevFWThreatAggregate) Reset() {
 	*x = NetDevFWThreatAggregate{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[423]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[427]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29721,7 +29970,7 @@ func (x *NetDevFWThreatAggregate) String() string {
 func (*NetDevFWThreatAggregate) ProtoMessage() {}
 
 func (x *NetDevFWThreatAggregate) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[423]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[427]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29734,7 +29983,7 @@ func (x *NetDevFWThreatAggregate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevFWThreatAggregate.ProtoReflect.Descriptor instead.
 func (*NetDevFWThreatAggregate) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{423}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{427}
 }
 
 func (x *NetDevFWThreatAggregate) GetSrc() string {
@@ -29863,7 +30112,7 @@ type NetDevFWLogHour struct {
 
 func (x *NetDevFWLogHour) Reset() {
 	*x = NetDevFWLogHour{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[424]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[428]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29875,7 +30124,7 @@ func (x *NetDevFWLogHour) String() string {
 func (*NetDevFWLogHour) ProtoMessage() {}
 
 func (x *NetDevFWLogHour) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[424]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[428]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29888,7 +30137,7 @@ func (x *NetDevFWLogHour) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NetDevFWLogHour.ProtoReflect.Descriptor instead.
 func (*NetDevFWLogHour) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{424}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{428}
 }
 
 func (x *NetDevFWLogHour) GetHourUnix() int64 {
@@ -29962,7 +30211,7 @@ type GetIntegrityStatusRequest struct {
 
 func (x *GetIntegrityStatusRequest) Reset() {
 	*x = GetIntegrityStatusRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[425]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[429]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -29974,7 +30223,7 @@ func (x *GetIntegrityStatusRequest) String() string {
 func (*GetIntegrityStatusRequest) ProtoMessage() {}
 
 func (x *GetIntegrityStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[425]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[429]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -29987,7 +30236,7 @@ func (x *GetIntegrityStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetIntegrityStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetIntegrityStatusRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{425}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{429}
 }
 
 // One deviation of an I1 run; metadata only, never file content.
@@ -30008,7 +30257,7 @@ type IntegrityDeviation struct {
 
 func (x *IntegrityDeviation) Reset() {
 	*x = IntegrityDeviation{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[426]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[430]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -30020,7 +30269,7 @@ func (x *IntegrityDeviation) String() string {
 func (*IntegrityDeviation) ProtoMessage() {}
 
 func (x *IntegrityDeviation) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[426]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[430]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -30033,7 +30282,7 @@ func (x *IntegrityDeviation) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntegrityDeviation.ProtoReflect.Descriptor instead.
 func (*IntegrityDeviation) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{426}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{430}
 }
 
 func (x *IntegrityDeviation) GetPath() string {
@@ -30096,7 +30345,7 @@ type IntegrityRun struct {
 
 func (x *IntegrityRun) Reset() {
 	*x = IntegrityRun{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[427]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[431]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -30108,7 +30357,7 @@ func (x *IntegrityRun) String() string {
 func (*IntegrityRun) ProtoMessage() {}
 
 func (x *IntegrityRun) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[427]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[431]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -30121,7 +30370,7 @@ func (x *IntegrityRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntegrityRun.ProtoReflect.Descriptor instead.
 func (*IntegrityRun) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{427}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{431}
 }
 
 func (x *IntegrityRun) GetStartedUnix() int64 {
@@ -30252,7 +30501,7 @@ type IntegrityFinding struct {
 
 func (x *IntegrityFinding) Reset() {
 	*x = IntegrityFinding{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[428]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[432]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -30264,7 +30513,7 @@ func (x *IntegrityFinding) String() string {
 func (*IntegrityFinding) ProtoMessage() {}
 
 func (x *IntegrityFinding) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[428]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[432]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -30277,7 +30526,7 @@ func (x *IntegrityFinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IntegrityFinding.ProtoReflect.Descriptor instead.
 func (*IntegrityFinding) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{428}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{432}
 }
 
 func (x *IntegrityFinding) GetId() string {
@@ -30366,7 +30615,7 @@ type GetIntegrityStatusResponse struct {
 
 func (x *GetIntegrityStatusResponse) Reset() {
 	*x = GetIntegrityStatusResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[429]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[433]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -30378,7 +30627,7 @@ func (x *GetIntegrityStatusResponse) String() string {
 func (*GetIntegrityStatusResponse) ProtoMessage() {}
 
 func (x *GetIntegrityStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[429]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[433]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -30391,7 +30640,7 @@ func (x *GetIntegrityStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetIntegrityStatusResponse.ProtoReflect.Descriptor instead.
 func (*GetIntegrityStatusResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{429}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{433}
 }
 
 func (x *GetIntegrityStatusResponse) GetConfigured() bool {
@@ -30467,7 +30716,7 @@ type AckIntegrityFindingRequest struct {
 
 func (x *AckIntegrityFindingRequest) Reset() {
 	*x = AckIntegrityFindingRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[430]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[434]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -30479,7 +30728,7 @@ func (x *AckIntegrityFindingRequest) String() string {
 func (*AckIntegrityFindingRequest) ProtoMessage() {}
 
 func (x *AckIntegrityFindingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[430]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[434]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -30492,7 +30741,7 @@ func (x *AckIntegrityFindingRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AckIntegrityFindingRequest.ProtoReflect.Descriptor instead.
 func (*AckIntegrityFindingRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{430}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{434}
 }
 
 func (x *AckIntegrityFindingRequest) GetFindingId() string {
@@ -30515,7 +30764,7 @@ type AckIntegrityFindingResponse struct {
 
 func (x *AckIntegrityFindingResponse) Reset() {
 	*x = AckIntegrityFindingResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[431]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[435]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -30527,7 +30776,7 @@ func (x *AckIntegrityFindingResponse) String() string {
 func (*AckIntegrityFindingResponse) ProtoMessage() {}
 
 func (x *AckIntegrityFindingResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[431]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[435]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -30540,7 +30789,7 @@ func (x *AckIntegrityFindingResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AckIntegrityFindingResponse.ProtoReflect.Descriptor instead.
 func (*AckIntegrityFindingResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{431}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{435}
 }
 
 func (x *AckIntegrityFindingResponse) GetFinding() *IntegrityFinding {
@@ -30578,7 +30827,7 @@ type CompareBaselineListRequest struct {
 
 func (x *CompareBaselineListRequest) Reset() {
 	*x = CompareBaselineListRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[432]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[436]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -30590,7 +30839,7 @@ func (x *CompareBaselineListRequest) String() string {
 func (*CompareBaselineListRequest) ProtoMessage() {}
 
 func (x *CompareBaselineListRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[432]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[436]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -30603,7 +30852,7 @@ func (x *CompareBaselineListRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompareBaselineListRequest.ProtoReflect.Descriptor instead.
 func (*CompareBaselineListRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{432}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{436}
 }
 
 func (x *CompareBaselineListRequest) GetHeader() *CompareBaselineListHeader {
@@ -30642,7 +30891,7 @@ type CompareBaselineListHeader struct {
 
 func (x *CompareBaselineListHeader) Reset() {
 	*x = CompareBaselineListHeader{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[433]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[437]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -30654,7 +30903,7 @@ func (x *CompareBaselineListHeader) String() string {
 func (*CompareBaselineListHeader) ProtoMessage() {}
 
 func (x *CompareBaselineListHeader) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[433]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[437]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -30667,7 +30916,7 @@ func (x *CompareBaselineListHeader) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompareBaselineListHeader.ProtoReflect.Descriptor instead.
 func (*CompareBaselineListHeader) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{433}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{437}
 }
 
 func (x *CompareBaselineListHeader) GetHostId() string {
@@ -30727,7 +30976,7 @@ type BaselineListEntry struct {
 
 func (x *BaselineListEntry) Reset() {
 	*x = BaselineListEntry{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[434]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[438]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -30739,7 +30988,7 @@ func (x *BaselineListEntry) String() string {
 func (*BaselineListEntry) ProtoMessage() {}
 
 func (x *BaselineListEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[434]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[438]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -30752,7 +31001,7 @@ func (x *BaselineListEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BaselineListEntry.ProtoReflect.Descriptor instead.
 func (*BaselineListEntry) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{434}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{438}
 }
 
 func (x *BaselineListEntry) GetPath() []byte {
@@ -30856,7 +31105,7 @@ type BaselineListMount struct {
 
 func (x *BaselineListMount) Reset() {
 	*x = BaselineListMount{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[435]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[439]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -30868,7 +31117,7 @@ func (x *BaselineListMount) String() string {
 func (*BaselineListMount) ProtoMessage() {}
 
 func (x *BaselineListMount) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[435]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[439]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -30881,7 +31130,7 @@ func (x *BaselineListMount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BaselineListMount.ProtoReflect.Descriptor instead.
 func (*BaselineListMount) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{435}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{439}
 }
 
 func (x *BaselineListMount) GetPath() []byte {
@@ -30911,7 +31160,7 @@ type CompareBaselineListResponse struct {
 
 func (x *CompareBaselineListResponse) Reset() {
 	*x = CompareBaselineListResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[436]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[440]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -30923,7 +31172,7 @@ func (x *CompareBaselineListResponse) String() string {
 func (*CompareBaselineListResponse) ProtoMessage() {}
 
 func (x *CompareBaselineListResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[436]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[440]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -30936,7 +31185,7 @@ func (x *CompareBaselineListResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CompareBaselineListResponse.ProtoReflect.Descriptor instead.
 func (*CompareBaselineListResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{436}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{440}
 }
 
 func (x *CompareBaselineListResponse) GetResult() BaselineDigestComparison {
@@ -30966,7 +31215,7 @@ type BaselineTamperFinding struct {
 
 func (x *BaselineTamperFinding) Reset() {
 	*x = BaselineTamperFinding{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[437]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[441]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -30978,7 +31227,7 @@ func (x *BaselineTamperFinding) String() string {
 func (*BaselineTamperFinding) ProtoMessage() {}
 
 func (x *BaselineTamperFinding) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[437]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[441]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -30991,7 +31240,7 @@ func (x *BaselineTamperFinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BaselineTamperFinding.ProtoReflect.Descriptor instead.
 func (*BaselineTamperFinding) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{437}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{441}
 }
 
 func (x *BaselineTamperFinding) GetHostId() string {
@@ -31047,7 +31296,7 @@ type ProposeBaselineRequest struct {
 
 func (x *ProposeBaselineRequest) Reset() {
 	*x = ProposeBaselineRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[438]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[442]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -31059,7 +31308,7 @@ func (x *ProposeBaselineRequest) String() string {
 func (*ProposeBaselineRequest) ProtoMessage() {}
 
 func (x *ProposeBaselineRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[438]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[442]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -31072,7 +31321,7 @@ func (x *ProposeBaselineRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposeBaselineRequest.ProtoReflect.Descriptor instead.
 func (*ProposeBaselineRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{438}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{442}
 }
 
 func (x *ProposeBaselineRequest) GetHostId() string {
@@ -31112,7 +31361,7 @@ type ProposeBaselineResponse struct {
 
 func (x *ProposeBaselineResponse) Reset() {
 	*x = ProposeBaselineResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[439]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[443]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -31124,7 +31373,7 @@ func (x *ProposeBaselineResponse) String() string {
 func (*ProposeBaselineResponse) ProtoMessage() {}
 
 func (x *ProposeBaselineResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[439]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[443]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -31137,7 +31386,7 @@ func (x *ProposeBaselineResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProposeBaselineResponse.ProtoReflect.Descriptor instead.
 func (*ProposeBaselineResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{439}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{443}
 }
 
 func (x *ProposeBaselineResponse) GetProposal() *BaselineProposal {
@@ -31186,7 +31435,7 @@ type BaselineProposalEntry struct {
 
 func (x *BaselineProposalEntry) Reset() {
 	*x = BaselineProposalEntry{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[440]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[444]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -31198,7 +31447,7 @@ func (x *BaselineProposalEntry) String() string {
 func (*BaselineProposalEntry) ProtoMessage() {}
 
 func (x *BaselineProposalEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[440]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[444]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -31211,7 +31460,7 @@ func (x *BaselineProposalEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BaselineProposalEntry.ProtoReflect.Descriptor instead.
 func (*BaselineProposalEntry) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{440}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{444}
 }
 
 func (x *BaselineProposalEntry) GetPath() []byte {
@@ -31276,7 +31525,7 @@ type BaselineProposal struct {
 
 func (x *BaselineProposal) Reset() {
 	*x = BaselineProposal{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[441]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[445]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -31288,7 +31537,7 @@ func (x *BaselineProposal) String() string {
 func (*BaselineProposal) ProtoMessage() {}
 
 func (x *BaselineProposal) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[441]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[445]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -31301,7 +31550,7 @@ func (x *BaselineProposal) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BaselineProposal.ProtoReflect.Descriptor instead.
 func (*BaselineProposal) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{441}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{445}
 }
 
 func (x *BaselineProposal) GetHostId() string {
@@ -31388,7 +31637,7 @@ type ListPendingBaselinesRequest struct {
 
 func (x *ListPendingBaselinesRequest) Reset() {
 	*x = ListPendingBaselinesRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[442]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[446]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -31400,7 +31649,7 @@ func (x *ListPendingBaselinesRequest) String() string {
 func (*ListPendingBaselinesRequest) ProtoMessage() {}
 
 func (x *ListPendingBaselinesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[442]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[446]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -31413,7 +31662,7 @@ func (x *ListPendingBaselinesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPendingBaselinesRequest.ProtoReflect.Descriptor instead.
 func (*ListPendingBaselinesRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{442}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{446}
 }
 
 func (x *ListPendingBaselinesRequest) GetHostId() string {
@@ -31441,7 +31690,7 @@ type ListPendingBaselinesResponse struct {
 
 func (x *ListPendingBaselinesResponse) Reset() {
 	*x = ListPendingBaselinesResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[443]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[447]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -31453,7 +31702,7 @@ func (x *ListPendingBaselinesResponse) String() string {
 func (*ListPendingBaselinesResponse) ProtoMessage() {}
 
 func (x *ListPendingBaselinesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[443]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[447]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -31466,7 +31715,7 @@ func (x *ListPendingBaselinesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPendingBaselinesResponse.ProtoReflect.Descriptor instead.
 func (*ListPendingBaselinesResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{443}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{447}
 }
 
 func (x *ListPendingBaselinesResponse) GetProposals() []*BaselineProposal {
@@ -31489,7 +31738,7 @@ type CommitBaselineProposalRequest struct {
 
 func (x *CommitBaselineProposalRequest) Reset() {
 	*x = CommitBaselineProposalRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[444]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[448]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -31501,7 +31750,7 @@ func (x *CommitBaselineProposalRequest) String() string {
 func (*CommitBaselineProposalRequest) ProtoMessage() {}
 
 func (x *CommitBaselineProposalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[444]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[448]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -31514,7 +31763,7 @@ func (x *CommitBaselineProposalRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitBaselineProposalRequest.ProtoReflect.Descriptor instead.
 func (*CommitBaselineProposalRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{444}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{448}
 }
 
 func (x *CommitBaselineProposalRequest) GetHostId() string {
@@ -31541,7 +31790,7 @@ type CommitBaselineProposalResponse struct {
 
 func (x *CommitBaselineProposalResponse) Reset() {
 	*x = CommitBaselineProposalResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[445]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[449]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -31553,7 +31802,7 @@ func (x *CommitBaselineProposalResponse) String() string {
 func (*CommitBaselineProposalResponse) ProtoMessage() {}
 
 func (x *CommitBaselineProposalResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[445]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[449]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -31566,7 +31815,7 @@ func (x *CommitBaselineProposalResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CommitBaselineProposalResponse.ProtoReflect.Descriptor instead.
 func (*CommitBaselineProposalResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{445}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{449}
 }
 
 func (x *CommitBaselineProposalResponse) GetHostId() string {
@@ -31591,7 +31840,7 @@ type ApproveBaselineCLIRequest struct {
 
 func (x *ApproveBaselineCLIRequest) Reset() {
 	*x = ApproveBaselineCLIRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[446]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[450]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -31603,7 +31852,7 @@ func (x *ApproveBaselineCLIRequest) String() string {
 func (*ApproveBaselineCLIRequest) ProtoMessage() {}
 
 func (x *ApproveBaselineCLIRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[446]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[450]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -31616,7 +31865,7 @@ func (x *ApproveBaselineCLIRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveBaselineCLIRequest.ProtoReflect.Descriptor instead.
 func (*ApproveBaselineCLIRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{446}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{450}
 }
 
 func (x *ApproveBaselineCLIRequest) GetHostId() string {
@@ -31652,7 +31901,7 @@ type ApproveBaselineCLIResponse struct {
 
 func (x *ApproveBaselineCLIResponse) Reset() {
 	*x = ApproveBaselineCLIResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[447]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[451]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -31664,7 +31913,7 @@ func (x *ApproveBaselineCLIResponse) String() string {
 func (*ApproveBaselineCLIResponse) ProtoMessage() {}
 
 func (x *ApproveBaselineCLIResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[447]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[451]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -31677,7 +31926,7 @@ func (x *ApproveBaselineCLIResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveBaselineCLIResponse.ProtoReflect.Descriptor instead.
 func (*ApproveBaselineCLIResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{447}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{451}
 }
 
 func (x *ApproveBaselineCLIResponse) GetHostId() string {
@@ -31704,7 +31953,7 @@ type GetApprovedBaselineDigestRequest struct {
 
 func (x *GetApprovedBaselineDigestRequest) Reset() {
 	*x = GetApprovedBaselineDigestRequest{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[448]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[452]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -31716,7 +31965,7 @@ func (x *GetApprovedBaselineDigestRequest) String() string {
 func (*GetApprovedBaselineDigestRequest) ProtoMessage() {}
 
 func (x *GetApprovedBaselineDigestRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[448]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[452]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -31729,7 +31978,7 @@ func (x *GetApprovedBaselineDigestRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetApprovedBaselineDigestRequest.ProtoReflect.Descriptor instead.
 func (*GetApprovedBaselineDigestRequest) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{448}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{452}
 }
 
 func (x *GetApprovedBaselineDigestRequest) GetHostId() string {
@@ -31752,7 +32001,7 @@ type GetApprovedBaselineDigestResponse struct {
 
 func (x *GetApprovedBaselineDigestResponse) Reset() {
 	*x = GetApprovedBaselineDigestResponse{}
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[449]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[453]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -31764,7 +32013,7 @@ func (x *GetApprovedBaselineDigestResponse) String() string {
 func (*GetApprovedBaselineDigestResponse) ProtoMessage() {}
 
 func (x *GetApprovedBaselineDigestResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nebula_executor_v1_executor_proto_msgTypes[449]
+	mi := &file_nebula_executor_v1_executor_proto_msgTypes[453]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -31777,7 +32026,7 @@ func (x *GetApprovedBaselineDigestResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use GetApprovedBaselineDigestResponse.ProtoReflect.Descriptor instead.
 func (*GetApprovedBaselineDigestResponse) Descriptor() ([]byte, []int) {
-	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{449}
+	return file_nebula_executor_v1_executor_proto_rawDescGZIP(), []int{453}
 }
 
 func (x *GetApprovedBaselineDigestResponse) GetHostId() string {
@@ -32573,7 +32822,20 @@ const file_nebula_executor_v1_executor_proto_rawDesc = "" +
 	"BackupFile\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
 	"\x04mode\x18\x02 \x01(\rR\x04mode\x12\x12\n" +
-	"\x04data\x18\x03 \x01(\fR\x04data\"\x8f\x01\n" +
+	"\x04data\x18\x03 \x01(\fR\x04data\"\x1d\n" +
+	"\x1bBackupExecutorStreamRequest\"\xba\x01\n" +
+	"\x1cBackupExecutorStreamResponse\x12@\n" +
+	"\x06header\x18\x01 \x01(\v2&.nebula.executor.v1.BackupStreamHeaderH\x00R\x06header\x12:\n" +
+	"\x04file\x18\x02 \x01(\v2$.nebula.executor.v1.BackupStreamFileH\x00R\x04file\x12\x14\n" +
+	"\x04data\x18\x03 \x01(\fH\x00R\x04dataB\x06\n" +
+	"\x04part\"U\n" +
+	"\x12BackupStreamHeader\x12%\n" +
+	"\x0eschema_version\x18\x01 \x01(\x05R\rschemaVersion\x12\x18\n" +
+	"\aversion\x18\x02 \x01(\tR\aversion\"N\n" +
+	"\x10BackupStreamFile\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04mode\x18\x02 \x01(\rR\x04mode\x12\x12\n" +
+	"\x04size\x18\x03 \x01(\x03R\x04size\"\x8f\x01\n" +
 	"\x16BackupExecutorResponse\x124\n" +
 	"\x05files\x18\x01 \x03(\v2\x1e.nebula.executor.v1.BackupFileR\x05files\x12%\n" +
 	"\x0eschema_version\x18\x02 \x01(\x05R\rschemaVersion\x12\x18\n" +
@@ -34255,7 +34517,7 @@ const file_nebula_executor_v1_executor_proto_rawDesc = "" +
 	"\x1bBASELINE_CHANGE_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15BASELINE_CHANGE_ADDED\x10\x01\x12\x1b\n" +
 	"\x17BASELINE_CHANGE_CHANGED\x10\x02\x12\x1b\n" +
-	"\x17BASELINE_CHANGE_REMOVED\x10\x032\x96\x88\x01\n" +
+	"\x17BASELINE_CHANGE_REMOVED\x10\x032\x93\x89\x01\n" +
 	"\x0fExecutorService\x12X\n" +
 	"\tGetStatus\x12$.nebula.executor.v1.GetStatusRequest\x1a%.nebula.executor.v1.GetStatusResponse\x12m\n" +
 	"\x10ProposeExecution\x12+.nebula.executor.v1.ProposeExecutionRequest\x1a,.nebula.executor.v1.ProposeExecutionResponse\x12j\n" +
@@ -34364,7 +34626,8 @@ const file_nebula_executor_v1_executor_proto_rawDesc = "" +
 	"\x12CommitRootRotation\x12-.nebula.executor.v1.CommitRootRotationRequest\x1a..nebula.executor.v1.CommitRootRotationResponse\x12[\n" +
 	"\n" +
 	"ListEvents\x12%.nebula.executor.v1.ListEventsRequest\x1a&.nebula.executor.v1.ListEventsResponse\x12g\n" +
-	"\x0eBackupExecutor\x12).nebula.executor.v1.BackupExecutorRequest\x1a*.nebula.executor.v1.BackupExecutorResponse\x12g\n" +
+	"\x0eBackupExecutor\x12).nebula.executor.v1.BackupExecutorRequest\x1a*.nebula.executor.v1.BackupExecutorResponse\x12{\n" +
+	"\x14BackupExecutorStream\x12/.nebula.executor.v1.BackupExecutorStreamRequest\x1a0.nebula.executor.v1.BackupExecutorStreamResponse0\x01\x12g\n" +
 	"\x0eProbePVERemote\x12).nebula.executor.v1.ProbePVERemoteRequest\x1a*.nebula.executor.v1.ProbePVERemoteResponse\x12a\n" +
 	"\fAddPVERemote\x12'.nebula.executor.v1.AddPVERemoteRequest\x1a(.nebula.executor.v1.AddPVERemoteResponse\x12g\n" +
 	"\x0eRotatePVEToken\x12).nebula.executor.v1.RotatePVETokenRequest\x1a*.nebula.executor.v1.RotatePVETokenResponse\x12j\n" +
@@ -34433,7 +34696,7 @@ func file_nebula_executor_v1_executor_proto_rawDescGZIP() []byte {
 }
 
 var file_nebula_executor_v1_executor_proto_enumTypes = make([]protoimpl.EnumInfo, 34)
-var file_nebula_executor_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 451)
+var file_nebula_executor_v1_executor_proto_msgTypes = make([]protoimpl.MessageInfo, 455)
 var file_nebula_executor_v1_executor_proto_goTypes = []any{
 	(RiskClass)(0),                                  // 0: nebula.executor.v1.RiskClass
 	(ApprovalRequirement)(0),                        // 1: nebula.executor.v1.ApprovalRequirement
@@ -34660,266 +34923,270 @@ var file_nebula_executor_v1_executor_proto_goTypes = []any{
 	(*EventKey)(nil),                                // 222: nebula.executor.v1.EventKey
 	(*BackupExecutorRequest)(nil),                   // 223: nebula.executor.v1.BackupExecutorRequest
 	(*BackupFile)(nil),                              // 224: nebula.executor.v1.BackupFile
-	(*BackupExecutorResponse)(nil),                  // 225: nebula.executor.v1.BackupExecutorResponse
-	(*PVEEndpoint)(nil),                             // 226: nebula.executor.v1.PVEEndpoint
-	(*PVERemoteInfo)(nil),                           // 227: nebula.executor.v1.PVERemoteInfo
-	(*ListPVERemotesRequest)(nil),                   // 228: nebula.executor.v1.ListPVERemotesRequest
-	(*ListPVERemotesResponse)(nil),                  // 229: nebula.executor.v1.ListPVERemotesResponse
-	(*PVEReadNodeParams)(nil),                       // 230: nebula.executor.v1.PVEReadNodeParams
-	(*PVEReadGuestParams)(nil),                      // 231: nebula.executor.v1.PVEReadGuestParams
-	(*PVEReadMetricsParams)(nil),                    // 232: nebula.executor.v1.PVEReadMetricsParams
-	(*ReadPVERequest)(nil),                          // 233: nebula.executor.v1.ReadPVERequest
-	(*ReadPVEResponse)(nil),                         // 234: nebula.executor.v1.ReadPVEResponse
-	(*PVENodes)(nil),                                // 235: nebula.executor.v1.PVENodes
-	(*PVENode)(nil),                                 // 236: nebula.executor.v1.PVENode
-	(*PVENodeDetails)(nil),                          // 237: nebula.executor.v1.PVENodeDetails
-	(*PVEGuests)(nil),                               // 238: nebula.executor.v1.PVEGuests
-	(*PVEGuest)(nil),                                // 239: nebula.executor.v1.PVEGuest
-	(*PVEGuestConfig)(nil),                          // 240: nebula.executor.v1.PVEGuestConfig
-	(*PVEGuestNIC)(nil),                             // 241: nebula.executor.v1.PVEGuestNIC
-	(*PVEDisk)(nil),                                 // 242: nebula.executor.v1.PVEDisk
-	(*PVEHostPCI)(nil),                              // 243: nebula.executor.v1.PVEHostPCI
-	(*PVECloudInitIP)(nil),                          // 244: nebula.executor.v1.PVECloudInitIP
-	(*PVEGuestCapabilities)(nil),                    // 245: nebula.executor.v1.PVEGuestCapabilities
-	(*PVEGuestAgent)(nil),                           // 246: nebula.executor.v1.PVEGuestAgent
-	(*PVEFilesystem)(nil),                           // 247: nebula.executor.v1.PVEFilesystem
-	(*PVEStorages)(nil),                             // 248: nebula.executor.v1.PVEStorages
-	(*PVEStorage)(nil),                              // 249: nebula.executor.v1.PVEStorage
-	(*PVESnapshots)(nil),                            // 250: nebula.executor.v1.PVESnapshots
-	(*PVESnapshot)(nil),                             // 251: nebula.executor.v1.PVESnapshot
-	(*PVECluster)(nil),                              // 252: nebula.executor.v1.PVECluster
-	(*PVEClusterNode)(nil),                          // 253: nebula.executor.v1.PVEClusterNode
-	(*PVEHAResource)(nil),                           // 254: nebula.executor.v1.PVEHAResource
-	(*PVETasks)(nil),                                // 255: nebula.executor.v1.PVETasks
-	(*PVETask)(nil),                                 // 256: nebula.executor.v1.PVETask
-	(*PVEBackups)(nil),                              // 257: nebula.executor.v1.PVEBackups
-	(*PVEBackupEvidence)(nil),                       // 258: nebula.executor.v1.PVEBackupEvidence
-	(*PVEMetrics)(nil),                              // 259: nebula.executor.v1.PVEMetrics
-	(*PVEMetric)(nil),                               // 260: nebula.executor.v1.PVEMetric
-	(*ProbePVERemoteRequest)(nil),                   // 261: nebula.executor.v1.ProbePVERemoteRequest
-	(*PVEProbeEndpoint)(nil),                        // 262: nebula.executor.v1.PVEProbeEndpoint
-	(*ProbePVERemoteResponse)(nil),                  // 263: nebula.executor.v1.ProbePVERemoteResponse
-	(*PVEAdminRemote)(nil),                          // 264: nebula.executor.v1.PVEAdminRemote
-	(*PVEGuestProvisionScope)(nil),                  // 265: nebula.executor.v1.PVEGuestProvisionScope
-	(*PVEImagePrepareScope)(nil),                    // 266: nebula.executor.v1.PVEImagePrepareScope
-	(*AddPVERemoteRequest)(nil),                     // 267: nebula.executor.v1.AddPVERemoteRequest
-	(*RotatePVETokenRequest)(nil),                   // 268: nebula.executor.v1.RotatePVETokenRequest
-	(*RemovePVERemoteRequest)(nil),                  // 269: nebula.executor.v1.RemovePVERemoteRequest
-	(*ListPVEAdminRemotesRequest)(nil),              // 270: nebula.executor.v1.ListPVEAdminRemotesRequest
-	(*SetPVERemoteSiteRequest)(nil),                 // 271: nebula.executor.v1.SetPVERemoteSiteRequest
-	(*SetPVERemoteSiteResponse)(nil),                // 272: nebula.executor.v1.SetPVERemoteSiteResponse
-	(*ListPVEAdminRemotesResponse)(nil),             // 273: nebula.executor.v1.ListPVEAdminRemotesResponse
-	(*ProposePVERepinRequest)(nil),                  // 274: nebula.executor.v1.ProposePVERepinRequest
-	(*CommitPVERepinRequest)(nil),                   // 275: nebula.executor.v1.CommitPVERepinRequest
-	(*AddPVERemoteResponse)(nil),                    // 276: nebula.executor.v1.AddPVERemoteResponse
-	(*RotatePVETokenResponse)(nil),                  // 277: nebula.executor.v1.RotatePVETokenResponse
-	(*RemovePVERemoteResponse)(nil),                 // 278: nebula.executor.v1.RemovePVERemoteResponse
-	(*CommitPVERepinResponse)(nil),                  // 279: nebula.executor.v1.CommitPVERepinResponse
-	(*ProposePVERepinResponse)(nil),                 // 280: nebula.executor.v1.ProposePVERepinResponse
-	(*PVEGuestPowerTarget)(nil),                     // 281: nebula.executor.v1.PVEGuestPowerTarget
-	(*ProposePVEGuestPowerRequest)(nil),             // 282: nebula.executor.v1.ProposePVEGuestPowerRequest
-	(*ProposePVEGuestPowerResponse)(nil),            // 283: nebula.executor.v1.ProposePVEGuestPowerResponse
-	(*CommitPVEGuestPowerRequest)(nil),              // 284: nebula.executor.v1.CommitPVEGuestPowerRequest
-	(*PVEGuestPowerStep)(nil),                       // 285: nebula.executor.v1.PVEGuestPowerStep
-	(*CommitPVEGuestPowerResponse)(nil),             // 286: nebula.executor.v1.CommitPVEGuestPowerResponse
-	(*PVEGuestSnapshotTarget)(nil),                  // 287: nebula.executor.v1.PVEGuestSnapshotTarget
-	(*PVESnapshotIdentity)(nil),                     // 288: nebula.executor.v1.PVESnapshotIdentity
-	(*ProposePVEGuestSnapshotRequest)(nil),          // 289: nebula.executor.v1.ProposePVEGuestSnapshotRequest
-	(*ProposePVEGuestSnapshotResponse)(nil),         // 290: nebula.executor.v1.ProposePVEGuestSnapshotResponse
-	(*CommitPVEGuestSnapshotRequest)(nil),           // 291: nebula.executor.v1.CommitPVEGuestSnapshotRequest
-	(*CommitPVEGuestSnapshotResponse)(nil),          // 292: nebula.executor.v1.CommitPVEGuestSnapshotResponse
-	(*PVETemplateRef)(nil),                          // 293: nebula.executor.v1.PVETemplateRef
-	(*PVEProvisionNIC)(nil),                         // 294: nebula.executor.v1.PVEProvisionNIC
-	(*PVEIPAMBinding)(nil),                          // 295: nebula.executor.v1.PVEIPAMBinding
-	(*PVEGuestProvisionSpec)(nil),                   // 296: nebula.executor.v1.PVEGuestProvisionSpec
-	(*ProposePVEGuestProvisionRequest)(nil),         // 297: nebula.executor.v1.ProposePVEGuestProvisionRequest
-	(*ProposePVEGuestProvisionResponse)(nil),        // 298: nebula.executor.v1.ProposePVEGuestProvisionResponse
-	(*CommitPVEGuestProvisionRequest)(nil),          // 299: nebula.executor.v1.CommitPVEGuestProvisionRequest
-	(*CommitPVEGuestProvisionResponse)(nil),         // 300: nebula.executor.v1.CommitPVEGuestProvisionResponse
-	(*PVEImagePrepareSpec)(nil),                     // 301: nebula.executor.v1.PVEImagePrepareSpec
-	(*ProposePVEImagePrepareRequest)(nil),           // 302: nebula.executor.v1.ProposePVEImagePrepareRequest
-	(*ProposePVEImagePrepareResponse)(nil),          // 303: nebula.executor.v1.ProposePVEImagePrepareResponse
-	(*CommitPVEImagePrepareRequest)(nil),            // 304: nebula.executor.v1.CommitPVEImagePrepareRequest
-	(*CommitPVEImagePrepareResponse)(nil),           // 305: nebula.executor.v1.CommitPVEImagePrepareResponse
-	(*PVECatalogImage)(nil),                         // 306: nebula.executor.v1.PVECatalogImage
-	(*PVEImage)(nil),                                // 307: nebula.executor.v1.PVEImage
-	(*PVETemplateRecord)(nil),                       // 308: nebula.executor.v1.PVETemplateRecord
-	(*ListPVEImagesRequest)(nil),                    // 309: nebula.executor.v1.ListPVEImagesRequest
-	(*ListPVEImagesResponse)(nil),                   // 310: nebula.executor.v1.ListPVEImagesResponse
-	(*AddPVELocalImageRequest)(nil),                 // 311: nebula.executor.v1.AddPVELocalImageRequest
-	(*AddPVELocalImageResponse)(nil),                // 312: nebula.executor.v1.AddPVELocalImageResponse
-	(*RemovePVELocalImageRequest)(nil),              // 313: nebula.executor.v1.RemovePVELocalImageRequest
-	(*RemovePVELocalImageResponse)(nil),             // 314: nebula.executor.v1.RemovePVELocalImageResponse
-	(*ProposeReadGrantRequest)(nil),                 // 315: nebula.executor.v1.ProposeReadGrantRequest
-	(*ProposeReadGrantResponse)(nil),                // 316: nebula.executor.v1.ProposeReadGrantResponse
-	(*CommitReadGrantRequest)(nil),                  // 317: nebula.executor.v1.CommitReadGrantRequest
-	(*ReadGrant)(nil),                               // 318: nebula.executor.v1.ReadGrant
-	(*CommitReadGrantResponse)(nil),                 // 319: nebula.executor.v1.CommitReadGrantResponse
-	(*ListPendingReadGrantsRequest)(nil),            // 320: nebula.executor.v1.ListPendingReadGrantsRequest
-	(*PendingReadGrant)(nil),                        // 321: nebula.executor.v1.PendingReadGrant
-	(*ListPendingReadGrantsResponse)(nil),           // 322: nebula.executor.v1.ListPendingReadGrantsResponse
-	(*ApproveReadGrantCLIRequest)(nil),              // 323: nebula.executor.v1.ApproveReadGrantCLIRequest
-	(*ApproveReadGrantCLIResponse)(nil),             // 324: nebula.executor.v1.ApproveReadGrantCLIResponse
-	(*ListReadGrantsRequest)(nil),                   // 325: nebula.executor.v1.ListReadGrantsRequest
-	(*ListReadGrantsResponse)(nil),                  // 326: nebula.executor.v1.ListReadGrantsResponse
-	(*RevokeReadGrantRequest)(nil),                  // 327: nebula.executor.v1.RevokeReadGrantRequest
-	(*RevokeReadGrantResponse)(nil),                 // 328: nebula.executor.v1.RevokeReadGrantResponse
-	(*RunReadGrantRequest)(nil),                     // 329: nebula.executor.v1.RunReadGrantRequest
-	(*RunReadGrantResponse)(nil),                    // 330: nebula.executor.v1.RunReadGrantResponse
-	(*BatchPlan)(nil),                               // 331: nebula.executor.v1.BatchPlan
-	(*BatchMember)(nil),                             // 332: nebula.executor.v1.BatchMember
-	(*BatchStage)(nil),                              // 333: nebula.executor.v1.BatchStage
-	(*BatchDependency)(nil),                         // 334: nebula.executor.v1.BatchDependency
-	(*BatchFinding)(nil),                            // 335: nebula.executor.v1.BatchFinding
-	(*BatchMemberFindings)(nil),                     // 336: nebula.executor.v1.BatchMemberFindings
-	(*BatchMemberInput)(nil),                        // 337: nebula.executor.v1.BatchMemberInput
-	(*ProposeBatchRequest)(nil),                     // 338: nebula.executor.v1.ProposeBatchRequest
-	(*ProposeBatchResponse)(nil),                    // 339: nebula.executor.v1.ProposeBatchResponse
-	(*CommitBatchRequest)(nil),                      // 340: nebula.executor.v1.CommitBatchRequest
-	(*CommitBatchResponse)(nil),                     // 341: nebula.executor.v1.CommitBatchResponse
-	(*ReviewBatchRequest)(nil),                      // 342: nebula.executor.v1.ReviewBatchRequest
-	(*ReviewBatchResponse)(nil),                     // 343: nebula.executor.v1.ReviewBatchResponse
-	(*ApproveBatchCLIRequest)(nil),                  // 344: nebula.executor.v1.ApproveBatchCLIRequest
-	(*ApproveBatchCLIResponse)(nil),                 // 345: nebula.executor.v1.ApproveBatchCLIResponse
-	(*GetBatchStatusRequest)(nil),                   // 346: nebula.executor.v1.GetBatchStatusRequest
-	(*GetBatchStatusResponse)(nil),                  // 347: nebula.executor.v1.GetBatchStatusResponse
-	(*GetBatchCredentialVersionsRequest)(nil),       // 348: nebula.executor.v1.GetBatchCredentialVersionsRequest
-	(*BatchCredentialVersion)(nil),                  // 349: nebula.executor.v1.BatchCredentialVersion
-	(*GetBatchCredentialVersionsResponse)(nil),      // 350: nebula.executor.v1.GetBatchCredentialVersionsResponse
-	(*RunBatchMemberRequest)(nil),                   // 351: nebula.executor.v1.RunBatchMemberRequest
-	(*RunBatchMemberResponse)(nil),                  // 352: nebula.executor.v1.RunBatchMemberResponse
-	(*BuiltinDiffLine)(nil),                         // 353: nebula.executor.v1.BuiltinDiffLine
-	(*BuiltinScanFinding)(nil),                      // 354: nebula.executor.v1.BuiltinScanFinding
-	(*BuiltinActionReview)(nil),                     // 355: nebula.executor.v1.BuiltinActionReview
-	(*BuiltinModuleReview)(nil),                     // 356: nebula.executor.v1.BuiltinModuleReview
-	(*ReviewBuiltinTrustRequest)(nil),               // 357: nebula.executor.v1.ReviewBuiltinTrustRequest
-	(*ReviewBuiltinTrustResponse)(nil),              // 358: nebula.executor.v1.ReviewBuiltinTrustResponse
-	(*CommitBuiltinTrustRequest)(nil),               // 359: nebula.executor.v1.CommitBuiltinTrustRequest
-	(*BuiltinTrustTuple)(nil),                       // 360: nebula.executor.v1.BuiltinTrustTuple
-	(*UnpinBuiltinVersionRequest)(nil),              // 361: nebula.executor.v1.UnpinBuiltinVersionRequest
-	(*UnpinBuiltinVersionResponse)(nil),             // 362: nebula.executor.v1.UnpinBuiltinVersionResponse
-	(*CommitBuiltinTrustResponse)(nil),              // 363: nebula.executor.v1.CommitBuiltinTrustResponse
-	(*GetBuiltinTrustStatusRequest)(nil),            // 364: nebula.executor.v1.GetBuiltinTrustStatusRequest
-	(*BuiltinTrustEntry)(nil),                       // 365: nebula.executor.v1.BuiltinTrustEntry
-	(*GetBuiltinTrustStatusResponse)(nil),           // 366: nebula.executor.v1.GetBuiltinTrustStatusResponse
-	(*ReleaseRoot)(nil),                             // 367: nebula.executor.v1.ReleaseRoot
-	(*ReviewRootRotationRequest)(nil),               // 368: nebula.executor.v1.ReviewRootRotationRequest
-	(*ReviewRootRotationResponse)(nil),              // 369: nebula.executor.v1.ReviewRootRotationResponse
-	(*CommitRootRotationRequest)(nil),               // 370: nebula.executor.v1.CommitRootRotationRequest
-	(*CommitRootRotationResponse)(nil),              // 371: nebula.executor.v1.CommitRootRotationResponse
-	(*AddPrivateRegistryRequest)(nil),               // 372: nebula.executor.v1.AddPrivateRegistryRequest
-	(*AddPrivateRegistryResponse)(nil),              // 373: nebula.executor.v1.AddPrivateRegistryResponse
-	(*RotatePrivateRegistryCredentialRequest)(nil),  // 374: nebula.executor.v1.RotatePrivateRegistryCredentialRequest
-	(*RotatePrivateRegistryCredentialResponse)(nil), // 375: nebula.executor.v1.RotatePrivateRegistryCredentialResponse
-	(*RemovePrivateRegistryRequest)(nil),            // 376: nebula.executor.v1.RemovePrivateRegistryRequest
-	(*RemovePrivateRegistryResponse)(nil),           // 377: nebula.executor.v1.RemovePrivateRegistryResponse
-	(*ListPrivateRegistriesRequest)(nil),            // 378: nebula.executor.v1.ListPrivateRegistriesRequest
-	(*ListPrivateRegistriesResponse)(nil),           // 379: nebula.executor.v1.ListPrivateRegistriesResponse
-	(*PrivateRegistryInfo)(nil),                     // 380: nebula.executor.v1.PrivateRegistryInfo
-	(*ReadPrivateRegistryRequest)(nil),              // 381: nebula.executor.v1.ReadPrivateRegistryRequest
-	(*ReadPrivateRegistryResponse)(nil),             // 382: nebula.executor.v1.ReadPrivateRegistryResponse
-	(*PutContainerDefinitionRequest)(nil),           // 383: nebula.executor.v1.PutContainerDefinitionRequest
-	(*ContainerDefinitionEnv)(nil),                  // 384: nebula.executor.v1.ContainerDefinitionEnv
-	(*PutContainerDefinitionResponse)(nil),          // 385: nebula.executor.v1.PutContainerDefinitionResponse
-	(*RemoveContainerDefinitionRequest)(nil),        // 386: nebula.executor.v1.RemoveContainerDefinitionRequest
-	(*RemoveContainerDefinitionResponse)(nil),       // 387: nebula.executor.v1.RemoveContainerDefinitionResponse
-	(*ListContainerDefinitionsRequest)(nil),         // 388: nebula.executor.v1.ListContainerDefinitionsRequest
-	(*ListContainerDefinitionsResponse)(nil),        // 389: nebula.executor.v1.ListContainerDefinitionsResponse
-	(*ContainerDefinitionInfo)(nil),                 // 390: nebula.executor.v1.ContainerDefinitionInfo
-	(*ListContainerRecreationsRequest)(nil),         // 391: nebula.executor.v1.ListContainerRecreationsRequest
-	(*ListContainerRecreationsResponse)(nil),        // 392: nebula.executor.v1.ListContainerRecreationsResponse
-	(*ContainerRecreationInfo)(nil),                 // 393: nebula.executor.v1.ContainerRecreationInfo
-	(*ContainerRecreationVerdict)(nil),              // 394: nebula.executor.v1.ContainerRecreationVerdict
-	(*ContainerRecreationImage)(nil),                // 395: nebula.executor.v1.ContainerRecreationImage
-	(*ContainerRecreationTarget)(nil),               // 396: nebula.executor.v1.ContainerRecreationTarget
-	(*ContainerRecreationDependency)(nil),           // 397: nebula.executor.v1.ContainerRecreationDependency
-	(*ContainerRecreationDependencyMember)(nil),     // 398: nebula.executor.v1.ContainerRecreationDependencyMember
-	(*ContainerRecoveryPlanInfo)(nil),               // 399: nebula.executor.v1.ContainerRecoveryPlanInfo
-	(*SetContainerRecoveryPlanRequest)(nil),         // 400: nebula.executor.v1.SetContainerRecoveryPlanRequest
-	(*SetContainerRecoveryPlanResponse)(nil),        // 401: nebula.executor.v1.SetContainerRecoveryPlanResponse
-	(*ClearContainerRecoveryPlanRequest)(nil),       // 402: nebula.executor.v1.ClearContainerRecoveryPlanRequest
-	(*ClearContainerRecoveryPlanResponse)(nil),      // 403: nebula.executor.v1.ClearContainerRecoveryPlanResponse
-	(*ResolveContainerRecreationRequest)(nil),       // 404: nebula.executor.v1.ResolveContainerRecreationRequest
-	(*ResolveContainerRecreationResponse)(nil),      // 405: nebula.executor.v1.ResolveContainerRecreationResponse
-	(*NetDeviceInfo)(nil),                           // 406: nebula.executor.v1.NetDeviceInfo
-	(*NetDeviceProbeFacts)(nil),                     // 407: nebula.executor.v1.NetDeviceProbeFacts
-	(*ProbeNetDeviceRequest)(nil),                   // 408: nebula.executor.v1.ProbeNetDeviceRequest
-	(*ProbeNetDeviceResponse)(nil),                  // 409: nebula.executor.v1.ProbeNetDeviceResponse
-	(*RegisterNetDeviceRequest)(nil),                // 410: nebula.executor.v1.RegisterNetDeviceRequest
-	(*RegisterNetDeviceResponse)(nil),               // 411: nebula.executor.v1.RegisterNetDeviceResponse
-	(*SetNetDeviceCredentialRequest)(nil),           // 412: nebula.executor.v1.SetNetDeviceCredentialRequest
-	(*SetNetDeviceCredentialResponse)(nil),          // 413: nebula.executor.v1.SetNetDeviceCredentialResponse
-	(*RotateNetDeviceCredentialRequest)(nil),        // 414: nebula.executor.v1.RotateNetDeviceCredentialRequest
-	(*RotateNetDeviceCredentialResponse)(nil),       // 415: nebula.executor.v1.RotateNetDeviceCredentialResponse
-	(*SetNetDeviceLogCredentialRequest)(nil),        // 416: nebula.executor.v1.SetNetDeviceLogCredentialRequest
-	(*SetNetDeviceLogCredentialResponse)(nil),       // 417: nebula.executor.v1.SetNetDeviceLogCredentialResponse
-	(*RotateNetDeviceLogCredentialRequest)(nil),     // 418: nebula.executor.v1.RotateNetDeviceLogCredentialRequest
-	(*RotateNetDeviceLogCredentialResponse)(nil),    // 419: nebula.executor.v1.RotateNetDeviceLogCredentialResponse
-	(*ProposeNetDeviceRepinRequest)(nil),            // 420: nebula.executor.v1.ProposeNetDeviceRepinRequest
-	(*ProposeNetDeviceRepinResponse)(nil),           // 421: nebula.executor.v1.ProposeNetDeviceRepinResponse
-	(*CommitNetDeviceRepinRequest)(nil),             // 422: nebula.executor.v1.CommitNetDeviceRepinRequest
-	(*CommitNetDeviceRepinResponse)(nil),            // 423: nebula.executor.v1.CommitNetDeviceRepinResponse
-	(*BlockNetDeviceRequest)(nil),                   // 424: nebula.executor.v1.BlockNetDeviceRequest
-	(*BlockNetDeviceResponse)(nil),                  // 425: nebula.executor.v1.BlockNetDeviceResponse
-	(*UnblockNetDeviceRequest)(nil),                 // 426: nebula.executor.v1.UnblockNetDeviceRequest
-	(*UnblockNetDeviceResponse)(nil),                // 427: nebula.executor.v1.UnblockNetDeviceResponse
-	(*RemoveNetDeviceRequest)(nil),                  // 428: nebula.executor.v1.RemoveNetDeviceRequest
-	(*RemoveNetDeviceResponse)(nil),                 // 429: nebula.executor.v1.RemoveNetDeviceResponse
-	(*ListNetDevicesRequest)(nil),                   // 430: nebula.executor.v1.ListNetDevicesRequest
-	(*ListNetDevicesResponse)(nil),                  // 431: nebula.executor.v1.ListNetDevicesResponse
-	(*ReadNetDeviceRequest)(nil),                    // 432: nebula.executor.v1.ReadNetDeviceRequest
-	(*ReadNetDeviceResponse)(nil),                   // 433: nebula.executor.v1.ReadNetDeviceResponse
-	(*NetDevCBSVersion)(nil),                        // 434: nebula.executor.v1.NetDevCBSVersion
-	(*NetDevVLAN)(nil),                              // 435: nebula.executor.v1.NetDevVLAN
-	(*NetDevVLANs)(nil),                             // 436: nebula.executor.v1.NetDevVLANs
-	(*NetDevPort)(nil),                              // 437: nebula.executor.v1.NetDevPort
-	(*NetDevPorts)(nil),                             // 438: nebula.executor.v1.NetDevPorts
-	(*NetDevMACEntry)(nil),                          // 439: nebula.executor.v1.NetDevMACEntry
-	(*NetDevMACTable)(nil),                          // 440: nebula.executor.v1.NetDevMACTable
-	(*NetDevLLDPNeighbor)(nil),                      // 441: nebula.executor.v1.NetDevLLDPNeighbor
-	(*NetDevLLDPNeighbors)(nil),                     // 442: nebula.executor.v1.NetDevLLDPNeighbors
-	(*NetDevZone)(nil),                              // 443: nebula.executor.v1.NetDevZone
-	(*NetDevZones)(nil),                             // 444: nebula.executor.v1.NetDevZones
-	(*NetDevAddressObject)(nil),                     // 445: nebula.executor.v1.NetDevAddressObject
-	(*NetDevServiceObject)(nil),                     // 446: nebula.executor.v1.NetDevServiceObject
-	(*NetDevGroup)(nil),                             // 447: nebula.executor.v1.NetDevGroup
-	(*NetDevObjects)(nil),                           // 448: nebula.executor.v1.NetDevObjects
-	(*NetDevSecurityRule)(nil),                      // 449: nebula.executor.v1.NetDevSecurityRule
-	(*NetDevSecurityRules)(nil),                     // 450: nebula.executor.v1.NetDevSecurityRules
-	(*NetDevNATRule)(nil),                           // 451: nebula.executor.v1.NetDevNATRule
-	(*NetDevNATRules)(nil),                          // 452: nebula.executor.v1.NetDevNATRules
-	(*NetDevRuleHitCount)(nil),                      // 453: nebula.executor.v1.NetDevRuleHitCount
-	(*NetDevRuleHitCounts)(nil),                     // 454: nebula.executor.v1.NetDevRuleHitCounts
-	(*NetDevFWLogAttrSet)(nil),                      // 455: nebula.executor.v1.NetDevFWLogAttrSet
-	(*NetDevFWTrafficAggregate)(nil),                // 456: nebula.executor.v1.NetDevFWTrafficAggregate
-	(*NetDevFWThreatAggregate)(nil),                 // 457: nebula.executor.v1.NetDevFWThreatAggregate
-	(*NetDevFWLogHour)(nil),                         // 458: nebula.executor.v1.NetDevFWLogHour
-	(*GetIntegrityStatusRequest)(nil),               // 459: nebula.executor.v1.GetIntegrityStatusRequest
-	(*IntegrityDeviation)(nil),                      // 460: nebula.executor.v1.IntegrityDeviation
-	(*IntegrityRun)(nil),                            // 461: nebula.executor.v1.IntegrityRun
-	(*IntegrityFinding)(nil),                        // 462: nebula.executor.v1.IntegrityFinding
-	(*GetIntegrityStatusResponse)(nil),              // 463: nebula.executor.v1.GetIntegrityStatusResponse
-	(*AckIntegrityFindingRequest)(nil),              // 464: nebula.executor.v1.AckIntegrityFindingRequest
-	(*AckIntegrityFindingResponse)(nil),             // 465: nebula.executor.v1.AckIntegrityFindingResponse
-	(*CompareBaselineListRequest)(nil),              // 466: nebula.executor.v1.CompareBaselineListRequest
-	(*CompareBaselineListHeader)(nil),               // 467: nebula.executor.v1.CompareBaselineListHeader
-	(*BaselineListEntry)(nil),                       // 468: nebula.executor.v1.BaselineListEntry
-	(*BaselineListMount)(nil),                       // 469: nebula.executor.v1.BaselineListMount
-	(*CompareBaselineListResponse)(nil),             // 470: nebula.executor.v1.CompareBaselineListResponse
-	(*BaselineTamperFinding)(nil),                   // 471: nebula.executor.v1.BaselineTamperFinding
-	(*ProposeBaselineRequest)(nil),                  // 472: nebula.executor.v1.ProposeBaselineRequest
-	(*ProposeBaselineResponse)(nil),                 // 473: nebula.executor.v1.ProposeBaselineResponse
-	(*BaselineProposalEntry)(nil),                   // 474: nebula.executor.v1.BaselineProposalEntry
-	(*BaselineProposal)(nil),                        // 475: nebula.executor.v1.BaselineProposal
-	(*ListPendingBaselinesRequest)(nil),             // 476: nebula.executor.v1.ListPendingBaselinesRequest
-	(*ListPendingBaselinesResponse)(nil),            // 477: nebula.executor.v1.ListPendingBaselinesResponse
-	(*CommitBaselineProposalRequest)(nil),           // 478: nebula.executor.v1.CommitBaselineProposalRequest
-	(*CommitBaselineProposalResponse)(nil),          // 479: nebula.executor.v1.CommitBaselineProposalResponse
-	(*ApproveBaselineCLIRequest)(nil),               // 480: nebula.executor.v1.ApproveBaselineCLIRequest
-	(*ApproveBaselineCLIResponse)(nil),              // 481: nebula.executor.v1.ApproveBaselineCLIResponse
-	(*GetApprovedBaselineDigestRequest)(nil),        // 482: nebula.executor.v1.GetApprovedBaselineDigestRequest
-	(*GetApprovedBaselineDigestResponse)(nil),       // 483: nebula.executor.v1.GetApprovedBaselineDigestResponse
-	nil, // 484: nebula.executor.v1.RegisterModuleRequest.ScriptsEntry
+	(*BackupExecutorStreamRequest)(nil),             // 225: nebula.executor.v1.BackupExecutorStreamRequest
+	(*BackupExecutorStreamResponse)(nil),            // 226: nebula.executor.v1.BackupExecutorStreamResponse
+	(*BackupStreamHeader)(nil),                      // 227: nebula.executor.v1.BackupStreamHeader
+	(*BackupStreamFile)(nil),                        // 228: nebula.executor.v1.BackupStreamFile
+	(*BackupExecutorResponse)(nil),                  // 229: nebula.executor.v1.BackupExecutorResponse
+	(*PVEEndpoint)(nil),                             // 230: nebula.executor.v1.PVEEndpoint
+	(*PVERemoteInfo)(nil),                           // 231: nebula.executor.v1.PVERemoteInfo
+	(*ListPVERemotesRequest)(nil),                   // 232: nebula.executor.v1.ListPVERemotesRequest
+	(*ListPVERemotesResponse)(nil),                  // 233: nebula.executor.v1.ListPVERemotesResponse
+	(*PVEReadNodeParams)(nil),                       // 234: nebula.executor.v1.PVEReadNodeParams
+	(*PVEReadGuestParams)(nil),                      // 235: nebula.executor.v1.PVEReadGuestParams
+	(*PVEReadMetricsParams)(nil),                    // 236: nebula.executor.v1.PVEReadMetricsParams
+	(*ReadPVERequest)(nil),                          // 237: nebula.executor.v1.ReadPVERequest
+	(*ReadPVEResponse)(nil),                         // 238: nebula.executor.v1.ReadPVEResponse
+	(*PVENodes)(nil),                                // 239: nebula.executor.v1.PVENodes
+	(*PVENode)(nil),                                 // 240: nebula.executor.v1.PVENode
+	(*PVENodeDetails)(nil),                          // 241: nebula.executor.v1.PVENodeDetails
+	(*PVEGuests)(nil),                               // 242: nebula.executor.v1.PVEGuests
+	(*PVEGuest)(nil),                                // 243: nebula.executor.v1.PVEGuest
+	(*PVEGuestConfig)(nil),                          // 244: nebula.executor.v1.PVEGuestConfig
+	(*PVEGuestNIC)(nil),                             // 245: nebula.executor.v1.PVEGuestNIC
+	(*PVEDisk)(nil),                                 // 246: nebula.executor.v1.PVEDisk
+	(*PVEHostPCI)(nil),                              // 247: nebula.executor.v1.PVEHostPCI
+	(*PVECloudInitIP)(nil),                          // 248: nebula.executor.v1.PVECloudInitIP
+	(*PVEGuestCapabilities)(nil),                    // 249: nebula.executor.v1.PVEGuestCapabilities
+	(*PVEGuestAgent)(nil),                           // 250: nebula.executor.v1.PVEGuestAgent
+	(*PVEFilesystem)(nil),                           // 251: nebula.executor.v1.PVEFilesystem
+	(*PVEStorages)(nil),                             // 252: nebula.executor.v1.PVEStorages
+	(*PVEStorage)(nil),                              // 253: nebula.executor.v1.PVEStorage
+	(*PVESnapshots)(nil),                            // 254: nebula.executor.v1.PVESnapshots
+	(*PVESnapshot)(nil),                             // 255: nebula.executor.v1.PVESnapshot
+	(*PVECluster)(nil),                              // 256: nebula.executor.v1.PVECluster
+	(*PVEClusterNode)(nil),                          // 257: nebula.executor.v1.PVEClusterNode
+	(*PVEHAResource)(nil),                           // 258: nebula.executor.v1.PVEHAResource
+	(*PVETasks)(nil),                                // 259: nebula.executor.v1.PVETasks
+	(*PVETask)(nil),                                 // 260: nebula.executor.v1.PVETask
+	(*PVEBackups)(nil),                              // 261: nebula.executor.v1.PVEBackups
+	(*PVEBackupEvidence)(nil),                       // 262: nebula.executor.v1.PVEBackupEvidence
+	(*PVEMetrics)(nil),                              // 263: nebula.executor.v1.PVEMetrics
+	(*PVEMetric)(nil),                               // 264: nebula.executor.v1.PVEMetric
+	(*ProbePVERemoteRequest)(nil),                   // 265: nebula.executor.v1.ProbePVERemoteRequest
+	(*PVEProbeEndpoint)(nil),                        // 266: nebula.executor.v1.PVEProbeEndpoint
+	(*ProbePVERemoteResponse)(nil),                  // 267: nebula.executor.v1.ProbePVERemoteResponse
+	(*PVEAdminRemote)(nil),                          // 268: nebula.executor.v1.PVEAdminRemote
+	(*PVEGuestProvisionScope)(nil),                  // 269: nebula.executor.v1.PVEGuestProvisionScope
+	(*PVEImagePrepareScope)(nil),                    // 270: nebula.executor.v1.PVEImagePrepareScope
+	(*AddPVERemoteRequest)(nil),                     // 271: nebula.executor.v1.AddPVERemoteRequest
+	(*RotatePVETokenRequest)(nil),                   // 272: nebula.executor.v1.RotatePVETokenRequest
+	(*RemovePVERemoteRequest)(nil),                  // 273: nebula.executor.v1.RemovePVERemoteRequest
+	(*ListPVEAdminRemotesRequest)(nil),              // 274: nebula.executor.v1.ListPVEAdminRemotesRequest
+	(*SetPVERemoteSiteRequest)(nil),                 // 275: nebula.executor.v1.SetPVERemoteSiteRequest
+	(*SetPVERemoteSiteResponse)(nil),                // 276: nebula.executor.v1.SetPVERemoteSiteResponse
+	(*ListPVEAdminRemotesResponse)(nil),             // 277: nebula.executor.v1.ListPVEAdminRemotesResponse
+	(*ProposePVERepinRequest)(nil),                  // 278: nebula.executor.v1.ProposePVERepinRequest
+	(*CommitPVERepinRequest)(nil),                   // 279: nebula.executor.v1.CommitPVERepinRequest
+	(*AddPVERemoteResponse)(nil),                    // 280: nebula.executor.v1.AddPVERemoteResponse
+	(*RotatePVETokenResponse)(nil),                  // 281: nebula.executor.v1.RotatePVETokenResponse
+	(*RemovePVERemoteResponse)(nil),                 // 282: nebula.executor.v1.RemovePVERemoteResponse
+	(*CommitPVERepinResponse)(nil),                  // 283: nebula.executor.v1.CommitPVERepinResponse
+	(*ProposePVERepinResponse)(nil),                 // 284: nebula.executor.v1.ProposePVERepinResponse
+	(*PVEGuestPowerTarget)(nil),                     // 285: nebula.executor.v1.PVEGuestPowerTarget
+	(*ProposePVEGuestPowerRequest)(nil),             // 286: nebula.executor.v1.ProposePVEGuestPowerRequest
+	(*ProposePVEGuestPowerResponse)(nil),            // 287: nebula.executor.v1.ProposePVEGuestPowerResponse
+	(*CommitPVEGuestPowerRequest)(nil),              // 288: nebula.executor.v1.CommitPVEGuestPowerRequest
+	(*PVEGuestPowerStep)(nil),                       // 289: nebula.executor.v1.PVEGuestPowerStep
+	(*CommitPVEGuestPowerResponse)(nil),             // 290: nebula.executor.v1.CommitPVEGuestPowerResponse
+	(*PVEGuestSnapshotTarget)(nil),                  // 291: nebula.executor.v1.PVEGuestSnapshotTarget
+	(*PVESnapshotIdentity)(nil),                     // 292: nebula.executor.v1.PVESnapshotIdentity
+	(*ProposePVEGuestSnapshotRequest)(nil),          // 293: nebula.executor.v1.ProposePVEGuestSnapshotRequest
+	(*ProposePVEGuestSnapshotResponse)(nil),         // 294: nebula.executor.v1.ProposePVEGuestSnapshotResponse
+	(*CommitPVEGuestSnapshotRequest)(nil),           // 295: nebula.executor.v1.CommitPVEGuestSnapshotRequest
+	(*CommitPVEGuestSnapshotResponse)(nil),          // 296: nebula.executor.v1.CommitPVEGuestSnapshotResponse
+	(*PVETemplateRef)(nil),                          // 297: nebula.executor.v1.PVETemplateRef
+	(*PVEProvisionNIC)(nil),                         // 298: nebula.executor.v1.PVEProvisionNIC
+	(*PVEIPAMBinding)(nil),                          // 299: nebula.executor.v1.PVEIPAMBinding
+	(*PVEGuestProvisionSpec)(nil),                   // 300: nebula.executor.v1.PVEGuestProvisionSpec
+	(*ProposePVEGuestProvisionRequest)(nil),         // 301: nebula.executor.v1.ProposePVEGuestProvisionRequest
+	(*ProposePVEGuestProvisionResponse)(nil),        // 302: nebula.executor.v1.ProposePVEGuestProvisionResponse
+	(*CommitPVEGuestProvisionRequest)(nil),          // 303: nebula.executor.v1.CommitPVEGuestProvisionRequest
+	(*CommitPVEGuestProvisionResponse)(nil),         // 304: nebula.executor.v1.CommitPVEGuestProvisionResponse
+	(*PVEImagePrepareSpec)(nil),                     // 305: nebula.executor.v1.PVEImagePrepareSpec
+	(*ProposePVEImagePrepareRequest)(nil),           // 306: nebula.executor.v1.ProposePVEImagePrepareRequest
+	(*ProposePVEImagePrepareResponse)(nil),          // 307: nebula.executor.v1.ProposePVEImagePrepareResponse
+	(*CommitPVEImagePrepareRequest)(nil),            // 308: nebula.executor.v1.CommitPVEImagePrepareRequest
+	(*CommitPVEImagePrepareResponse)(nil),           // 309: nebula.executor.v1.CommitPVEImagePrepareResponse
+	(*PVECatalogImage)(nil),                         // 310: nebula.executor.v1.PVECatalogImage
+	(*PVEImage)(nil),                                // 311: nebula.executor.v1.PVEImage
+	(*PVETemplateRecord)(nil),                       // 312: nebula.executor.v1.PVETemplateRecord
+	(*ListPVEImagesRequest)(nil),                    // 313: nebula.executor.v1.ListPVEImagesRequest
+	(*ListPVEImagesResponse)(nil),                   // 314: nebula.executor.v1.ListPVEImagesResponse
+	(*AddPVELocalImageRequest)(nil),                 // 315: nebula.executor.v1.AddPVELocalImageRequest
+	(*AddPVELocalImageResponse)(nil),                // 316: nebula.executor.v1.AddPVELocalImageResponse
+	(*RemovePVELocalImageRequest)(nil),              // 317: nebula.executor.v1.RemovePVELocalImageRequest
+	(*RemovePVELocalImageResponse)(nil),             // 318: nebula.executor.v1.RemovePVELocalImageResponse
+	(*ProposeReadGrantRequest)(nil),                 // 319: nebula.executor.v1.ProposeReadGrantRequest
+	(*ProposeReadGrantResponse)(nil),                // 320: nebula.executor.v1.ProposeReadGrantResponse
+	(*CommitReadGrantRequest)(nil),                  // 321: nebula.executor.v1.CommitReadGrantRequest
+	(*ReadGrant)(nil),                               // 322: nebula.executor.v1.ReadGrant
+	(*CommitReadGrantResponse)(nil),                 // 323: nebula.executor.v1.CommitReadGrantResponse
+	(*ListPendingReadGrantsRequest)(nil),            // 324: nebula.executor.v1.ListPendingReadGrantsRequest
+	(*PendingReadGrant)(nil),                        // 325: nebula.executor.v1.PendingReadGrant
+	(*ListPendingReadGrantsResponse)(nil),           // 326: nebula.executor.v1.ListPendingReadGrantsResponse
+	(*ApproveReadGrantCLIRequest)(nil),              // 327: nebula.executor.v1.ApproveReadGrantCLIRequest
+	(*ApproveReadGrantCLIResponse)(nil),             // 328: nebula.executor.v1.ApproveReadGrantCLIResponse
+	(*ListReadGrantsRequest)(nil),                   // 329: nebula.executor.v1.ListReadGrantsRequest
+	(*ListReadGrantsResponse)(nil),                  // 330: nebula.executor.v1.ListReadGrantsResponse
+	(*RevokeReadGrantRequest)(nil),                  // 331: nebula.executor.v1.RevokeReadGrantRequest
+	(*RevokeReadGrantResponse)(nil),                 // 332: nebula.executor.v1.RevokeReadGrantResponse
+	(*RunReadGrantRequest)(nil),                     // 333: nebula.executor.v1.RunReadGrantRequest
+	(*RunReadGrantResponse)(nil),                    // 334: nebula.executor.v1.RunReadGrantResponse
+	(*BatchPlan)(nil),                               // 335: nebula.executor.v1.BatchPlan
+	(*BatchMember)(nil),                             // 336: nebula.executor.v1.BatchMember
+	(*BatchStage)(nil),                              // 337: nebula.executor.v1.BatchStage
+	(*BatchDependency)(nil),                         // 338: nebula.executor.v1.BatchDependency
+	(*BatchFinding)(nil),                            // 339: nebula.executor.v1.BatchFinding
+	(*BatchMemberFindings)(nil),                     // 340: nebula.executor.v1.BatchMemberFindings
+	(*BatchMemberInput)(nil),                        // 341: nebula.executor.v1.BatchMemberInput
+	(*ProposeBatchRequest)(nil),                     // 342: nebula.executor.v1.ProposeBatchRequest
+	(*ProposeBatchResponse)(nil),                    // 343: nebula.executor.v1.ProposeBatchResponse
+	(*CommitBatchRequest)(nil),                      // 344: nebula.executor.v1.CommitBatchRequest
+	(*CommitBatchResponse)(nil),                     // 345: nebula.executor.v1.CommitBatchResponse
+	(*ReviewBatchRequest)(nil),                      // 346: nebula.executor.v1.ReviewBatchRequest
+	(*ReviewBatchResponse)(nil),                     // 347: nebula.executor.v1.ReviewBatchResponse
+	(*ApproveBatchCLIRequest)(nil),                  // 348: nebula.executor.v1.ApproveBatchCLIRequest
+	(*ApproveBatchCLIResponse)(nil),                 // 349: nebula.executor.v1.ApproveBatchCLIResponse
+	(*GetBatchStatusRequest)(nil),                   // 350: nebula.executor.v1.GetBatchStatusRequest
+	(*GetBatchStatusResponse)(nil),                  // 351: nebula.executor.v1.GetBatchStatusResponse
+	(*GetBatchCredentialVersionsRequest)(nil),       // 352: nebula.executor.v1.GetBatchCredentialVersionsRequest
+	(*BatchCredentialVersion)(nil),                  // 353: nebula.executor.v1.BatchCredentialVersion
+	(*GetBatchCredentialVersionsResponse)(nil),      // 354: nebula.executor.v1.GetBatchCredentialVersionsResponse
+	(*RunBatchMemberRequest)(nil),                   // 355: nebula.executor.v1.RunBatchMemberRequest
+	(*RunBatchMemberResponse)(nil),                  // 356: nebula.executor.v1.RunBatchMemberResponse
+	(*BuiltinDiffLine)(nil),                         // 357: nebula.executor.v1.BuiltinDiffLine
+	(*BuiltinScanFinding)(nil),                      // 358: nebula.executor.v1.BuiltinScanFinding
+	(*BuiltinActionReview)(nil),                     // 359: nebula.executor.v1.BuiltinActionReview
+	(*BuiltinModuleReview)(nil),                     // 360: nebula.executor.v1.BuiltinModuleReview
+	(*ReviewBuiltinTrustRequest)(nil),               // 361: nebula.executor.v1.ReviewBuiltinTrustRequest
+	(*ReviewBuiltinTrustResponse)(nil),              // 362: nebula.executor.v1.ReviewBuiltinTrustResponse
+	(*CommitBuiltinTrustRequest)(nil),               // 363: nebula.executor.v1.CommitBuiltinTrustRequest
+	(*BuiltinTrustTuple)(nil),                       // 364: nebula.executor.v1.BuiltinTrustTuple
+	(*UnpinBuiltinVersionRequest)(nil),              // 365: nebula.executor.v1.UnpinBuiltinVersionRequest
+	(*UnpinBuiltinVersionResponse)(nil),             // 366: nebula.executor.v1.UnpinBuiltinVersionResponse
+	(*CommitBuiltinTrustResponse)(nil),              // 367: nebula.executor.v1.CommitBuiltinTrustResponse
+	(*GetBuiltinTrustStatusRequest)(nil),            // 368: nebula.executor.v1.GetBuiltinTrustStatusRequest
+	(*BuiltinTrustEntry)(nil),                       // 369: nebula.executor.v1.BuiltinTrustEntry
+	(*GetBuiltinTrustStatusResponse)(nil),           // 370: nebula.executor.v1.GetBuiltinTrustStatusResponse
+	(*ReleaseRoot)(nil),                             // 371: nebula.executor.v1.ReleaseRoot
+	(*ReviewRootRotationRequest)(nil),               // 372: nebula.executor.v1.ReviewRootRotationRequest
+	(*ReviewRootRotationResponse)(nil),              // 373: nebula.executor.v1.ReviewRootRotationResponse
+	(*CommitRootRotationRequest)(nil),               // 374: nebula.executor.v1.CommitRootRotationRequest
+	(*CommitRootRotationResponse)(nil),              // 375: nebula.executor.v1.CommitRootRotationResponse
+	(*AddPrivateRegistryRequest)(nil),               // 376: nebula.executor.v1.AddPrivateRegistryRequest
+	(*AddPrivateRegistryResponse)(nil),              // 377: nebula.executor.v1.AddPrivateRegistryResponse
+	(*RotatePrivateRegistryCredentialRequest)(nil),  // 378: nebula.executor.v1.RotatePrivateRegistryCredentialRequest
+	(*RotatePrivateRegistryCredentialResponse)(nil), // 379: nebula.executor.v1.RotatePrivateRegistryCredentialResponse
+	(*RemovePrivateRegistryRequest)(nil),            // 380: nebula.executor.v1.RemovePrivateRegistryRequest
+	(*RemovePrivateRegistryResponse)(nil),           // 381: nebula.executor.v1.RemovePrivateRegistryResponse
+	(*ListPrivateRegistriesRequest)(nil),            // 382: nebula.executor.v1.ListPrivateRegistriesRequest
+	(*ListPrivateRegistriesResponse)(nil),           // 383: nebula.executor.v1.ListPrivateRegistriesResponse
+	(*PrivateRegistryInfo)(nil),                     // 384: nebula.executor.v1.PrivateRegistryInfo
+	(*ReadPrivateRegistryRequest)(nil),              // 385: nebula.executor.v1.ReadPrivateRegistryRequest
+	(*ReadPrivateRegistryResponse)(nil),             // 386: nebula.executor.v1.ReadPrivateRegistryResponse
+	(*PutContainerDefinitionRequest)(nil),           // 387: nebula.executor.v1.PutContainerDefinitionRequest
+	(*ContainerDefinitionEnv)(nil),                  // 388: nebula.executor.v1.ContainerDefinitionEnv
+	(*PutContainerDefinitionResponse)(nil),          // 389: nebula.executor.v1.PutContainerDefinitionResponse
+	(*RemoveContainerDefinitionRequest)(nil),        // 390: nebula.executor.v1.RemoveContainerDefinitionRequest
+	(*RemoveContainerDefinitionResponse)(nil),       // 391: nebula.executor.v1.RemoveContainerDefinitionResponse
+	(*ListContainerDefinitionsRequest)(nil),         // 392: nebula.executor.v1.ListContainerDefinitionsRequest
+	(*ListContainerDefinitionsResponse)(nil),        // 393: nebula.executor.v1.ListContainerDefinitionsResponse
+	(*ContainerDefinitionInfo)(nil),                 // 394: nebula.executor.v1.ContainerDefinitionInfo
+	(*ListContainerRecreationsRequest)(nil),         // 395: nebula.executor.v1.ListContainerRecreationsRequest
+	(*ListContainerRecreationsResponse)(nil),        // 396: nebula.executor.v1.ListContainerRecreationsResponse
+	(*ContainerRecreationInfo)(nil),                 // 397: nebula.executor.v1.ContainerRecreationInfo
+	(*ContainerRecreationVerdict)(nil),              // 398: nebula.executor.v1.ContainerRecreationVerdict
+	(*ContainerRecreationImage)(nil),                // 399: nebula.executor.v1.ContainerRecreationImage
+	(*ContainerRecreationTarget)(nil),               // 400: nebula.executor.v1.ContainerRecreationTarget
+	(*ContainerRecreationDependency)(nil),           // 401: nebula.executor.v1.ContainerRecreationDependency
+	(*ContainerRecreationDependencyMember)(nil),     // 402: nebula.executor.v1.ContainerRecreationDependencyMember
+	(*ContainerRecoveryPlanInfo)(nil),               // 403: nebula.executor.v1.ContainerRecoveryPlanInfo
+	(*SetContainerRecoveryPlanRequest)(nil),         // 404: nebula.executor.v1.SetContainerRecoveryPlanRequest
+	(*SetContainerRecoveryPlanResponse)(nil),        // 405: nebula.executor.v1.SetContainerRecoveryPlanResponse
+	(*ClearContainerRecoveryPlanRequest)(nil),       // 406: nebula.executor.v1.ClearContainerRecoveryPlanRequest
+	(*ClearContainerRecoveryPlanResponse)(nil),      // 407: nebula.executor.v1.ClearContainerRecoveryPlanResponse
+	(*ResolveContainerRecreationRequest)(nil),       // 408: nebula.executor.v1.ResolveContainerRecreationRequest
+	(*ResolveContainerRecreationResponse)(nil),      // 409: nebula.executor.v1.ResolveContainerRecreationResponse
+	(*NetDeviceInfo)(nil),                           // 410: nebula.executor.v1.NetDeviceInfo
+	(*NetDeviceProbeFacts)(nil),                     // 411: nebula.executor.v1.NetDeviceProbeFacts
+	(*ProbeNetDeviceRequest)(nil),                   // 412: nebula.executor.v1.ProbeNetDeviceRequest
+	(*ProbeNetDeviceResponse)(nil),                  // 413: nebula.executor.v1.ProbeNetDeviceResponse
+	(*RegisterNetDeviceRequest)(nil),                // 414: nebula.executor.v1.RegisterNetDeviceRequest
+	(*RegisterNetDeviceResponse)(nil),               // 415: nebula.executor.v1.RegisterNetDeviceResponse
+	(*SetNetDeviceCredentialRequest)(nil),           // 416: nebula.executor.v1.SetNetDeviceCredentialRequest
+	(*SetNetDeviceCredentialResponse)(nil),          // 417: nebula.executor.v1.SetNetDeviceCredentialResponse
+	(*RotateNetDeviceCredentialRequest)(nil),        // 418: nebula.executor.v1.RotateNetDeviceCredentialRequest
+	(*RotateNetDeviceCredentialResponse)(nil),       // 419: nebula.executor.v1.RotateNetDeviceCredentialResponse
+	(*SetNetDeviceLogCredentialRequest)(nil),        // 420: nebula.executor.v1.SetNetDeviceLogCredentialRequest
+	(*SetNetDeviceLogCredentialResponse)(nil),       // 421: nebula.executor.v1.SetNetDeviceLogCredentialResponse
+	(*RotateNetDeviceLogCredentialRequest)(nil),     // 422: nebula.executor.v1.RotateNetDeviceLogCredentialRequest
+	(*RotateNetDeviceLogCredentialResponse)(nil),    // 423: nebula.executor.v1.RotateNetDeviceLogCredentialResponse
+	(*ProposeNetDeviceRepinRequest)(nil),            // 424: nebula.executor.v1.ProposeNetDeviceRepinRequest
+	(*ProposeNetDeviceRepinResponse)(nil),           // 425: nebula.executor.v1.ProposeNetDeviceRepinResponse
+	(*CommitNetDeviceRepinRequest)(nil),             // 426: nebula.executor.v1.CommitNetDeviceRepinRequest
+	(*CommitNetDeviceRepinResponse)(nil),            // 427: nebula.executor.v1.CommitNetDeviceRepinResponse
+	(*BlockNetDeviceRequest)(nil),                   // 428: nebula.executor.v1.BlockNetDeviceRequest
+	(*BlockNetDeviceResponse)(nil),                  // 429: nebula.executor.v1.BlockNetDeviceResponse
+	(*UnblockNetDeviceRequest)(nil),                 // 430: nebula.executor.v1.UnblockNetDeviceRequest
+	(*UnblockNetDeviceResponse)(nil),                // 431: nebula.executor.v1.UnblockNetDeviceResponse
+	(*RemoveNetDeviceRequest)(nil),                  // 432: nebula.executor.v1.RemoveNetDeviceRequest
+	(*RemoveNetDeviceResponse)(nil),                 // 433: nebula.executor.v1.RemoveNetDeviceResponse
+	(*ListNetDevicesRequest)(nil),                   // 434: nebula.executor.v1.ListNetDevicesRequest
+	(*ListNetDevicesResponse)(nil),                  // 435: nebula.executor.v1.ListNetDevicesResponse
+	(*ReadNetDeviceRequest)(nil),                    // 436: nebula.executor.v1.ReadNetDeviceRequest
+	(*ReadNetDeviceResponse)(nil),                   // 437: nebula.executor.v1.ReadNetDeviceResponse
+	(*NetDevCBSVersion)(nil),                        // 438: nebula.executor.v1.NetDevCBSVersion
+	(*NetDevVLAN)(nil),                              // 439: nebula.executor.v1.NetDevVLAN
+	(*NetDevVLANs)(nil),                             // 440: nebula.executor.v1.NetDevVLANs
+	(*NetDevPort)(nil),                              // 441: nebula.executor.v1.NetDevPort
+	(*NetDevPorts)(nil),                             // 442: nebula.executor.v1.NetDevPorts
+	(*NetDevMACEntry)(nil),                          // 443: nebula.executor.v1.NetDevMACEntry
+	(*NetDevMACTable)(nil),                          // 444: nebula.executor.v1.NetDevMACTable
+	(*NetDevLLDPNeighbor)(nil),                      // 445: nebula.executor.v1.NetDevLLDPNeighbor
+	(*NetDevLLDPNeighbors)(nil),                     // 446: nebula.executor.v1.NetDevLLDPNeighbors
+	(*NetDevZone)(nil),                              // 447: nebula.executor.v1.NetDevZone
+	(*NetDevZones)(nil),                             // 448: nebula.executor.v1.NetDevZones
+	(*NetDevAddressObject)(nil),                     // 449: nebula.executor.v1.NetDevAddressObject
+	(*NetDevServiceObject)(nil),                     // 450: nebula.executor.v1.NetDevServiceObject
+	(*NetDevGroup)(nil),                             // 451: nebula.executor.v1.NetDevGroup
+	(*NetDevObjects)(nil),                           // 452: nebula.executor.v1.NetDevObjects
+	(*NetDevSecurityRule)(nil),                      // 453: nebula.executor.v1.NetDevSecurityRule
+	(*NetDevSecurityRules)(nil),                     // 454: nebula.executor.v1.NetDevSecurityRules
+	(*NetDevNATRule)(nil),                           // 455: nebula.executor.v1.NetDevNATRule
+	(*NetDevNATRules)(nil),                          // 456: nebula.executor.v1.NetDevNATRules
+	(*NetDevRuleHitCount)(nil),                      // 457: nebula.executor.v1.NetDevRuleHitCount
+	(*NetDevRuleHitCounts)(nil),                     // 458: nebula.executor.v1.NetDevRuleHitCounts
+	(*NetDevFWLogAttrSet)(nil),                      // 459: nebula.executor.v1.NetDevFWLogAttrSet
+	(*NetDevFWTrafficAggregate)(nil),                // 460: nebula.executor.v1.NetDevFWTrafficAggregate
+	(*NetDevFWThreatAggregate)(nil),                 // 461: nebula.executor.v1.NetDevFWThreatAggregate
+	(*NetDevFWLogHour)(nil),                         // 462: nebula.executor.v1.NetDevFWLogHour
+	(*GetIntegrityStatusRequest)(nil),               // 463: nebula.executor.v1.GetIntegrityStatusRequest
+	(*IntegrityDeviation)(nil),                      // 464: nebula.executor.v1.IntegrityDeviation
+	(*IntegrityRun)(nil),                            // 465: nebula.executor.v1.IntegrityRun
+	(*IntegrityFinding)(nil),                        // 466: nebula.executor.v1.IntegrityFinding
+	(*GetIntegrityStatusResponse)(nil),              // 467: nebula.executor.v1.GetIntegrityStatusResponse
+	(*AckIntegrityFindingRequest)(nil),              // 468: nebula.executor.v1.AckIntegrityFindingRequest
+	(*AckIntegrityFindingResponse)(nil),             // 469: nebula.executor.v1.AckIntegrityFindingResponse
+	(*CompareBaselineListRequest)(nil),              // 470: nebula.executor.v1.CompareBaselineListRequest
+	(*CompareBaselineListHeader)(nil),               // 471: nebula.executor.v1.CompareBaselineListHeader
+	(*BaselineListEntry)(nil),                       // 472: nebula.executor.v1.BaselineListEntry
+	(*BaselineListMount)(nil),                       // 473: nebula.executor.v1.BaselineListMount
+	(*CompareBaselineListResponse)(nil),             // 474: nebula.executor.v1.CompareBaselineListResponse
+	(*BaselineTamperFinding)(nil),                   // 475: nebula.executor.v1.BaselineTamperFinding
+	(*ProposeBaselineRequest)(nil),                  // 476: nebula.executor.v1.ProposeBaselineRequest
+	(*ProposeBaselineResponse)(nil),                 // 477: nebula.executor.v1.ProposeBaselineResponse
+	(*BaselineProposalEntry)(nil),                   // 478: nebula.executor.v1.BaselineProposalEntry
+	(*BaselineProposal)(nil),                        // 479: nebula.executor.v1.BaselineProposal
+	(*ListPendingBaselinesRequest)(nil),             // 480: nebula.executor.v1.ListPendingBaselinesRequest
+	(*ListPendingBaselinesResponse)(nil),            // 481: nebula.executor.v1.ListPendingBaselinesResponse
+	(*CommitBaselineProposalRequest)(nil),           // 482: nebula.executor.v1.CommitBaselineProposalRequest
+	(*CommitBaselineProposalResponse)(nil),          // 483: nebula.executor.v1.CommitBaselineProposalResponse
+	(*ApproveBaselineCLIRequest)(nil),               // 484: nebula.executor.v1.ApproveBaselineCLIRequest
+	(*ApproveBaselineCLIResponse)(nil),              // 485: nebula.executor.v1.ApproveBaselineCLIResponse
+	(*GetApprovedBaselineDigestRequest)(nil),        // 486: nebula.executor.v1.GetApprovedBaselineDigestRequest
+	(*GetApprovedBaselineDigestResponse)(nil),       // 487: nebula.executor.v1.GetApprovedBaselineDigestResponse
+	nil, // 488: nebula.executor.v1.RegisterModuleRequest.ScriptsEntry
 }
 var file_nebula_executor_v1_executor_proto_depIdxs = []int32{
 	0,   // 0: nebula.executor.v1.ExecutionRequest.risk_class:type_name -> nebula.executor.v1.RiskClass
@@ -35004,558 +35271,562 @@ var file_nebula_executor_v1_executor_proto_depIdxs = []int32{
 	178, // 79: nebula.executor.v1.RunScheduledResponse.result:type_name -> nebula.executor.v1.RunAttachedResponse
 	0,   // 80: nebula.executor.v1.BeginTrustArtifactRequest.risk_class:type_name -> nebula.executor.v1.RiskClass
 	0,   // 81: nebula.executor.v1.GetArtifactTrustResponse.risk_class:type_name -> nebula.executor.v1.RiskClass
-	484, // 82: nebula.executor.v1.RegisterModuleRequest.scripts:type_name -> nebula.executor.v1.RegisterModuleRequest.ScriptsEntry
+	488, // 82: nebula.executor.v1.RegisterModuleRequest.scripts:type_name -> nebula.executor.v1.RegisterModuleRequest.ScriptsEntry
 	0,   // 83: nebula.executor.v1.ModuleAction.risk_class:type_name -> nebula.executor.v1.RiskClass
 	207, // 84: nebula.executor.v1.RegisterModuleResponse.actions:type_name -> nebula.executor.v1.ModuleAction
 	216, // 85: nebula.executor.v1.ListSignersResponse.signers:type_name -> nebula.executor.v1.Signer
 	217, // 86: nebula.executor.v1.ListSignersResponse.modules:type_name -> nebula.executor.v1.ModuleSigner
 	220, // 87: nebula.executor.v1.ListEventsResponse.events:type_name -> nebula.executor.v1.Event
 	222, // 88: nebula.executor.v1.ListEventsResponse.keys:type_name -> nebula.executor.v1.EventKey
-	224, // 89: nebula.executor.v1.BackupExecutorResponse.files:type_name -> nebula.executor.v1.BackupFile
-	10,  // 90: nebula.executor.v1.PVERemoteInfo.kind:type_name -> nebula.executor.v1.PVERemoteKind
-	226, // 91: nebula.executor.v1.PVERemoteInfo.endpoints:type_name -> nebula.executor.v1.PVEEndpoint
-	11,  // 92: nebula.executor.v1.PVERemoteInfo.state:type_name -> nebula.executor.v1.PVERemoteState
-	227, // 93: nebula.executor.v1.ListPVERemotesResponse.remotes:type_name -> nebula.executor.v1.PVERemoteInfo
-	12,  // 94: nebula.executor.v1.ReadPVERequest.method:type_name -> nebula.executor.v1.PVEReadMethod
-	230, // 95: nebula.executor.v1.ReadPVERequest.node:type_name -> nebula.executor.v1.PVEReadNodeParams
-	231, // 96: nebula.executor.v1.ReadPVERequest.guest:type_name -> nebula.executor.v1.PVEReadGuestParams
-	232, // 97: nebula.executor.v1.ReadPVERequest.metrics:type_name -> nebula.executor.v1.PVEReadMetricsParams
-	235, // 98: nebula.executor.v1.ReadPVEResponse.nodes:type_name -> nebula.executor.v1.PVENodes
-	238, // 99: nebula.executor.v1.ReadPVEResponse.guests:type_name -> nebula.executor.v1.PVEGuests
-	240, // 100: nebula.executor.v1.ReadPVEResponse.guest_config:type_name -> nebula.executor.v1.PVEGuestConfig
-	246, // 101: nebula.executor.v1.ReadPVEResponse.guest_agent:type_name -> nebula.executor.v1.PVEGuestAgent
-	248, // 102: nebula.executor.v1.ReadPVEResponse.storages:type_name -> nebula.executor.v1.PVEStorages
-	250, // 103: nebula.executor.v1.ReadPVEResponse.snapshots:type_name -> nebula.executor.v1.PVESnapshots
-	252, // 104: nebula.executor.v1.ReadPVEResponse.cluster:type_name -> nebula.executor.v1.PVECluster
-	255, // 105: nebula.executor.v1.ReadPVEResponse.tasks:type_name -> nebula.executor.v1.PVETasks
-	257, // 106: nebula.executor.v1.ReadPVEResponse.backups:type_name -> nebula.executor.v1.PVEBackups
-	259, // 107: nebula.executor.v1.ReadPVEResponse.metrics:type_name -> nebula.executor.v1.PVEMetrics
-	13,  // 108: nebula.executor.v1.PVENodes.state:type_name -> nebula.executor.v1.PVEDatasetState
-	236, // 109: nebula.executor.v1.PVENodes.nodes:type_name -> nebula.executor.v1.PVENode
-	237, // 110: nebula.executor.v1.PVENode.details:type_name -> nebula.executor.v1.PVENodeDetails
-	13,  // 111: nebula.executor.v1.PVENodeDetails.state:type_name -> nebula.executor.v1.PVEDatasetState
-	13,  // 112: nebula.executor.v1.PVEGuests.state:type_name -> nebula.executor.v1.PVEDatasetState
-	239, // 113: nebula.executor.v1.PVEGuests.guests:type_name -> nebula.executor.v1.PVEGuest
-	13,  // 114: nebula.executor.v1.PVEGuestConfig.state:type_name -> nebula.executor.v1.PVEDatasetState
-	242, // 115: nebula.executor.v1.PVEGuestConfig.disks:type_name -> nebula.executor.v1.PVEDisk
-	243, // 116: nebula.executor.v1.PVEGuestConfig.hostpci:type_name -> nebula.executor.v1.PVEHostPCI
-	244, // 117: nebula.executor.v1.PVEGuestConfig.cloud_init_ip:type_name -> nebula.executor.v1.PVECloudInitIP
-	245, // 118: nebula.executor.v1.PVEGuestConfig.capabilities:type_name -> nebula.executor.v1.PVEGuestCapabilities
-	241, // 119: nebula.executor.v1.PVEGuestConfig.nics:type_name -> nebula.executor.v1.PVEGuestNIC
-	13,  // 120: nebula.executor.v1.PVEGuestAgent.state:type_name -> nebula.executor.v1.PVEDatasetState
-	247, // 121: nebula.executor.v1.PVEGuestAgent.filesystems:type_name -> nebula.executor.v1.PVEFilesystem
-	13,  // 122: nebula.executor.v1.PVEStorages.state:type_name -> nebula.executor.v1.PVEDatasetState
-	249, // 123: nebula.executor.v1.PVEStorages.storages:type_name -> nebula.executor.v1.PVEStorage
-	13,  // 124: nebula.executor.v1.PVESnapshots.state:type_name -> nebula.executor.v1.PVEDatasetState
-	251, // 125: nebula.executor.v1.PVESnapshots.snapshots:type_name -> nebula.executor.v1.PVESnapshot
-	13,  // 126: nebula.executor.v1.PVECluster.state:type_name -> nebula.executor.v1.PVEDatasetState
-	253, // 127: nebula.executor.v1.PVECluster.nodes:type_name -> nebula.executor.v1.PVEClusterNode
-	254, // 128: nebula.executor.v1.PVECluster.ha_resources:type_name -> nebula.executor.v1.PVEHAResource
-	13,  // 129: nebula.executor.v1.PVETasks.state:type_name -> nebula.executor.v1.PVEDatasetState
-	256, // 130: nebula.executor.v1.PVETasks.tasks:type_name -> nebula.executor.v1.PVETask
-	13,  // 131: nebula.executor.v1.PVEBackups.state:type_name -> nebula.executor.v1.PVEDatasetState
-	258, // 132: nebula.executor.v1.PVEBackups.backups:type_name -> nebula.executor.v1.PVEBackupEvidence
-	13,  // 133: nebula.executor.v1.PVEBackups.catalog_state:type_name -> nebula.executor.v1.PVEDatasetState
-	13,  // 134: nebula.executor.v1.PVEMetrics.state:type_name -> nebula.executor.v1.PVEDatasetState
-	260, // 135: nebula.executor.v1.PVEMetrics.metrics:type_name -> nebula.executor.v1.PVEMetric
-	226, // 136: nebula.executor.v1.ProbePVERemoteRequest.endpoints:type_name -> nebula.executor.v1.PVEEndpoint
-	262, // 137: nebula.executor.v1.ProbePVERemoteResponse.endpoints:type_name -> nebula.executor.v1.PVEProbeEndpoint
-	226, // 138: nebula.executor.v1.PVEAdminRemote.endpoints:type_name -> nebula.executor.v1.PVEEndpoint
-	266, // 139: nebula.executor.v1.PVEAdminRemote.image_prepare:type_name -> nebula.executor.v1.PVEImagePrepareScope
-	265, // 140: nebula.executor.v1.PVEAdminRemote.guest_provision:type_name -> nebula.executor.v1.PVEGuestProvisionScope
-	226, // 141: nebula.executor.v1.AddPVERemoteRequest.endpoints:type_name -> nebula.executor.v1.PVEEndpoint
-	266, // 142: nebula.executor.v1.AddPVERemoteRequest.image_prepare:type_name -> nebula.executor.v1.PVEImagePrepareScope
-	266, // 143: nebula.executor.v1.SetPVERemoteSiteRequest.image_prepare:type_name -> nebula.executor.v1.PVEImagePrepareScope
-	265, // 144: nebula.executor.v1.SetPVERemoteSiteRequest.guest_provision:type_name -> nebula.executor.v1.PVEGuestProvisionScope
-	264, // 145: nebula.executor.v1.SetPVERemoteSiteResponse.remote:type_name -> nebula.executor.v1.PVEAdminRemote
-	264, // 146: nebula.executor.v1.ListPVEAdminRemotesResponse.remotes:type_name -> nebula.executor.v1.PVEAdminRemote
-	264, // 147: nebula.executor.v1.AddPVERemoteResponse.remote:type_name -> nebula.executor.v1.PVEAdminRemote
-	264, // 148: nebula.executor.v1.RotatePVETokenResponse.remote:type_name -> nebula.executor.v1.PVEAdminRemote
-	264, // 149: nebula.executor.v1.RemovePVERemoteResponse.remote:type_name -> nebula.executor.v1.PVEAdminRemote
-	264, // 150: nebula.executor.v1.CommitPVERepinResponse.remote:type_name -> nebula.executor.v1.PVEAdminRemote
-	39,  // 151: nebula.executor.v1.ProposePVERepinResponse.permit:type_name -> nebula.executor.v1.ProposeExecutionResponse
-	281, // 152: nebula.executor.v1.ProposePVEGuestPowerRequest.target:type_name -> nebula.executor.v1.PVEGuestPowerTarget
-	39,  // 153: nebula.executor.v1.ProposePVEGuestPowerResponse.permit:type_name -> nebula.executor.v1.ProposeExecutionResponse
-	281, // 154: nebula.executor.v1.CommitPVEGuestPowerRequest.target:type_name -> nebula.executor.v1.PVEGuestPowerTarget
-	285, // 155: nebula.executor.v1.CommitPVEGuestPowerResponse.steps:type_name -> nebula.executor.v1.PVEGuestPowerStep
-	288, // 156: nebula.executor.v1.PVEGuestSnapshotTarget.expect:type_name -> nebula.executor.v1.PVESnapshotIdentity
-	287, // 157: nebula.executor.v1.ProposePVEGuestSnapshotRequest.target:type_name -> nebula.executor.v1.PVEGuestSnapshotTarget
-	39,  // 158: nebula.executor.v1.ProposePVEGuestSnapshotResponse.permit:type_name -> nebula.executor.v1.ProposeExecutionResponse
-	288, // 159: nebula.executor.v1.ProposePVEGuestSnapshotResponse.snapshot:type_name -> nebula.executor.v1.PVESnapshotIdentity
-	287, // 160: nebula.executor.v1.CommitPVEGuestSnapshotRequest.target:type_name -> nebula.executor.v1.PVEGuestSnapshotTarget
-	285, // 161: nebula.executor.v1.CommitPVEGuestSnapshotResponse.steps:type_name -> nebula.executor.v1.PVEGuestPowerStep
-	293, // 162: nebula.executor.v1.PVEGuestProvisionSpec.template:type_name -> nebula.executor.v1.PVETemplateRef
-	294, // 163: nebula.executor.v1.PVEGuestProvisionSpec.nic:type_name -> nebula.executor.v1.PVEProvisionNIC
-	295, // 164: nebula.executor.v1.PVEGuestProvisionSpec.ipam:type_name -> nebula.executor.v1.PVEIPAMBinding
-	296, // 165: nebula.executor.v1.ProposePVEGuestProvisionRequest.spec:type_name -> nebula.executor.v1.PVEGuestProvisionSpec
-	39,  // 166: nebula.executor.v1.ProposePVEGuestProvisionResponse.permit:type_name -> nebula.executor.v1.ProposeExecutionResponse
-	296, // 167: nebula.executor.v1.CommitPVEGuestProvisionRequest.spec:type_name -> nebula.executor.v1.PVEGuestProvisionSpec
-	285, // 168: nebula.executor.v1.CommitPVEGuestProvisionResponse.steps:type_name -> nebula.executor.v1.PVEGuestPowerStep
-	301, // 169: nebula.executor.v1.ProposePVEImagePrepareRequest.spec:type_name -> nebula.executor.v1.PVEImagePrepareSpec
-	39,  // 170: nebula.executor.v1.ProposePVEImagePrepareResponse.permit:type_name -> nebula.executor.v1.ProposeExecutionResponse
-	307, // 171: nebula.executor.v1.ProposePVEImagePrepareResponse.image:type_name -> nebula.executor.v1.PVEImage
-	301, // 172: nebula.executor.v1.CommitPVEImagePrepareRequest.spec:type_name -> nebula.executor.v1.PVEImagePrepareSpec
-	308, // 173: nebula.executor.v1.CommitPVEImagePrepareResponse.template:type_name -> nebula.executor.v1.PVETemplateRecord
-	306, // 174: nebula.executor.v1.PVEImage.image:type_name -> nebula.executor.v1.PVECatalogImage
-	307, // 175: nebula.executor.v1.ListPVEImagesResponse.images:type_name -> nebula.executor.v1.PVEImage
-	308, // 176: nebula.executor.v1.ListPVEImagesResponse.templates:type_name -> nebula.executor.v1.PVETemplateRecord
-	306, // 177: nebula.executor.v1.AddPVELocalImageRequest.image:type_name -> nebula.executor.v1.PVECatalogImage
-	1,   // 178: nebula.executor.v1.ProposeReadGrantResponse.approval_requirement:type_name -> nebula.executor.v1.ApprovalRequirement
-	318, // 179: nebula.executor.v1.CommitReadGrantResponse.grant:type_name -> nebula.executor.v1.ReadGrant
-	321, // 180: nebula.executor.v1.ListPendingReadGrantsResponse.grants:type_name -> nebula.executor.v1.PendingReadGrant
-	318, // 181: nebula.executor.v1.ApproveReadGrantCLIResponse.grant:type_name -> nebula.executor.v1.ReadGrant
-	318, // 182: nebula.executor.v1.ListReadGrantsResponse.grants:type_name -> nebula.executor.v1.ReadGrant
-	48,  // 183: nebula.executor.v1.RunReadGrantRequest.run:type_name -> nebula.executor.v1.AuthorizeRunRequest
-	14,  // 184: nebula.executor.v1.RunReadGrantRequest.trigger:type_name -> nebula.executor.v1.ReadGrantTrigger
-	178, // 185: nebula.executor.v1.RunReadGrantResponse.result:type_name -> nebula.executor.v1.RunAttachedResponse
-	332, // 186: nebula.executor.v1.BatchPlan.members:type_name -> nebula.executor.v1.BatchMember
-	333, // 187: nebula.executor.v1.BatchPlan.stages:type_name -> nebula.executor.v1.BatchStage
-	334, // 188: nebula.executor.v1.BatchPlan.dependencies:type_name -> nebula.executor.v1.BatchDependency
-	0,   // 189: nebula.executor.v1.BatchMember.risk:type_name -> nebula.executor.v1.RiskClass
-	0,   // 190: nebula.executor.v1.BatchFinding.risk:type_name -> nebula.executor.v1.RiskClass
-	335, // 191: nebula.executor.v1.BatchMemberFindings.findings:type_name -> nebula.executor.v1.BatchFinding
-	337, // 192: nebula.executor.v1.ProposeBatchRequest.members:type_name -> nebula.executor.v1.BatchMemberInput
-	331, // 193: nebula.executor.v1.ProposeBatchResponse.plan:type_name -> nebula.executor.v1.BatchPlan
-	0,   // 194: nebula.executor.v1.ProposeBatchResponse.risk:type_name -> nebula.executor.v1.RiskClass
-	1,   // 195: nebula.executor.v1.ProposeBatchResponse.approval_requirement:type_name -> nebula.executor.v1.ApprovalRequirement
-	2,   // 196: nebula.executor.v1.ProposeBatchResponse.state:type_name -> nebula.executor.v1.PermitState
-	2,   // 197: nebula.executor.v1.CommitBatchResponse.state:type_name -> nebula.executor.v1.PermitState
-	331, // 198: nebula.executor.v1.ReviewBatchResponse.plan:type_name -> nebula.executor.v1.BatchPlan
-	0,   // 199: nebula.executor.v1.ReviewBatchResponse.risk:type_name -> nebula.executor.v1.RiskClass
-	2,   // 200: nebula.executor.v1.ReviewBatchResponse.state:type_name -> nebula.executor.v1.PermitState
-	336, // 201: nebula.executor.v1.ReviewBatchResponse.member_findings:type_name -> nebula.executor.v1.BatchMemberFindings
-	2,   // 202: nebula.executor.v1.ApproveBatchCLIResponse.state:type_name -> nebula.executor.v1.PermitState
-	2,   // 203: nebula.executor.v1.GetBatchStatusResponse.state:type_name -> nebula.executor.v1.PermitState
-	0,   // 204: nebula.executor.v1.GetBatchStatusResponse.risk:type_name -> nebula.executor.v1.RiskClass
-	349, // 205: nebula.executor.v1.GetBatchCredentialVersionsResponse.versions:type_name -> nebula.executor.v1.BatchCredentialVersion
-	15,  // 206: nebula.executor.v1.RunBatchMemberResponse.outcome:type_name -> nebula.executor.v1.BatchMemberOutcome
-	18,  // 207: nebula.executor.v1.BuiltinDiffLine.op:type_name -> nebula.executor.v1.BuiltinDiffOp
-	0,   // 208: nebula.executor.v1.BuiltinScanFinding.risk:type_name -> nebula.executor.v1.RiskClass
-	16,  // 209: nebula.executor.v1.BuiltinActionReview.change:type_name -> nebula.executor.v1.BuiltinTrustChange
-	353, // 210: nebula.executor.v1.BuiltinActionReview.diff:type_name -> nebula.executor.v1.BuiltinDiffLine
-	354, // 211: nebula.executor.v1.BuiltinActionReview.findings:type_name -> nebula.executor.v1.BuiltinScanFinding
-	0,   // 212: nebula.executor.v1.BuiltinActionReview.scanner_floor:type_name -> nebula.executor.v1.RiskClass
-	16,  // 213: nebula.executor.v1.BuiltinModuleReview.change:type_name -> nebula.executor.v1.BuiltinTrustChange
-	355, // 214: nebula.executor.v1.BuiltinModuleReview.actions:type_name -> nebula.executor.v1.BuiltinActionReview
-	356, // 215: nebula.executor.v1.ReviewBuiltinTrustResponse.modules:type_name -> nebula.executor.v1.BuiltinModuleReview
-	16,  // 216: nebula.executor.v1.BuiltinTrustTuple.change:type_name -> nebula.executor.v1.BuiltinTrustChange
-	360, // 217: nebula.executor.v1.CommitBuiltinTrustResponse.tuples:type_name -> nebula.executor.v1.BuiltinTrustTuple
-	16,  // 218: nebula.executor.v1.BuiltinTrustEntry.change:type_name -> nebula.executor.v1.BuiltinTrustChange
-	17,  // 219: nebula.executor.v1.GetBuiltinTrustStatusResponse.state:type_name -> nebula.executor.v1.BuiltinTrustState
-	365, // 220: nebula.executor.v1.GetBuiltinTrustStatusResponse.modules:type_name -> nebula.executor.v1.BuiltinTrustEntry
-	367, // 221: nebula.executor.v1.ReviewRootRotationResponse.signed_by:type_name -> nebula.executor.v1.ReleaseRoot
-	367, // 222: nebula.executor.v1.ReviewRootRotationResponse.old_roots:type_name -> nebula.executor.v1.ReleaseRoot
-	367, // 223: nebula.executor.v1.ReviewRootRotationResponse.new_roots:type_name -> nebula.executor.v1.ReleaseRoot
-	367, // 224: nebula.executor.v1.ReviewRootRotationResponse.added:type_name -> nebula.executor.v1.ReleaseRoot
-	367, // 225: nebula.executor.v1.CommitRootRotationResponse.signed_by:type_name -> nebula.executor.v1.ReleaseRoot
-	367, // 226: nebula.executor.v1.CommitRootRotationResponse.roots:type_name -> nebula.executor.v1.ReleaseRoot
-	19,  // 227: nebula.executor.v1.AddPrivateRegistryRequest.auth_mode:type_name -> nebula.executor.v1.PrivateRegistryAuthMode
-	380, // 228: nebula.executor.v1.AddPrivateRegistryResponse.registry:type_name -> nebula.executor.v1.PrivateRegistryInfo
-	380, // 229: nebula.executor.v1.RotatePrivateRegistryCredentialResponse.registry:type_name -> nebula.executor.v1.PrivateRegistryInfo
-	380, // 230: nebula.executor.v1.ListPrivateRegistriesResponse.registries:type_name -> nebula.executor.v1.PrivateRegistryInfo
-	19,  // 231: nebula.executor.v1.PrivateRegistryInfo.auth_mode:type_name -> nebula.executor.v1.PrivateRegistryAuthMode
-	20,  // 232: nebula.executor.v1.ReadPrivateRegistryRequest.method:type_name -> nebula.executor.v1.PrivateRegistryReadMethod
-	384, // 233: nebula.executor.v1.PutContainerDefinitionRequest.env:type_name -> nebula.executor.v1.ContainerDefinitionEnv
-	390, // 234: nebula.executor.v1.PutContainerDefinitionResponse.definition:type_name -> nebula.executor.v1.ContainerDefinitionInfo
-	390, // 235: nebula.executor.v1.ListContainerDefinitionsResponse.definitions:type_name -> nebula.executor.v1.ContainerDefinitionInfo
-	393, // 236: nebula.executor.v1.ListContainerRecreationsResponse.recreations:type_name -> nebula.executor.v1.ContainerRecreationInfo
-	394, // 237: nebula.executor.v1.ContainerRecreationInfo.verdict:type_name -> nebula.executor.v1.ContainerRecreationVerdict
-	395, // 238: nebula.executor.v1.ContainerRecreationInfo.images:type_name -> nebula.executor.v1.ContainerRecreationImage
-	396, // 239: nebula.executor.v1.ContainerRecreationInfo.targets:type_name -> nebula.executor.v1.ContainerRecreationTarget
-	397, // 240: nebula.executor.v1.ContainerRecreationInfo.dependencies:type_name -> nebula.executor.v1.ContainerRecreationDependency
-	399, // 241: nebula.executor.v1.ContainerRecreationInfo.recovery_plan:type_name -> nebula.executor.v1.ContainerRecoveryPlanInfo
-	398, // 242: nebula.executor.v1.ContainerRecreationDependency.containers:type_name -> nebula.executor.v1.ContainerRecreationDependencyMember
-	399, // 243: nebula.executor.v1.SetContainerRecoveryPlanResponse.plan:type_name -> nebula.executor.v1.ContainerRecoveryPlanInfo
-	393, // 244: nebula.executor.v1.ResolveContainerRecreationResponse.recreation:type_name -> nebula.executor.v1.ContainerRecreationInfo
-	407, // 245: nebula.executor.v1.ProbeNetDeviceResponse.facts:type_name -> nebula.executor.v1.NetDeviceProbeFacts
-	406, // 246: nebula.executor.v1.RegisterNetDeviceResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
-	406, // 247: nebula.executor.v1.SetNetDeviceCredentialResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
-	406, // 248: nebula.executor.v1.RotateNetDeviceCredentialResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
-	406, // 249: nebula.executor.v1.SetNetDeviceLogCredentialResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
-	406, // 250: nebula.executor.v1.RotateNetDeviceLogCredentialResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
-	39,  // 251: nebula.executor.v1.ProposeNetDeviceRepinResponse.permit:type_name -> nebula.executor.v1.ProposeExecutionResponse
-	406, // 252: nebula.executor.v1.CommitNetDeviceRepinResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
-	406, // 253: nebula.executor.v1.BlockNetDeviceResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
-	406, // 254: nebula.executor.v1.UnblockNetDeviceResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
-	406, // 255: nebula.executor.v1.RemoveNetDeviceResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
-	406, // 256: nebula.executor.v1.ListNetDevicesResponse.devices:type_name -> nebula.executor.v1.NetDeviceInfo
-	21,  // 257: nebula.executor.v1.ReadNetDeviceRequest.read:type_name -> nebula.executor.v1.NetDeviceRead
-	434, // 258: nebula.executor.v1.ReadNetDeviceResponse.cbs_version:type_name -> nebula.executor.v1.NetDevCBSVersion
-	436, // 259: nebula.executor.v1.ReadNetDeviceResponse.cbs_vlans:type_name -> nebula.executor.v1.NetDevVLANs
-	438, // 260: nebula.executor.v1.ReadNetDeviceResponse.cbs_interfaces:type_name -> nebula.executor.v1.NetDevPorts
-	440, // 261: nebula.executor.v1.ReadNetDeviceResponse.cbs_mac_table:type_name -> nebula.executor.v1.NetDevMACTable
-	442, // 262: nebula.executor.v1.ReadNetDeviceResponse.cbs_lldp:type_name -> nebula.executor.v1.NetDevLLDPNeighbors
-	444, // 263: nebula.executor.v1.ReadNetDeviceResponse.panos_zones:type_name -> nebula.executor.v1.NetDevZones
-	448, // 264: nebula.executor.v1.ReadNetDeviceResponse.panos_objects:type_name -> nebula.executor.v1.NetDevObjects
-	450, // 265: nebula.executor.v1.ReadNetDeviceResponse.panos_security_rules:type_name -> nebula.executor.v1.NetDevSecurityRules
-	452, // 266: nebula.executor.v1.ReadNetDeviceResponse.panos_nat_rules:type_name -> nebula.executor.v1.NetDevNATRules
-	454, // 267: nebula.executor.v1.ReadNetDeviceResponse.panos_rule_hit_counts:type_name -> nebula.executor.v1.NetDevRuleHitCounts
-	458, // 268: nebula.executor.v1.ReadNetDeviceResponse.panos_log_traffic_hourly:type_name -> nebula.executor.v1.NetDevFWLogHour
-	458, // 269: nebula.executor.v1.ReadNetDeviceResponse.panos_log_threat_hourly:type_name -> nebula.executor.v1.NetDevFWLogHour
-	435, // 270: nebula.executor.v1.NetDevVLANs.vlans:type_name -> nebula.executor.v1.NetDevVLAN
-	22,  // 271: nebula.executor.v1.NetDevPort.admin_state:type_name -> nebula.executor.v1.NetDevLinkState
-	22,  // 272: nebula.executor.v1.NetDevPort.oper_state:type_name -> nebula.executor.v1.NetDevLinkState
-	23,  // 273: nebula.executor.v1.NetDevPort.mode:type_name -> nebula.executor.v1.NetDevPortMode
-	437, // 274: nebula.executor.v1.NetDevPorts.ports:type_name -> nebula.executor.v1.NetDevPort
-	24,  // 275: nebula.executor.v1.NetDevMACEntry.type:type_name -> nebula.executor.v1.NetDevMACType
-	439, // 276: nebula.executor.v1.NetDevMACTable.entries:type_name -> nebula.executor.v1.NetDevMACEntry
-	25,  // 277: nebula.executor.v1.NetDevLLDPNeighbor.capabilities:type_name -> nebula.executor.v1.NetDevLLDPCapability
-	441, // 278: nebula.executor.v1.NetDevLLDPNeighbors.neighbors:type_name -> nebula.executor.v1.NetDevLLDPNeighbor
-	26,  // 279: nebula.executor.v1.NetDevZone.type:type_name -> nebula.executor.v1.NetDevZoneType
-	443, // 280: nebula.executor.v1.NetDevZones.zones:type_name -> nebula.executor.v1.NetDevZone
-	27,  // 281: nebula.executor.v1.NetDevAddressObject.type:type_name -> nebula.executor.v1.NetDevAddressType
-	445, // 282: nebula.executor.v1.NetDevObjects.addresses:type_name -> nebula.executor.v1.NetDevAddressObject
-	447, // 283: nebula.executor.v1.NetDevObjects.address_groups:type_name -> nebula.executor.v1.NetDevGroup
-	446, // 284: nebula.executor.v1.NetDevObjects.services:type_name -> nebula.executor.v1.NetDevServiceObject
-	447, // 285: nebula.executor.v1.NetDevObjects.service_groups:type_name -> nebula.executor.v1.NetDevGroup
-	28,  // 286: nebula.executor.v1.NetDevSecurityRule.action:type_name -> nebula.executor.v1.NetDevRuleAction
-	449, // 287: nebula.executor.v1.NetDevSecurityRules.rules:type_name -> nebula.executor.v1.NetDevSecurityRule
-	451, // 288: nebula.executor.v1.NetDevNATRules.rules:type_name -> nebula.executor.v1.NetDevNATRule
-	453, // 289: nebula.executor.v1.NetDevRuleHitCounts.entries:type_name -> nebula.executor.v1.NetDevRuleHitCount
-	455, // 290: nebula.executor.v1.NetDevFWTrafficAggregate.rule_names:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
-	455, // 291: nebula.executor.v1.NetDevFWTrafficAggregate.applications:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
-	455, // 292: nebula.executor.v1.NetDevFWTrafficAggregate.src_zones:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
-	455, // 293: nebula.executor.v1.NetDevFWTrafficAggregate.dst_zones:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
-	455, // 294: nebula.executor.v1.NetDevFWThreatAggregate.rule_names:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
-	455, // 295: nebula.executor.v1.NetDevFWThreatAggregate.applications:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
-	455, // 296: nebula.executor.v1.NetDevFWThreatAggregate.src_zones:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
-	455, // 297: nebula.executor.v1.NetDevFWThreatAggregate.dst_zones:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
-	455, // 298: nebula.executor.v1.NetDevFWThreatAggregate.threat_names:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
-	29,  // 299: nebula.executor.v1.NetDevFWLogHour.reasons:type_name -> nebula.executor.v1.NetDevFWLogReason
-	456, // 300: nebula.executor.v1.NetDevFWLogHour.traffic:type_name -> nebula.executor.v1.NetDevFWTrafficAggregate
-	457, // 301: nebula.executor.v1.NetDevFWLogHour.threats:type_name -> nebula.executor.v1.NetDevFWThreatAggregate
-	460, // 302: nebula.executor.v1.IntegrityRun.deviations:type_name -> nebula.executor.v1.IntegrityDeviation
-	461, // 303: nebula.executor.v1.GetIntegrityStatusResponse.last_run:type_name -> nebula.executor.v1.IntegrityRun
-	462, // 304: nebula.executor.v1.GetIntegrityStatusResponse.findings:type_name -> nebula.executor.v1.IntegrityFinding
-	471, // 305: nebula.executor.v1.GetIntegrityStatusResponse.baseline_tamper_findings:type_name -> nebula.executor.v1.BaselineTamperFinding
-	462, // 306: nebula.executor.v1.AckIntegrityFindingResponse.finding:type_name -> nebula.executor.v1.IntegrityFinding
-	467, // 307: nebula.executor.v1.CompareBaselineListRequest.header:type_name -> nebula.executor.v1.CompareBaselineListHeader
-	468, // 308: nebula.executor.v1.CompareBaselineListRequest.entries:type_name -> nebula.executor.v1.BaselineListEntry
-	469, // 309: nebula.executor.v1.CompareBaselineListRequest.mounts:type_name -> nebula.executor.v1.BaselineListMount
-	30,  // 310: nebula.executor.v1.BaselineListEntry.type:type_name -> nebula.executor.v1.BaselineEntryType
-	31,  // 311: nebula.executor.v1.BaselineListEntry.hash_kind:type_name -> nebula.executor.v1.BaselineHashKind
-	32,  // 312: nebula.executor.v1.CompareBaselineListResponse.result:type_name -> nebula.executor.v1.BaselineDigestComparison
-	475, // 313: nebula.executor.v1.ProposeBaselineResponse.proposal:type_name -> nebula.executor.v1.BaselineProposal
-	33,  // 314: nebula.executor.v1.BaselineProposalEntry.change:type_name -> nebula.executor.v1.BaselineChange
-	468, // 315: nebula.executor.v1.BaselineProposalEntry.old_record:type_name -> nebula.executor.v1.BaselineListEntry
-	468, // 316: nebula.executor.v1.BaselineProposalEntry.new_record:type_name -> nebula.executor.v1.BaselineListEntry
-	474, // 317: nebula.executor.v1.BaselineProposal.entries:type_name -> nebula.executor.v1.BaselineProposalEntry
-	475, // 318: nebula.executor.v1.ListPendingBaselinesResponse.proposals:type_name -> nebula.executor.v1.BaselineProposal
-	36,  // 319: nebula.executor.v1.ExecutorService.GetStatus:input_type -> nebula.executor.v1.GetStatusRequest
-	38,  // 320: nebula.executor.v1.ExecutorService.ProposeExecution:input_type -> nebula.executor.v1.ProposeExecutionRequest
-	40,  // 321: nebula.executor.v1.ExecutorService.SubmitAssertion:input_type -> nebula.executor.v1.SubmitAssertionRequest
-	42,  // 322: nebula.executor.v1.ExecutorService.BeginPrivilegedSession:input_type -> nebula.executor.v1.BeginPrivilegedSessionRequest
-	44,  // 323: nebula.executor.v1.ExecutorService.CompletePrivilegedSession:input_type -> nebula.executor.v1.CompletePrivilegedSessionRequest
-	46,  // 324: nebula.executor.v1.ExecutorService.GetSessionState:input_type -> nebula.executor.v1.GetSessionStateRequest
-	48,  // 325: nebula.executor.v1.ExecutorService.AuthorizeRun:input_type -> nebula.executor.v1.AuthorizeRunRequest
-	177, // 326: nebula.executor.v1.ExecutorService.RunAttached:input_type -> nebula.executor.v1.RunAttachedRequest
-	179, // 327: nebula.executor.v1.ExecutorService.StartDurable:input_type -> nebula.executor.v1.StartDurableRequest
-	182, // 328: nebula.executor.v1.ExecutorService.GetRun:input_type -> nebula.executor.v1.GetRunRequest
-	50,  // 329: nebula.executor.v1.ExecutorService.Unlock:input_type -> nebula.executor.v1.UnlockRequest
-	52,  // 330: nebula.executor.v1.ExecutorService.Lock:input_type -> nebula.executor.v1.LockRequest
-	54,  // 331: nebula.executor.v1.ExecutorService.ListPending:input_type -> nebula.executor.v1.ListPendingRequest
-	73,  // 332: nebula.executor.v1.ExecutorService.ApproveCLI:input_type -> nebula.executor.v1.ApproveCLIRequest
-	75,  // 333: nebula.executor.v1.ExecutorService.GetPermitState:input_type -> nebula.executor.v1.GetPermitStateRequest
-	77,  // 334: nebula.executor.v1.ExecutorService.RejectPending:input_type -> nebula.executor.v1.RejectPendingRequest
-	79,  // 335: nebula.executor.v1.ExecutorService.TrustArtifact:input_type -> nebula.executor.v1.TrustArtifactRequest
-	81,  // 336: nebula.executor.v1.ExecutorService.UntrustArtifact:input_type -> nebula.executor.v1.UntrustArtifactRequest
-	83,  // 337: nebula.executor.v1.ExecutorService.ListTrustedArtifacts:input_type -> nebula.executor.v1.ListTrustedArtifactsRequest
-	86,  // 338: nebula.executor.v1.ExecutorService.SetHostCriticality:input_type -> nebula.executor.v1.SetHostCriticalityRequest
-	88,  // 339: nebula.executor.v1.ExecutorService.ListHostCriticality:input_type -> nebula.executor.v1.ListHostCriticalityRequest
-	91,  // 340: nebula.executor.v1.ExecutorService.CreateRegistrationCode:input_type -> nebula.executor.v1.CreateRegistrationCodeRequest
-	93,  // 341: nebula.executor.v1.ExecutorService.BeginRegistration:input_type -> nebula.executor.v1.BeginRegistrationRequest
-	95,  // 342: nebula.executor.v1.ExecutorService.FinishRegistration:input_type -> nebula.executor.v1.FinishRegistrationRequest
-	97,  // 343: nebula.executor.v1.ExecutorService.ListWebAuthnCredentials:input_type -> nebula.executor.v1.ListWebAuthnCredentialsRequest
-	100, // 344: nebula.executor.v1.ExecutorService.RemoveWebAuthnCredential:input_type -> nebula.executor.v1.RemoveWebAuthnCredentialRequest
-	148, // 345: nebula.executor.v1.ExecutorService.BeginLogin:input_type -> nebula.executor.v1.BeginLoginRequest
-	150, // 346: nebula.executor.v1.ExecutorService.FinishLogin:input_type -> nebula.executor.v1.FinishLoginRequest
-	152, // 347: nebula.executor.v1.ExecutorService.CheckCredential:input_type -> nebula.executor.v1.CheckCredentialRequest
-	154, // 348: nebula.executor.v1.ExecutorService.BeginTOTPSetup:input_type -> nebula.executor.v1.BeginTOTPSetupRequest
-	156, // 349: nebula.executor.v1.ExecutorService.ConfirmTOTPSetup:input_type -> nebula.executor.v1.ConfirmTOTPSetupRequest
-	158, // 350: nebula.executor.v1.ExecutorService.RemoveTOTP:input_type -> nebula.executor.v1.RemoveTOTPRequest
-	160, // 351: nebula.executor.v1.ExecutorService.GetTOTPStatus:input_type -> nebula.executor.v1.GetTOTPStatusRequest
-	162, // 352: nebula.executor.v1.ExecutorService.RecoveryLogin:input_type -> nebula.executor.v1.RecoveryLoginRequest
-	164, // 353: nebula.executor.v1.ExecutorService.FinishRecovery:input_type -> nebula.executor.v1.FinishRecoveryRequest
-	102, // 354: nebula.executor.v1.ExecutorService.ProbeHostKey:input_type -> nebula.executor.v1.ProbeHostKeyRequest
-	104, // 355: nebula.executor.v1.ExecutorService.PinHostKey:input_type -> nebula.executor.v1.PinHostKeyRequest
-	107, // 356: nebula.executor.v1.ExecutorService.UnpinHostKey:input_type -> nebula.executor.v1.UnpinHostKeyRequest
-	109, // 357: nebula.executor.v1.ExecutorService.ListHostKeys:input_type -> nebula.executor.v1.ListHostKeysRequest
-	111, // 358: nebula.executor.v1.ExecutorService.ProposeRepin:input_type -> nebula.executor.v1.ProposeRepinRequest
-	113, // 359: nebula.executor.v1.ExecutorService.CommitRepin:input_type -> nebula.executor.v1.CommitRepinRequest
-	116, // 360: nebula.executor.v1.ExecutorService.ProposeEnroll:input_type -> nebula.executor.v1.ProposeEnrollRequest
-	118, // 361: nebula.executor.v1.ExecutorService.CommitEnroll:input_type -> nebula.executor.v1.CommitEnrollRequest
-	121, // 362: nebula.executor.v1.ExecutorService.CreateEnrollOffer:input_type -> nebula.executor.v1.CreateEnrollOfferRequest
-	124, // 363: nebula.executor.v1.ExecutorService.FetchEnrollScript:input_type -> nebula.executor.v1.FetchEnrollScriptRequest
-	125, // 364: nebula.executor.v1.ExecutorService.ShowEnrollScript:input_type -> nebula.executor.v1.ShowEnrollScriptRequest
-	126, // 365: nebula.executor.v1.ExecutorService.DownloadEnrollScript:input_type -> nebula.executor.v1.DownloadEnrollScriptRequest
-	130, // 366: nebula.executor.v1.ExecutorService.RevokeEnrollOffer:input_type -> nebula.executor.v1.RevokeEnrollOfferRequest
-	132, // 367: nebula.executor.v1.ExecutorService.ListEnrollOffers:input_type -> nebula.executor.v1.ListEnrollOffersRequest
-	135, // 368: nebula.executor.v1.ExecutorService.SubmitPairingCode:input_type -> nebula.executor.v1.SubmitPairingCodeRequest
-	138, // 369: nebula.executor.v1.ExecutorService.CommitPairedEnroll:input_type -> nebula.executor.v1.CommitPairedEnrollRequest
-	141, // 370: nebula.executor.v1.ExecutorService.ProposeGuestJoin:input_type -> nebula.executor.v1.ProposeGuestJoinRequest
-	143, // 371: nebula.executor.v1.ExecutorService.CommitGuestJoin:input_type -> nebula.executor.v1.CommitGuestJoinRequest
-	166, // 372: nebula.executor.v1.ExecutorService.GetSSHPublicKey:input_type -> nebula.executor.v1.GetSSHPublicKeyRequest
-	145, // 373: nebula.executor.v1.ExecutorService.TestConnection:input_type -> nebula.executor.v1.TestConnectionRequest
-	168, // 374: nebula.executor.v1.ExecutorService.InitVault:input_type -> nebula.executor.v1.InitVaultRequest
-	170, // 375: nebula.executor.v1.ExecutorService.SetSecret:input_type -> nebula.executor.v1.SetSecretRequest
-	172, // 376: nebula.executor.v1.ExecutorService.ListSecrets:input_type -> nebula.executor.v1.ListSecretsRequest
-	175, // 377: nebula.executor.v1.ExecutorService.DeleteSecret:input_type -> nebula.executor.v1.DeleteSecretRequest
-	62,  // 378: nebula.executor.v1.ExecutorService.BeginGate:input_type -> nebula.executor.v1.BeginGateRequest
-	64,  // 379: nebula.executor.v1.ExecutorService.CommitGate:input_type -> nebula.executor.v1.CommitGateRequest
-	66,  // 380: nebula.executor.v1.ExecutorService.AbortRollout:input_type -> nebula.executor.v1.AbortRolloutRequest
-	68,  // 381: nebula.executor.v1.ExecutorService.GetRollout:input_type -> nebula.executor.v1.GetRolloutRequest
-	70,  // 382: nebula.executor.v1.ExecutorService.ApproveGateCLI:input_type -> nebula.executor.v1.ApproveGateCLIRequest
-	200, // 383: nebula.executor.v1.ExecutorService.BeginTrustArtifact:input_type -> nebula.executor.v1.BeginTrustArtifactRequest
-	202, // 384: nebula.executor.v1.ExecutorService.CommitTrustArtifact:input_type -> nebula.executor.v1.CommitTrustArtifactRequest
-	204, // 385: nebula.executor.v1.ExecutorService.GetArtifactTrust:input_type -> nebula.executor.v1.GetArtifactTrustRequest
-	206, // 386: nebula.executor.v1.ExecutorService.RegisterModule:input_type -> nebula.executor.v1.RegisterModuleRequest
-	209, // 387: nebula.executor.v1.ExecutorService.AddSigner:input_type -> nebula.executor.v1.AddSignerRequest
-	211, // 388: nebula.executor.v1.ExecutorService.RemoveSigner:input_type -> nebula.executor.v1.RemoveSignerRequest
-	213, // 389: nebula.executor.v1.ExecutorService.ConfirmModuleSigner:input_type -> nebula.executor.v1.ConfirmModuleSignerRequest
-	215, // 390: nebula.executor.v1.ExecutorService.ListSigners:input_type -> nebula.executor.v1.ListSignersRequest
-	184, // 391: nebula.executor.v1.ExecutorService.ProposeScheduleGrant:input_type -> nebula.executor.v1.ProposeScheduleGrantRequest
-	186, // 392: nebula.executor.v1.ExecutorService.CommitScheduleGrant:input_type -> nebula.executor.v1.CommitScheduleGrantRequest
-	189, // 393: nebula.executor.v1.ExecutorService.ListPendingScheduleGrants:input_type -> nebula.executor.v1.ListPendingScheduleGrantsRequest
-	192, // 394: nebula.executor.v1.ExecutorService.ApproveScheduleGrantCLI:input_type -> nebula.executor.v1.ApproveScheduleGrantCLIRequest
-	194, // 395: nebula.executor.v1.ExecutorService.ListScheduleGrants:input_type -> nebula.executor.v1.ListScheduleGrantsRequest
-	196, // 396: nebula.executor.v1.ExecutorService.RevokeScheduleGrant:input_type -> nebula.executor.v1.RevokeScheduleGrantRequest
-	198, // 397: nebula.executor.v1.ExecutorService.RunScheduled:input_type -> nebula.executor.v1.RunScheduledRequest
-	315, // 398: nebula.executor.v1.ExecutorService.ProposeReadGrant:input_type -> nebula.executor.v1.ProposeReadGrantRequest
-	317, // 399: nebula.executor.v1.ExecutorService.CommitReadGrant:input_type -> nebula.executor.v1.CommitReadGrantRequest
-	320, // 400: nebula.executor.v1.ExecutorService.ListPendingReadGrants:input_type -> nebula.executor.v1.ListPendingReadGrantsRequest
-	323, // 401: nebula.executor.v1.ExecutorService.ApproveReadGrantCLI:input_type -> nebula.executor.v1.ApproveReadGrantCLIRequest
-	325, // 402: nebula.executor.v1.ExecutorService.ListReadGrants:input_type -> nebula.executor.v1.ListReadGrantsRequest
-	327, // 403: nebula.executor.v1.ExecutorService.RevokeReadGrant:input_type -> nebula.executor.v1.RevokeReadGrantRequest
-	329, // 404: nebula.executor.v1.ExecutorService.RunReadGrant:input_type -> nebula.executor.v1.RunReadGrantRequest
-	338, // 405: nebula.executor.v1.ExecutorService.ProposeBatch:input_type -> nebula.executor.v1.ProposeBatchRequest
-	340, // 406: nebula.executor.v1.ExecutorService.CommitBatch:input_type -> nebula.executor.v1.CommitBatchRequest
-	342, // 407: nebula.executor.v1.ExecutorService.ReviewBatch:input_type -> nebula.executor.v1.ReviewBatchRequest
-	344, // 408: nebula.executor.v1.ExecutorService.ApproveBatchCLI:input_type -> nebula.executor.v1.ApproveBatchCLIRequest
-	346, // 409: nebula.executor.v1.ExecutorService.GetBatchStatus:input_type -> nebula.executor.v1.GetBatchStatusRequest
-	348, // 410: nebula.executor.v1.ExecutorService.GetBatchCredentialVersions:input_type -> nebula.executor.v1.GetBatchCredentialVersionsRequest
-	351, // 411: nebula.executor.v1.ExecutorService.RunBatchMember:input_type -> nebula.executor.v1.RunBatchMemberRequest
-	357, // 412: nebula.executor.v1.ExecutorService.ReviewBuiltinTrust:input_type -> nebula.executor.v1.ReviewBuiltinTrustRequest
-	359, // 413: nebula.executor.v1.ExecutorService.CommitBuiltinTrust:input_type -> nebula.executor.v1.CommitBuiltinTrustRequest
-	361, // 414: nebula.executor.v1.ExecutorService.UnpinBuiltinVersion:input_type -> nebula.executor.v1.UnpinBuiltinVersionRequest
-	364, // 415: nebula.executor.v1.ExecutorService.GetBuiltinTrustStatus:input_type -> nebula.executor.v1.GetBuiltinTrustStatusRequest
-	368, // 416: nebula.executor.v1.ExecutorService.ReviewRootRotation:input_type -> nebula.executor.v1.ReviewRootRotationRequest
-	370, // 417: nebula.executor.v1.ExecutorService.CommitRootRotation:input_type -> nebula.executor.v1.CommitRootRotationRequest
-	219, // 418: nebula.executor.v1.ExecutorService.ListEvents:input_type -> nebula.executor.v1.ListEventsRequest
-	223, // 419: nebula.executor.v1.ExecutorService.BackupExecutor:input_type -> nebula.executor.v1.BackupExecutorRequest
-	261, // 420: nebula.executor.v1.ExecutorService.ProbePVERemote:input_type -> nebula.executor.v1.ProbePVERemoteRequest
-	267, // 421: nebula.executor.v1.ExecutorService.AddPVERemote:input_type -> nebula.executor.v1.AddPVERemoteRequest
-	268, // 422: nebula.executor.v1.ExecutorService.RotatePVEToken:input_type -> nebula.executor.v1.RotatePVETokenRequest
-	269, // 423: nebula.executor.v1.ExecutorService.RemovePVERemote:input_type -> nebula.executor.v1.RemovePVERemoteRequest
-	270, // 424: nebula.executor.v1.ExecutorService.ListPVEAdminRemotes:input_type -> nebula.executor.v1.ListPVEAdminRemotesRequest
-	271, // 425: nebula.executor.v1.ExecutorService.SetPVERemoteSite:input_type -> nebula.executor.v1.SetPVERemoteSiteRequest
-	274, // 426: nebula.executor.v1.ExecutorService.ProposePVERepin:input_type -> nebula.executor.v1.ProposePVERepinRequest
-	275, // 427: nebula.executor.v1.ExecutorService.CommitPVERepin:input_type -> nebula.executor.v1.CommitPVERepinRequest
-	282, // 428: nebula.executor.v1.ExecutorService.ProposePVEGuestPower:input_type -> nebula.executor.v1.ProposePVEGuestPowerRequest
-	284, // 429: nebula.executor.v1.ExecutorService.CommitPVEGuestPower:input_type -> nebula.executor.v1.CommitPVEGuestPowerRequest
-	289, // 430: nebula.executor.v1.ExecutorService.ProposePVEGuestSnapshot:input_type -> nebula.executor.v1.ProposePVEGuestSnapshotRequest
-	291, // 431: nebula.executor.v1.ExecutorService.CommitPVEGuestSnapshot:input_type -> nebula.executor.v1.CommitPVEGuestSnapshotRequest
-	297, // 432: nebula.executor.v1.ExecutorService.ProposePVEGuestProvision:input_type -> nebula.executor.v1.ProposePVEGuestProvisionRequest
-	299, // 433: nebula.executor.v1.ExecutorService.CommitPVEGuestProvision:input_type -> nebula.executor.v1.CommitPVEGuestProvisionRequest
-	302, // 434: nebula.executor.v1.ExecutorService.ProposePVEImagePrepare:input_type -> nebula.executor.v1.ProposePVEImagePrepareRequest
-	304, // 435: nebula.executor.v1.ExecutorService.CommitPVEImagePrepare:input_type -> nebula.executor.v1.CommitPVEImagePrepareRequest
-	309, // 436: nebula.executor.v1.ExecutorService.ListPVEImages:input_type -> nebula.executor.v1.ListPVEImagesRequest
-	311, // 437: nebula.executor.v1.ExecutorService.AddPVELocalImage:input_type -> nebula.executor.v1.AddPVELocalImageRequest
-	313, // 438: nebula.executor.v1.ExecutorService.RemovePVELocalImage:input_type -> nebula.executor.v1.RemovePVELocalImageRequest
-	228, // 439: nebula.executor.v1.ExecutorService.ListPVERemotes:input_type -> nebula.executor.v1.ListPVERemotesRequest
-	233, // 440: nebula.executor.v1.ExecutorService.ReadPVE:input_type -> nebula.executor.v1.ReadPVERequest
-	372, // 441: nebula.executor.v1.ExecutorService.AddPrivateRegistry:input_type -> nebula.executor.v1.AddPrivateRegistryRequest
-	374, // 442: nebula.executor.v1.ExecutorService.RotatePrivateRegistryCredential:input_type -> nebula.executor.v1.RotatePrivateRegistryCredentialRequest
-	376, // 443: nebula.executor.v1.ExecutorService.RemovePrivateRegistry:input_type -> nebula.executor.v1.RemovePrivateRegistryRequest
-	378, // 444: nebula.executor.v1.ExecutorService.ListPrivateRegistries:input_type -> nebula.executor.v1.ListPrivateRegistriesRequest
-	381, // 445: nebula.executor.v1.ExecutorService.ReadPrivateRegistry:input_type -> nebula.executor.v1.ReadPrivateRegistryRequest
-	383, // 446: nebula.executor.v1.ExecutorService.PutContainerDefinition:input_type -> nebula.executor.v1.PutContainerDefinitionRequest
-	386, // 447: nebula.executor.v1.ExecutorService.RemoveContainerDefinition:input_type -> nebula.executor.v1.RemoveContainerDefinitionRequest
-	388, // 448: nebula.executor.v1.ExecutorService.ListContainerDefinitions:input_type -> nebula.executor.v1.ListContainerDefinitionsRequest
-	391, // 449: nebula.executor.v1.ExecutorService.ListContainerRecreations:input_type -> nebula.executor.v1.ListContainerRecreationsRequest
-	400, // 450: nebula.executor.v1.ExecutorService.SetContainerRecoveryPlan:input_type -> nebula.executor.v1.SetContainerRecoveryPlanRequest
-	402, // 451: nebula.executor.v1.ExecutorService.ClearContainerRecoveryPlan:input_type -> nebula.executor.v1.ClearContainerRecoveryPlanRequest
-	404, // 452: nebula.executor.v1.ExecutorService.ResolveContainerRecreation:input_type -> nebula.executor.v1.ResolveContainerRecreationRequest
-	408, // 453: nebula.executor.v1.ExecutorService.ProbeNetDevice:input_type -> nebula.executor.v1.ProbeNetDeviceRequest
-	410, // 454: nebula.executor.v1.ExecutorService.RegisterNetDevice:input_type -> nebula.executor.v1.RegisterNetDeviceRequest
-	412, // 455: nebula.executor.v1.ExecutorService.SetNetDeviceCredential:input_type -> nebula.executor.v1.SetNetDeviceCredentialRequest
-	414, // 456: nebula.executor.v1.ExecutorService.RotateNetDeviceCredential:input_type -> nebula.executor.v1.RotateNetDeviceCredentialRequest
-	416, // 457: nebula.executor.v1.ExecutorService.SetNetDeviceLogCredential:input_type -> nebula.executor.v1.SetNetDeviceLogCredentialRequest
-	418, // 458: nebula.executor.v1.ExecutorService.RotateNetDeviceLogCredential:input_type -> nebula.executor.v1.RotateNetDeviceLogCredentialRequest
-	420, // 459: nebula.executor.v1.ExecutorService.ProposeNetDeviceRepin:input_type -> nebula.executor.v1.ProposeNetDeviceRepinRequest
-	422, // 460: nebula.executor.v1.ExecutorService.CommitNetDeviceRepin:input_type -> nebula.executor.v1.CommitNetDeviceRepinRequest
-	424, // 461: nebula.executor.v1.ExecutorService.BlockNetDevice:input_type -> nebula.executor.v1.BlockNetDeviceRequest
-	426, // 462: nebula.executor.v1.ExecutorService.UnblockNetDevice:input_type -> nebula.executor.v1.UnblockNetDeviceRequest
-	428, // 463: nebula.executor.v1.ExecutorService.RemoveNetDevice:input_type -> nebula.executor.v1.RemoveNetDeviceRequest
-	430, // 464: nebula.executor.v1.ExecutorService.ListNetDevices:input_type -> nebula.executor.v1.ListNetDevicesRequest
-	432, // 465: nebula.executor.v1.ExecutorService.ReadNetDevice:input_type -> nebula.executor.v1.ReadNetDeviceRequest
-	459, // 466: nebula.executor.v1.ExecutorService.GetIntegrityStatus:input_type -> nebula.executor.v1.GetIntegrityStatusRequest
-	464, // 467: nebula.executor.v1.ExecutorService.AckIntegrityFinding:input_type -> nebula.executor.v1.AckIntegrityFindingRequest
-	466, // 468: nebula.executor.v1.ExecutorService.CompareBaselineList:input_type -> nebula.executor.v1.CompareBaselineListRequest
-	472, // 469: nebula.executor.v1.ExecutorService.ProposeBaseline:input_type -> nebula.executor.v1.ProposeBaselineRequest
-	476, // 470: nebula.executor.v1.ExecutorService.ListPendingBaselines:input_type -> nebula.executor.v1.ListPendingBaselinesRequest
-	478, // 471: nebula.executor.v1.ExecutorService.CommitBaselineProposal:input_type -> nebula.executor.v1.CommitBaselineProposalRequest
-	480, // 472: nebula.executor.v1.ExecutorService.ApproveBaselineCLI:input_type -> nebula.executor.v1.ApproveBaselineCLIRequest
-	482, // 473: nebula.executor.v1.ExecutorService.GetApprovedBaselineDigest:input_type -> nebula.executor.v1.GetApprovedBaselineDigestRequest
-	37,  // 474: nebula.executor.v1.ExecutorService.GetStatus:output_type -> nebula.executor.v1.GetStatusResponse
-	39,  // 475: nebula.executor.v1.ExecutorService.ProposeExecution:output_type -> nebula.executor.v1.ProposeExecutionResponse
-	41,  // 476: nebula.executor.v1.ExecutorService.SubmitAssertion:output_type -> nebula.executor.v1.SubmitAssertionResponse
-	43,  // 477: nebula.executor.v1.ExecutorService.BeginPrivilegedSession:output_type -> nebula.executor.v1.BeginPrivilegedSessionResponse
-	45,  // 478: nebula.executor.v1.ExecutorService.CompletePrivilegedSession:output_type -> nebula.executor.v1.CompletePrivilegedSessionResponse
-	47,  // 479: nebula.executor.v1.ExecutorService.GetSessionState:output_type -> nebula.executor.v1.GetSessionStateResponse
-	49,  // 480: nebula.executor.v1.ExecutorService.AuthorizeRun:output_type -> nebula.executor.v1.AuthorizeRunResponse
-	178, // 481: nebula.executor.v1.ExecutorService.RunAttached:output_type -> nebula.executor.v1.RunAttachedResponse
-	180, // 482: nebula.executor.v1.ExecutorService.StartDurable:output_type -> nebula.executor.v1.StartDurableResponse
-	181, // 483: nebula.executor.v1.ExecutorService.GetRun:output_type -> nebula.executor.v1.GetRunResponse
-	51,  // 484: nebula.executor.v1.ExecutorService.Unlock:output_type -> nebula.executor.v1.UnlockResponse
-	53,  // 485: nebula.executor.v1.ExecutorService.Lock:output_type -> nebula.executor.v1.LockResponse
-	72,  // 486: nebula.executor.v1.ExecutorService.ListPending:output_type -> nebula.executor.v1.ListPendingResponse
-	74,  // 487: nebula.executor.v1.ExecutorService.ApproveCLI:output_type -> nebula.executor.v1.ApproveCLIResponse
-	76,  // 488: nebula.executor.v1.ExecutorService.GetPermitState:output_type -> nebula.executor.v1.GetPermitStateResponse
-	78,  // 489: nebula.executor.v1.ExecutorService.RejectPending:output_type -> nebula.executor.v1.RejectPendingResponse
-	80,  // 490: nebula.executor.v1.ExecutorService.TrustArtifact:output_type -> nebula.executor.v1.TrustArtifactResponse
-	82,  // 491: nebula.executor.v1.ExecutorService.UntrustArtifact:output_type -> nebula.executor.v1.UntrustArtifactResponse
-	85,  // 492: nebula.executor.v1.ExecutorService.ListTrustedArtifacts:output_type -> nebula.executor.v1.ListTrustedArtifactsResponse
-	87,  // 493: nebula.executor.v1.ExecutorService.SetHostCriticality:output_type -> nebula.executor.v1.SetHostCriticalityResponse
-	90,  // 494: nebula.executor.v1.ExecutorService.ListHostCriticality:output_type -> nebula.executor.v1.ListHostCriticalityResponse
-	92,  // 495: nebula.executor.v1.ExecutorService.CreateRegistrationCode:output_type -> nebula.executor.v1.CreateRegistrationCodeResponse
-	94,  // 496: nebula.executor.v1.ExecutorService.BeginRegistration:output_type -> nebula.executor.v1.BeginRegistrationResponse
-	96,  // 497: nebula.executor.v1.ExecutorService.FinishRegistration:output_type -> nebula.executor.v1.FinishRegistrationResponse
-	99,  // 498: nebula.executor.v1.ExecutorService.ListWebAuthnCredentials:output_type -> nebula.executor.v1.ListWebAuthnCredentialsResponse
-	101, // 499: nebula.executor.v1.ExecutorService.RemoveWebAuthnCredential:output_type -> nebula.executor.v1.RemoveWebAuthnCredentialResponse
-	149, // 500: nebula.executor.v1.ExecutorService.BeginLogin:output_type -> nebula.executor.v1.BeginLoginResponse
-	151, // 501: nebula.executor.v1.ExecutorService.FinishLogin:output_type -> nebula.executor.v1.FinishLoginResponse
-	153, // 502: nebula.executor.v1.ExecutorService.CheckCredential:output_type -> nebula.executor.v1.CheckCredentialResponse
-	155, // 503: nebula.executor.v1.ExecutorService.BeginTOTPSetup:output_type -> nebula.executor.v1.BeginTOTPSetupResponse
-	157, // 504: nebula.executor.v1.ExecutorService.ConfirmTOTPSetup:output_type -> nebula.executor.v1.ConfirmTOTPSetupResponse
-	159, // 505: nebula.executor.v1.ExecutorService.RemoveTOTP:output_type -> nebula.executor.v1.RemoveTOTPResponse
-	161, // 506: nebula.executor.v1.ExecutorService.GetTOTPStatus:output_type -> nebula.executor.v1.GetTOTPStatusResponse
-	163, // 507: nebula.executor.v1.ExecutorService.RecoveryLogin:output_type -> nebula.executor.v1.RecoveryLoginResponse
-	165, // 508: nebula.executor.v1.ExecutorService.FinishRecovery:output_type -> nebula.executor.v1.FinishRecoveryResponse
-	103, // 509: nebula.executor.v1.ExecutorService.ProbeHostKey:output_type -> nebula.executor.v1.ProbeHostKeyResponse
-	106, // 510: nebula.executor.v1.ExecutorService.PinHostKey:output_type -> nebula.executor.v1.PinHostKeyResponse
-	108, // 511: nebula.executor.v1.ExecutorService.UnpinHostKey:output_type -> nebula.executor.v1.UnpinHostKeyResponse
-	110, // 512: nebula.executor.v1.ExecutorService.ListHostKeys:output_type -> nebula.executor.v1.ListHostKeysResponse
-	112, // 513: nebula.executor.v1.ExecutorService.ProposeRepin:output_type -> nebula.executor.v1.ProposeRepinResponse
-	114, // 514: nebula.executor.v1.ExecutorService.CommitRepin:output_type -> nebula.executor.v1.CommitRepinResponse
-	117, // 515: nebula.executor.v1.ExecutorService.ProposeEnroll:output_type -> nebula.executor.v1.ProposeEnrollResponse
-	120, // 516: nebula.executor.v1.ExecutorService.CommitEnroll:output_type -> nebula.executor.v1.CommitEnrollResponse
-	123, // 517: nebula.executor.v1.ExecutorService.CreateEnrollOffer:output_type -> nebula.executor.v1.CreateEnrollOfferResponse
-	127, // 518: nebula.executor.v1.ExecutorService.FetchEnrollScript:output_type -> nebula.executor.v1.FetchEnrollScriptResponse
-	128, // 519: nebula.executor.v1.ExecutorService.ShowEnrollScript:output_type -> nebula.executor.v1.ShowEnrollScriptResponse
-	129, // 520: nebula.executor.v1.ExecutorService.DownloadEnrollScript:output_type -> nebula.executor.v1.DownloadEnrollScriptResponse
-	131, // 521: nebula.executor.v1.ExecutorService.RevokeEnrollOffer:output_type -> nebula.executor.v1.RevokeEnrollOfferResponse
-	134, // 522: nebula.executor.v1.ExecutorService.ListEnrollOffers:output_type -> nebula.executor.v1.ListEnrollOffersResponse
-	137, // 523: nebula.executor.v1.ExecutorService.SubmitPairingCode:output_type -> nebula.executor.v1.SubmitPairingCodeResponse
-	139, // 524: nebula.executor.v1.ExecutorService.CommitPairedEnroll:output_type -> nebula.executor.v1.CommitPairedEnrollResponse
-	142, // 525: nebula.executor.v1.ExecutorService.ProposeGuestJoin:output_type -> nebula.executor.v1.ProposeGuestJoinResponse
-	144, // 526: nebula.executor.v1.ExecutorService.CommitGuestJoin:output_type -> nebula.executor.v1.CommitGuestJoinResponse
-	167, // 527: nebula.executor.v1.ExecutorService.GetSSHPublicKey:output_type -> nebula.executor.v1.GetSSHPublicKeyResponse
-	147, // 528: nebula.executor.v1.ExecutorService.TestConnection:output_type -> nebula.executor.v1.TestConnectionResponse
-	169, // 529: nebula.executor.v1.ExecutorService.InitVault:output_type -> nebula.executor.v1.InitVaultResponse
-	171, // 530: nebula.executor.v1.ExecutorService.SetSecret:output_type -> nebula.executor.v1.SetSecretResponse
-	174, // 531: nebula.executor.v1.ExecutorService.ListSecrets:output_type -> nebula.executor.v1.ListSecretsResponse
-	176, // 532: nebula.executor.v1.ExecutorService.DeleteSecret:output_type -> nebula.executor.v1.DeleteSecretResponse
-	63,  // 533: nebula.executor.v1.ExecutorService.BeginGate:output_type -> nebula.executor.v1.BeginGateResponse
-	65,  // 534: nebula.executor.v1.ExecutorService.CommitGate:output_type -> nebula.executor.v1.CommitGateResponse
-	67,  // 535: nebula.executor.v1.ExecutorService.AbortRollout:output_type -> nebula.executor.v1.AbortRolloutResponse
-	69,  // 536: nebula.executor.v1.ExecutorService.GetRollout:output_type -> nebula.executor.v1.GetRolloutResponse
-	71,  // 537: nebula.executor.v1.ExecutorService.ApproveGateCLI:output_type -> nebula.executor.v1.ApproveGateCLIResponse
-	201, // 538: nebula.executor.v1.ExecutorService.BeginTrustArtifact:output_type -> nebula.executor.v1.BeginTrustArtifactResponse
-	203, // 539: nebula.executor.v1.ExecutorService.CommitTrustArtifact:output_type -> nebula.executor.v1.CommitTrustArtifactResponse
-	205, // 540: nebula.executor.v1.ExecutorService.GetArtifactTrust:output_type -> nebula.executor.v1.GetArtifactTrustResponse
-	208, // 541: nebula.executor.v1.ExecutorService.RegisterModule:output_type -> nebula.executor.v1.RegisterModuleResponse
-	210, // 542: nebula.executor.v1.ExecutorService.AddSigner:output_type -> nebula.executor.v1.AddSignerResponse
-	212, // 543: nebula.executor.v1.ExecutorService.RemoveSigner:output_type -> nebula.executor.v1.RemoveSignerResponse
-	214, // 544: nebula.executor.v1.ExecutorService.ConfirmModuleSigner:output_type -> nebula.executor.v1.ConfirmModuleSignerResponse
-	218, // 545: nebula.executor.v1.ExecutorService.ListSigners:output_type -> nebula.executor.v1.ListSignersResponse
-	185, // 546: nebula.executor.v1.ExecutorService.ProposeScheduleGrant:output_type -> nebula.executor.v1.ProposeScheduleGrantResponse
-	188, // 547: nebula.executor.v1.ExecutorService.CommitScheduleGrant:output_type -> nebula.executor.v1.CommitScheduleGrantResponse
-	191, // 548: nebula.executor.v1.ExecutorService.ListPendingScheduleGrants:output_type -> nebula.executor.v1.ListPendingScheduleGrantsResponse
-	193, // 549: nebula.executor.v1.ExecutorService.ApproveScheduleGrantCLI:output_type -> nebula.executor.v1.ApproveScheduleGrantCLIResponse
-	195, // 550: nebula.executor.v1.ExecutorService.ListScheduleGrants:output_type -> nebula.executor.v1.ListScheduleGrantsResponse
-	197, // 551: nebula.executor.v1.ExecutorService.RevokeScheduleGrant:output_type -> nebula.executor.v1.RevokeScheduleGrantResponse
-	199, // 552: nebula.executor.v1.ExecutorService.RunScheduled:output_type -> nebula.executor.v1.RunScheduledResponse
-	316, // 553: nebula.executor.v1.ExecutorService.ProposeReadGrant:output_type -> nebula.executor.v1.ProposeReadGrantResponse
-	319, // 554: nebula.executor.v1.ExecutorService.CommitReadGrant:output_type -> nebula.executor.v1.CommitReadGrantResponse
-	322, // 555: nebula.executor.v1.ExecutorService.ListPendingReadGrants:output_type -> nebula.executor.v1.ListPendingReadGrantsResponse
-	324, // 556: nebula.executor.v1.ExecutorService.ApproveReadGrantCLI:output_type -> nebula.executor.v1.ApproveReadGrantCLIResponse
-	326, // 557: nebula.executor.v1.ExecutorService.ListReadGrants:output_type -> nebula.executor.v1.ListReadGrantsResponse
-	328, // 558: nebula.executor.v1.ExecutorService.RevokeReadGrant:output_type -> nebula.executor.v1.RevokeReadGrantResponse
-	330, // 559: nebula.executor.v1.ExecutorService.RunReadGrant:output_type -> nebula.executor.v1.RunReadGrantResponse
-	339, // 560: nebula.executor.v1.ExecutorService.ProposeBatch:output_type -> nebula.executor.v1.ProposeBatchResponse
-	341, // 561: nebula.executor.v1.ExecutorService.CommitBatch:output_type -> nebula.executor.v1.CommitBatchResponse
-	343, // 562: nebula.executor.v1.ExecutorService.ReviewBatch:output_type -> nebula.executor.v1.ReviewBatchResponse
-	345, // 563: nebula.executor.v1.ExecutorService.ApproveBatchCLI:output_type -> nebula.executor.v1.ApproveBatchCLIResponse
-	347, // 564: nebula.executor.v1.ExecutorService.GetBatchStatus:output_type -> nebula.executor.v1.GetBatchStatusResponse
-	350, // 565: nebula.executor.v1.ExecutorService.GetBatchCredentialVersions:output_type -> nebula.executor.v1.GetBatchCredentialVersionsResponse
-	352, // 566: nebula.executor.v1.ExecutorService.RunBatchMember:output_type -> nebula.executor.v1.RunBatchMemberResponse
-	358, // 567: nebula.executor.v1.ExecutorService.ReviewBuiltinTrust:output_type -> nebula.executor.v1.ReviewBuiltinTrustResponse
-	363, // 568: nebula.executor.v1.ExecutorService.CommitBuiltinTrust:output_type -> nebula.executor.v1.CommitBuiltinTrustResponse
-	362, // 569: nebula.executor.v1.ExecutorService.UnpinBuiltinVersion:output_type -> nebula.executor.v1.UnpinBuiltinVersionResponse
-	366, // 570: nebula.executor.v1.ExecutorService.GetBuiltinTrustStatus:output_type -> nebula.executor.v1.GetBuiltinTrustStatusResponse
-	369, // 571: nebula.executor.v1.ExecutorService.ReviewRootRotation:output_type -> nebula.executor.v1.ReviewRootRotationResponse
-	371, // 572: nebula.executor.v1.ExecutorService.CommitRootRotation:output_type -> nebula.executor.v1.CommitRootRotationResponse
-	221, // 573: nebula.executor.v1.ExecutorService.ListEvents:output_type -> nebula.executor.v1.ListEventsResponse
-	225, // 574: nebula.executor.v1.ExecutorService.BackupExecutor:output_type -> nebula.executor.v1.BackupExecutorResponse
-	263, // 575: nebula.executor.v1.ExecutorService.ProbePVERemote:output_type -> nebula.executor.v1.ProbePVERemoteResponse
-	276, // 576: nebula.executor.v1.ExecutorService.AddPVERemote:output_type -> nebula.executor.v1.AddPVERemoteResponse
-	277, // 577: nebula.executor.v1.ExecutorService.RotatePVEToken:output_type -> nebula.executor.v1.RotatePVETokenResponse
-	278, // 578: nebula.executor.v1.ExecutorService.RemovePVERemote:output_type -> nebula.executor.v1.RemovePVERemoteResponse
-	273, // 579: nebula.executor.v1.ExecutorService.ListPVEAdminRemotes:output_type -> nebula.executor.v1.ListPVEAdminRemotesResponse
-	272, // 580: nebula.executor.v1.ExecutorService.SetPVERemoteSite:output_type -> nebula.executor.v1.SetPVERemoteSiteResponse
-	280, // 581: nebula.executor.v1.ExecutorService.ProposePVERepin:output_type -> nebula.executor.v1.ProposePVERepinResponse
-	279, // 582: nebula.executor.v1.ExecutorService.CommitPVERepin:output_type -> nebula.executor.v1.CommitPVERepinResponse
-	283, // 583: nebula.executor.v1.ExecutorService.ProposePVEGuestPower:output_type -> nebula.executor.v1.ProposePVEGuestPowerResponse
-	286, // 584: nebula.executor.v1.ExecutorService.CommitPVEGuestPower:output_type -> nebula.executor.v1.CommitPVEGuestPowerResponse
-	290, // 585: nebula.executor.v1.ExecutorService.ProposePVEGuestSnapshot:output_type -> nebula.executor.v1.ProposePVEGuestSnapshotResponse
-	292, // 586: nebula.executor.v1.ExecutorService.CommitPVEGuestSnapshot:output_type -> nebula.executor.v1.CommitPVEGuestSnapshotResponse
-	298, // 587: nebula.executor.v1.ExecutorService.ProposePVEGuestProvision:output_type -> nebula.executor.v1.ProposePVEGuestProvisionResponse
-	300, // 588: nebula.executor.v1.ExecutorService.CommitPVEGuestProvision:output_type -> nebula.executor.v1.CommitPVEGuestProvisionResponse
-	303, // 589: nebula.executor.v1.ExecutorService.ProposePVEImagePrepare:output_type -> nebula.executor.v1.ProposePVEImagePrepareResponse
-	305, // 590: nebula.executor.v1.ExecutorService.CommitPVEImagePrepare:output_type -> nebula.executor.v1.CommitPVEImagePrepareResponse
-	310, // 591: nebula.executor.v1.ExecutorService.ListPVEImages:output_type -> nebula.executor.v1.ListPVEImagesResponse
-	312, // 592: nebula.executor.v1.ExecutorService.AddPVELocalImage:output_type -> nebula.executor.v1.AddPVELocalImageResponse
-	314, // 593: nebula.executor.v1.ExecutorService.RemovePVELocalImage:output_type -> nebula.executor.v1.RemovePVELocalImageResponse
-	229, // 594: nebula.executor.v1.ExecutorService.ListPVERemotes:output_type -> nebula.executor.v1.ListPVERemotesResponse
-	234, // 595: nebula.executor.v1.ExecutorService.ReadPVE:output_type -> nebula.executor.v1.ReadPVEResponse
-	373, // 596: nebula.executor.v1.ExecutorService.AddPrivateRegistry:output_type -> nebula.executor.v1.AddPrivateRegistryResponse
-	375, // 597: nebula.executor.v1.ExecutorService.RotatePrivateRegistryCredential:output_type -> nebula.executor.v1.RotatePrivateRegistryCredentialResponse
-	377, // 598: nebula.executor.v1.ExecutorService.RemovePrivateRegistry:output_type -> nebula.executor.v1.RemovePrivateRegistryResponse
-	379, // 599: nebula.executor.v1.ExecutorService.ListPrivateRegistries:output_type -> nebula.executor.v1.ListPrivateRegistriesResponse
-	382, // 600: nebula.executor.v1.ExecutorService.ReadPrivateRegistry:output_type -> nebula.executor.v1.ReadPrivateRegistryResponse
-	385, // 601: nebula.executor.v1.ExecutorService.PutContainerDefinition:output_type -> nebula.executor.v1.PutContainerDefinitionResponse
-	387, // 602: nebula.executor.v1.ExecutorService.RemoveContainerDefinition:output_type -> nebula.executor.v1.RemoveContainerDefinitionResponse
-	389, // 603: nebula.executor.v1.ExecutorService.ListContainerDefinitions:output_type -> nebula.executor.v1.ListContainerDefinitionsResponse
-	392, // 604: nebula.executor.v1.ExecutorService.ListContainerRecreations:output_type -> nebula.executor.v1.ListContainerRecreationsResponse
-	401, // 605: nebula.executor.v1.ExecutorService.SetContainerRecoveryPlan:output_type -> nebula.executor.v1.SetContainerRecoveryPlanResponse
-	403, // 606: nebula.executor.v1.ExecutorService.ClearContainerRecoveryPlan:output_type -> nebula.executor.v1.ClearContainerRecoveryPlanResponse
-	405, // 607: nebula.executor.v1.ExecutorService.ResolveContainerRecreation:output_type -> nebula.executor.v1.ResolveContainerRecreationResponse
-	409, // 608: nebula.executor.v1.ExecutorService.ProbeNetDevice:output_type -> nebula.executor.v1.ProbeNetDeviceResponse
-	411, // 609: nebula.executor.v1.ExecutorService.RegisterNetDevice:output_type -> nebula.executor.v1.RegisterNetDeviceResponse
-	413, // 610: nebula.executor.v1.ExecutorService.SetNetDeviceCredential:output_type -> nebula.executor.v1.SetNetDeviceCredentialResponse
-	415, // 611: nebula.executor.v1.ExecutorService.RotateNetDeviceCredential:output_type -> nebula.executor.v1.RotateNetDeviceCredentialResponse
-	417, // 612: nebula.executor.v1.ExecutorService.SetNetDeviceLogCredential:output_type -> nebula.executor.v1.SetNetDeviceLogCredentialResponse
-	419, // 613: nebula.executor.v1.ExecutorService.RotateNetDeviceLogCredential:output_type -> nebula.executor.v1.RotateNetDeviceLogCredentialResponse
-	421, // 614: nebula.executor.v1.ExecutorService.ProposeNetDeviceRepin:output_type -> nebula.executor.v1.ProposeNetDeviceRepinResponse
-	423, // 615: nebula.executor.v1.ExecutorService.CommitNetDeviceRepin:output_type -> nebula.executor.v1.CommitNetDeviceRepinResponse
-	425, // 616: nebula.executor.v1.ExecutorService.BlockNetDevice:output_type -> nebula.executor.v1.BlockNetDeviceResponse
-	427, // 617: nebula.executor.v1.ExecutorService.UnblockNetDevice:output_type -> nebula.executor.v1.UnblockNetDeviceResponse
-	429, // 618: nebula.executor.v1.ExecutorService.RemoveNetDevice:output_type -> nebula.executor.v1.RemoveNetDeviceResponse
-	431, // 619: nebula.executor.v1.ExecutorService.ListNetDevices:output_type -> nebula.executor.v1.ListNetDevicesResponse
-	433, // 620: nebula.executor.v1.ExecutorService.ReadNetDevice:output_type -> nebula.executor.v1.ReadNetDeviceResponse
-	463, // 621: nebula.executor.v1.ExecutorService.GetIntegrityStatus:output_type -> nebula.executor.v1.GetIntegrityStatusResponse
-	465, // 622: nebula.executor.v1.ExecutorService.AckIntegrityFinding:output_type -> nebula.executor.v1.AckIntegrityFindingResponse
-	470, // 623: nebula.executor.v1.ExecutorService.CompareBaselineList:output_type -> nebula.executor.v1.CompareBaselineListResponse
-	473, // 624: nebula.executor.v1.ExecutorService.ProposeBaseline:output_type -> nebula.executor.v1.ProposeBaselineResponse
-	477, // 625: nebula.executor.v1.ExecutorService.ListPendingBaselines:output_type -> nebula.executor.v1.ListPendingBaselinesResponse
-	479, // 626: nebula.executor.v1.ExecutorService.CommitBaselineProposal:output_type -> nebula.executor.v1.CommitBaselineProposalResponse
-	481, // 627: nebula.executor.v1.ExecutorService.ApproveBaselineCLI:output_type -> nebula.executor.v1.ApproveBaselineCLIResponse
-	483, // 628: nebula.executor.v1.ExecutorService.GetApprovedBaselineDigest:output_type -> nebula.executor.v1.GetApprovedBaselineDigestResponse
-	474, // [474:629] is the sub-list for method output_type
-	319, // [319:474] is the sub-list for method input_type
-	319, // [319:319] is the sub-list for extension type_name
-	319, // [319:319] is the sub-list for extension extendee
-	0,   // [0:319] is the sub-list for field type_name
+	227, // 89: nebula.executor.v1.BackupExecutorStreamResponse.header:type_name -> nebula.executor.v1.BackupStreamHeader
+	228, // 90: nebula.executor.v1.BackupExecutorStreamResponse.file:type_name -> nebula.executor.v1.BackupStreamFile
+	224, // 91: nebula.executor.v1.BackupExecutorResponse.files:type_name -> nebula.executor.v1.BackupFile
+	10,  // 92: nebula.executor.v1.PVERemoteInfo.kind:type_name -> nebula.executor.v1.PVERemoteKind
+	230, // 93: nebula.executor.v1.PVERemoteInfo.endpoints:type_name -> nebula.executor.v1.PVEEndpoint
+	11,  // 94: nebula.executor.v1.PVERemoteInfo.state:type_name -> nebula.executor.v1.PVERemoteState
+	231, // 95: nebula.executor.v1.ListPVERemotesResponse.remotes:type_name -> nebula.executor.v1.PVERemoteInfo
+	12,  // 96: nebula.executor.v1.ReadPVERequest.method:type_name -> nebula.executor.v1.PVEReadMethod
+	234, // 97: nebula.executor.v1.ReadPVERequest.node:type_name -> nebula.executor.v1.PVEReadNodeParams
+	235, // 98: nebula.executor.v1.ReadPVERequest.guest:type_name -> nebula.executor.v1.PVEReadGuestParams
+	236, // 99: nebula.executor.v1.ReadPVERequest.metrics:type_name -> nebula.executor.v1.PVEReadMetricsParams
+	239, // 100: nebula.executor.v1.ReadPVEResponse.nodes:type_name -> nebula.executor.v1.PVENodes
+	242, // 101: nebula.executor.v1.ReadPVEResponse.guests:type_name -> nebula.executor.v1.PVEGuests
+	244, // 102: nebula.executor.v1.ReadPVEResponse.guest_config:type_name -> nebula.executor.v1.PVEGuestConfig
+	250, // 103: nebula.executor.v1.ReadPVEResponse.guest_agent:type_name -> nebula.executor.v1.PVEGuestAgent
+	252, // 104: nebula.executor.v1.ReadPVEResponse.storages:type_name -> nebula.executor.v1.PVEStorages
+	254, // 105: nebula.executor.v1.ReadPVEResponse.snapshots:type_name -> nebula.executor.v1.PVESnapshots
+	256, // 106: nebula.executor.v1.ReadPVEResponse.cluster:type_name -> nebula.executor.v1.PVECluster
+	259, // 107: nebula.executor.v1.ReadPVEResponse.tasks:type_name -> nebula.executor.v1.PVETasks
+	261, // 108: nebula.executor.v1.ReadPVEResponse.backups:type_name -> nebula.executor.v1.PVEBackups
+	263, // 109: nebula.executor.v1.ReadPVEResponse.metrics:type_name -> nebula.executor.v1.PVEMetrics
+	13,  // 110: nebula.executor.v1.PVENodes.state:type_name -> nebula.executor.v1.PVEDatasetState
+	240, // 111: nebula.executor.v1.PVENodes.nodes:type_name -> nebula.executor.v1.PVENode
+	241, // 112: nebula.executor.v1.PVENode.details:type_name -> nebula.executor.v1.PVENodeDetails
+	13,  // 113: nebula.executor.v1.PVENodeDetails.state:type_name -> nebula.executor.v1.PVEDatasetState
+	13,  // 114: nebula.executor.v1.PVEGuests.state:type_name -> nebula.executor.v1.PVEDatasetState
+	243, // 115: nebula.executor.v1.PVEGuests.guests:type_name -> nebula.executor.v1.PVEGuest
+	13,  // 116: nebula.executor.v1.PVEGuestConfig.state:type_name -> nebula.executor.v1.PVEDatasetState
+	246, // 117: nebula.executor.v1.PVEGuestConfig.disks:type_name -> nebula.executor.v1.PVEDisk
+	247, // 118: nebula.executor.v1.PVEGuestConfig.hostpci:type_name -> nebula.executor.v1.PVEHostPCI
+	248, // 119: nebula.executor.v1.PVEGuestConfig.cloud_init_ip:type_name -> nebula.executor.v1.PVECloudInitIP
+	249, // 120: nebula.executor.v1.PVEGuestConfig.capabilities:type_name -> nebula.executor.v1.PVEGuestCapabilities
+	245, // 121: nebula.executor.v1.PVEGuestConfig.nics:type_name -> nebula.executor.v1.PVEGuestNIC
+	13,  // 122: nebula.executor.v1.PVEGuestAgent.state:type_name -> nebula.executor.v1.PVEDatasetState
+	251, // 123: nebula.executor.v1.PVEGuestAgent.filesystems:type_name -> nebula.executor.v1.PVEFilesystem
+	13,  // 124: nebula.executor.v1.PVEStorages.state:type_name -> nebula.executor.v1.PVEDatasetState
+	253, // 125: nebula.executor.v1.PVEStorages.storages:type_name -> nebula.executor.v1.PVEStorage
+	13,  // 126: nebula.executor.v1.PVESnapshots.state:type_name -> nebula.executor.v1.PVEDatasetState
+	255, // 127: nebula.executor.v1.PVESnapshots.snapshots:type_name -> nebula.executor.v1.PVESnapshot
+	13,  // 128: nebula.executor.v1.PVECluster.state:type_name -> nebula.executor.v1.PVEDatasetState
+	257, // 129: nebula.executor.v1.PVECluster.nodes:type_name -> nebula.executor.v1.PVEClusterNode
+	258, // 130: nebula.executor.v1.PVECluster.ha_resources:type_name -> nebula.executor.v1.PVEHAResource
+	13,  // 131: nebula.executor.v1.PVETasks.state:type_name -> nebula.executor.v1.PVEDatasetState
+	260, // 132: nebula.executor.v1.PVETasks.tasks:type_name -> nebula.executor.v1.PVETask
+	13,  // 133: nebula.executor.v1.PVEBackups.state:type_name -> nebula.executor.v1.PVEDatasetState
+	262, // 134: nebula.executor.v1.PVEBackups.backups:type_name -> nebula.executor.v1.PVEBackupEvidence
+	13,  // 135: nebula.executor.v1.PVEBackups.catalog_state:type_name -> nebula.executor.v1.PVEDatasetState
+	13,  // 136: nebula.executor.v1.PVEMetrics.state:type_name -> nebula.executor.v1.PVEDatasetState
+	264, // 137: nebula.executor.v1.PVEMetrics.metrics:type_name -> nebula.executor.v1.PVEMetric
+	230, // 138: nebula.executor.v1.ProbePVERemoteRequest.endpoints:type_name -> nebula.executor.v1.PVEEndpoint
+	266, // 139: nebula.executor.v1.ProbePVERemoteResponse.endpoints:type_name -> nebula.executor.v1.PVEProbeEndpoint
+	230, // 140: nebula.executor.v1.PVEAdminRemote.endpoints:type_name -> nebula.executor.v1.PVEEndpoint
+	270, // 141: nebula.executor.v1.PVEAdminRemote.image_prepare:type_name -> nebula.executor.v1.PVEImagePrepareScope
+	269, // 142: nebula.executor.v1.PVEAdminRemote.guest_provision:type_name -> nebula.executor.v1.PVEGuestProvisionScope
+	230, // 143: nebula.executor.v1.AddPVERemoteRequest.endpoints:type_name -> nebula.executor.v1.PVEEndpoint
+	270, // 144: nebula.executor.v1.AddPVERemoteRequest.image_prepare:type_name -> nebula.executor.v1.PVEImagePrepareScope
+	270, // 145: nebula.executor.v1.SetPVERemoteSiteRequest.image_prepare:type_name -> nebula.executor.v1.PVEImagePrepareScope
+	269, // 146: nebula.executor.v1.SetPVERemoteSiteRequest.guest_provision:type_name -> nebula.executor.v1.PVEGuestProvisionScope
+	268, // 147: nebula.executor.v1.SetPVERemoteSiteResponse.remote:type_name -> nebula.executor.v1.PVEAdminRemote
+	268, // 148: nebula.executor.v1.ListPVEAdminRemotesResponse.remotes:type_name -> nebula.executor.v1.PVEAdminRemote
+	268, // 149: nebula.executor.v1.AddPVERemoteResponse.remote:type_name -> nebula.executor.v1.PVEAdminRemote
+	268, // 150: nebula.executor.v1.RotatePVETokenResponse.remote:type_name -> nebula.executor.v1.PVEAdminRemote
+	268, // 151: nebula.executor.v1.RemovePVERemoteResponse.remote:type_name -> nebula.executor.v1.PVEAdminRemote
+	268, // 152: nebula.executor.v1.CommitPVERepinResponse.remote:type_name -> nebula.executor.v1.PVEAdminRemote
+	39,  // 153: nebula.executor.v1.ProposePVERepinResponse.permit:type_name -> nebula.executor.v1.ProposeExecutionResponse
+	285, // 154: nebula.executor.v1.ProposePVEGuestPowerRequest.target:type_name -> nebula.executor.v1.PVEGuestPowerTarget
+	39,  // 155: nebula.executor.v1.ProposePVEGuestPowerResponse.permit:type_name -> nebula.executor.v1.ProposeExecutionResponse
+	285, // 156: nebula.executor.v1.CommitPVEGuestPowerRequest.target:type_name -> nebula.executor.v1.PVEGuestPowerTarget
+	289, // 157: nebula.executor.v1.CommitPVEGuestPowerResponse.steps:type_name -> nebula.executor.v1.PVEGuestPowerStep
+	292, // 158: nebula.executor.v1.PVEGuestSnapshotTarget.expect:type_name -> nebula.executor.v1.PVESnapshotIdentity
+	291, // 159: nebula.executor.v1.ProposePVEGuestSnapshotRequest.target:type_name -> nebula.executor.v1.PVEGuestSnapshotTarget
+	39,  // 160: nebula.executor.v1.ProposePVEGuestSnapshotResponse.permit:type_name -> nebula.executor.v1.ProposeExecutionResponse
+	292, // 161: nebula.executor.v1.ProposePVEGuestSnapshotResponse.snapshot:type_name -> nebula.executor.v1.PVESnapshotIdentity
+	291, // 162: nebula.executor.v1.CommitPVEGuestSnapshotRequest.target:type_name -> nebula.executor.v1.PVEGuestSnapshotTarget
+	289, // 163: nebula.executor.v1.CommitPVEGuestSnapshotResponse.steps:type_name -> nebula.executor.v1.PVEGuestPowerStep
+	297, // 164: nebula.executor.v1.PVEGuestProvisionSpec.template:type_name -> nebula.executor.v1.PVETemplateRef
+	298, // 165: nebula.executor.v1.PVEGuestProvisionSpec.nic:type_name -> nebula.executor.v1.PVEProvisionNIC
+	299, // 166: nebula.executor.v1.PVEGuestProvisionSpec.ipam:type_name -> nebula.executor.v1.PVEIPAMBinding
+	300, // 167: nebula.executor.v1.ProposePVEGuestProvisionRequest.spec:type_name -> nebula.executor.v1.PVEGuestProvisionSpec
+	39,  // 168: nebula.executor.v1.ProposePVEGuestProvisionResponse.permit:type_name -> nebula.executor.v1.ProposeExecutionResponse
+	300, // 169: nebula.executor.v1.CommitPVEGuestProvisionRequest.spec:type_name -> nebula.executor.v1.PVEGuestProvisionSpec
+	289, // 170: nebula.executor.v1.CommitPVEGuestProvisionResponse.steps:type_name -> nebula.executor.v1.PVEGuestPowerStep
+	305, // 171: nebula.executor.v1.ProposePVEImagePrepareRequest.spec:type_name -> nebula.executor.v1.PVEImagePrepareSpec
+	39,  // 172: nebula.executor.v1.ProposePVEImagePrepareResponse.permit:type_name -> nebula.executor.v1.ProposeExecutionResponse
+	311, // 173: nebula.executor.v1.ProposePVEImagePrepareResponse.image:type_name -> nebula.executor.v1.PVEImage
+	305, // 174: nebula.executor.v1.CommitPVEImagePrepareRequest.spec:type_name -> nebula.executor.v1.PVEImagePrepareSpec
+	312, // 175: nebula.executor.v1.CommitPVEImagePrepareResponse.template:type_name -> nebula.executor.v1.PVETemplateRecord
+	310, // 176: nebula.executor.v1.PVEImage.image:type_name -> nebula.executor.v1.PVECatalogImage
+	311, // 177: nebula.executor.v1.ListPVEImagesResponse.images:type_name -> nebula.executor.v1.PVEImage
+	312, // 178: nebula.executor.v1.ListPVEImagesResponse.templates:type_name -> nebula.executor.v1.PVETemplateRecord
+	310, // 179: nebula.executor.v1.AddPVELocalImageRequest.image:type_name -> nebula.executor.v1.PVECatalogImage
+	1,   // 180: nebula.executor.v1.ProposeReadGrantResponse.approval_requirement:type_name -> nebula.executor.v1.ApprovalRequirement
+	322, // 181: nebula.executor.v1.CommitReadGrantResponse.grant:type_name -> nebula.executor.v1.ReadGrant
+	325, // 182: nebula.executor.v1.ListPendingReadGrantsResponse.grants:type_name -> nebula.executor.v1.PendingReadGrant
+	322, // 183: nebula.executor.v1.ApproveReadGrantCLIResponse.grant:type_name -> nebula.executor.v1.ReadGrant
+	322, // 184: nebula.executor.v1.ListReadGrantsResponse.grants:type_name -> nebula.executor.v1.ReadGrant
+	48,  // 185: nebula.executor.v1.RunReadGrantRequest.run:type_name -> nebula.executor.v1.AuthorizeRunRequest
+	14,  // 186: nebula.executor.v1.RunReadGrantRequest.trigger:type_name -> nebula.executor.v1.ReadGrantTrigger
+	178, // 187: nebula.executor.v1.RunReadGrantResponse.result:type_name -> nebula.executor.v1.RunAttachedResponse
+	336, // 188: nebula.executor.v1.BatchPlan.members:type_name -> nebula.executor.v1.BatchMember
+	337, // 189: nebula.executor.v1.BatchPlan.stages:type_name -> nebula.executor.v1.BatchStage
+	338, // 190: nebula.executor.v1.BatchPlan.dependencies:type_name -> nebula.executor.v1.BatchDependency
+	0,   // 191: nebula.executor.v1.BatchMember.risk:type_name -> nebula.executor.v1.RiskClass
+	0,   // 192: nebula.executor.v1.BatchFinding.risk:type_name -> nebula.executor.v1.RiskClass
+	339, // 193: nebula.executor.v1.BatchMemberFindings.findings:type_name -> nebula.executor.v1.BatchFinding
+	341, // 194: nebula.executor.v1.ProposeBatchRequest.members:type_name -> nebula.executor.v1.BatchMemberInput
+	335, // 195: nebula.executor.v1.ProposeBatchResponse.plan:type_name -> nebula.executor.v1.BatchPlan
+	0,   // 196: nebula.executor.v1.ProposeBatchResponse.risk:type_name -> nebula.executor.v1.RiskClass
+	1,   // 197: nebula.executor.v1.ProposeBatchResponse.approval_requirement:type_name -> nebula.executor.v1.ApprovalRequirement
+	2,   // 198: nebula.executor.v1.ProposeBatchResponse.state:type_name -> nebula.executor.v1.PermitState
+	2,   // 199: nebula.executor.v1.CommitBatchResponse.state:type_name -> nebula.executor.v1.PermitState
+	335, // 200: nebula.executor.v1.ReviewBatchResponse.plan:type_name -> nebula.executor.v1.BatchPlan
+	0,   // 201: nebula.executor.v1.ReviewBatchResponse.risk:type_name -> nebula.executor.v1.RiskClass
+	2,   // 202: nebula.executor.v1.ReviewBatchResponse.state:type_name -> nebula.executor.v1.PermitState
+	340, // 203: nebula.executor.v1.ReviewBatchResponse.member_findings:type_name -> nebula.executor.v1.BatchMemberFindings
+	2,   // 204: nebula.executor.v1.ApproveBatchCLIResponse.state:type_name -> nebula.executor.v1.PermitState
+	2,   // 205: nebula.executor.v1.GetBatchStatusResponse.state:type_name -> nebula.executor.v1.PermitState
+	0,   // 206: nebula.executor.v1.GetBatchStatusResponse.risk:type_name -> nebula.executor.v1.RiskClass
+	353, // 207: nebula.executor.v1.GetBatchCredentialVersionsResponse.versions:type_name -> nebula.executor.v1.BatchCredentialVersion
+	15,  // 208: nebula.executor.v1.RunBatchMemberResponse.outcome:type_name -> nebula.executor.v1.BatchMemberOutcome
+	18,  // 209: nebula.executor.v1.BuiltinDiffLine.op:type_name -> nebula.executor.v1.BuiltinDiffOp
+	0,   // 210: nebula.executor.v1.BuiltinScanFinding.risk:type_name -> nebula.executor.v1.RiskClass
+	16,  // 211: nebula.executor.v1.BuiltinActionReview.change:type_name -> nebula.executor.v1.BuiltinTrustChange
+	357, // 212: nebula.executor.v1.BuiltinActionReview.diff:type_name -> nebula.executor.v1.BuiltinDiffLine
+	358, // 213: nebula.executor.v1.BuiltinActionReview.findings:type_name -> nebula.executor.v1.BuiltinScanFinding
+	0,   // 214: nebula.executor.v1.BuiltinActionReview.scanner_floor:type_name -> nebula.executor.v1.RiskClass
+	16,  // 215: nebula.executor.v1.BuiltinModuleReview.change:type_name -> nebula.executor.v1.BuiltinTrustChange
+	359, // 216: nebula.executor.v1.BuiltinModuleReview.actions:type_name -> nebula.executor.v1.BuiltinActionReview
+	360, // 217: nebula.executor.v1.ReviewBuiltinTrustResponse.modules:type_name -> nebula.executor.v1.BuiltinModuleReview
+	16,  // 218: nebula.executor.v1.BuiltinTrustTuple.change:type_name -> nebula.executor.v1.BuiltinTrustChange
+	364, // 219: nebula.executor.v1.CommitBuiltinTrustResponse.tuples:type_name -> nebula.executor.v1.BuiltinTrustTuple
+	16,  // 220: nebula.executor.v1.BuiltinTrustEntry.change:type_name -> nebula.executor.v1.BuiltinTrustChange
+	17,  // 221: nebula.executor.v1.GetBuiltinTrustStatusResponse.state:type_name -> nebula.executor.v1.BuiltinTrustState
+	369, // 222: nebula.executor.v1.GetBuiltinTrustStatusResponse.modules:type_name -> nebula.executor.v1.BuiltinTrustEntry
+	371, // 223: nebula.executor.v1.ReviewRootRotationResponse.signed_by:type_name -> nebula.executor.v1.ReleaseRoot
+	371, // 224: nebula.executor.v1.ReviewRootRotationResponse.old_roots:type_name -> nebula.executor.v1.ReleaseRoot
+	371, // 225: nebula.executor.v1.ReviewRootRotationResponse.new_roots:type_name -> nebula.executor.v1.ReleaseRoot
+	371, // 226: nebula.executor.v1.ReviewRootRotationResponse.added:type_name -> nebula.executor.v1.ReleaseRoot
+	371, // 227: nebula.executor.v1.CommitRootRotationResponse.signed_by:type_name -> nebula.executor.v1.ReleaseRoot
+	371, // 228: nebula.executor.v1.CommitRootRotationResponse.roots:type_name -> nebula.executor.v1.ReleaseRoot
+	19,  // 229: nebula.executor.v1.AddPrivateRegistryRequest.auth_mode:type_name -> nebula.executor.v1.PrivateRegistryAuthMode
+	384, // 230: nebula.executor.v1.AddPrivateRegistryResponse.registry:type_name -> nebula.executor.v1.PrivateRegistryInfo
+	384, // 231: nebula.executor.v1.RotatePrivateRegistryCredentialResponse.registry:type_name -> nebula.executor.v1.PrivateRegistryInfo
+	384, // 232: nebula.executor.v1.ListPrivateRegistriesResponse.registries:type_name -> nebula.executor.v1.PrivateRegistryInfo
+	19,  // 233: nebula.executor.v1.PrivateRegistryInfo.auth_mode:type_name -> nebula.executor.v1.PrivateRegistryAuthMode
+	20,  // 234: nebula.executor.v1.ReadPrivateRegistryRequest.method:type_name -> nebula.executor.v1.PrivateRegistryReadMethod
+	388, // 235: nebula.executor.v1.PutContainerDefinitionRequest.env:type_name -> nebula.executor.v1.ContainerDefinitionEnv
+	394, // 236: nebula.executor.v1.PutContainerDefinitionResponse.definition:type_name -> nebula.executor.v1.ContainerDefinitionInfo
+	394, // 237: nebula.executor.v1.ListContainerDefinitionsResponse.definitions:type_name -> nebula.executor.v1.ContainerDefinitionInfo
+	397, // 238: nebula.executor.v1.ListContainerRecreationsResponse.recreations:type_name -> nebula.executor.v1.ContainerRecreationInfo
+	398, // 239: nebula.executor.v1.ContainerRecreationInfo.verdict:type_name -> nebula.executor.v1.ContainerRecreationVerdict
+	399, // 240: nebula.executor.v1.ContainerRecreationInfo.images:type_name -> nebula.executor.v1.ContainerRecreationImage
+	400, // 241: nebula.executor.v1.ContainerRecreationInfo.targets:type_name -> nebula.executor.v1.ContainerRecreationTarget
+	401, // 242: nebula.executor.v1.ContainerRecreationInfo.dependencies:type_name -> nebula.executor.v1.ContainerRecreationDependency
+	403, // 243: nebula.executor.v1.ContainerRecreationInfo.recovery_plan:type_name -> nebula.executor.v1.ContainerRecoveryPlanInfo
+	402, // 244: nebula.executor.v1.ContainerRecreationDependency.containers:type_name -> nebula.executor.v1.ContainerRecreationDependencyMember
+	403, // 245: nebula.executor.v1.SetContainerRecoveryPlanResponse.plan:type_name -> nebula.executor.v1.ContainerRecoveryPlanInfo
+	397, // 246: nebula.executor.v1.ResolveContainerRecreationResponse.recreation:type_name -> nebula.executor.v1.ContainerRecreationInfo
+	411, // 247: nebula.executor.v1.ProbeNetDeviceResponse.facts:type_name -> nebula.executor.v1.NetDeviceProbeFacts
+	410, // 248: nebula.executor.v1.RegisterNetDeviceResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
+	410, // 249: nebula.executor.v1.SetNetDeviceCredentialResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
+	410, // 250: nebula.executor.v1.RotateNetDeviceCredentialResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
+	410, // 251: nebula.executor.v1.SetNetDeviceLogCredentialResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
+	410, // 252: nebula.executor.v1.RotateNetDeviceLogCredentialResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
+	39,  // 253: nebula.executor.v1.ProposeNetDeviceRepinResponse.permit:type_name -> nebula.executor.v1.ProposeExecutionResponse
+	410, // 254: nebula.executor.v1.CommitNetDeviceRepinResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
+	410, // 255: nebula.executor.v1.BlockNetDeviceResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
+	410, // 256: nebula.executor.v1.UnblockNetDeviceResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
+	410, // 257: nebula.executor.v1.RemoveNetDeviceResponse.device:type_name -> nebula.executor.v1.NetDeviceInfo
+	410, // 258: nebula.executor.v1.ListNetDevicesResponse.devices:type_name -> nebula.executor.v1.NetDeviceInfo
+	21,  // 259: nebula.executor.v1.ReadNetDeviceRequest.read:type_name -> nebula.executor.v1.NetDeviceRead
+	438, // 260: nebula.executor.v1.ReadNetDeviceResponse.cbs_version:type_name -> nebula.executor.v1.NetDevCBSVersion
+	440, // 261: nebula.executor.v1.ReadNetDeviceResponse.cbs_vlans:type_name -> nebula.executor.v1.NetDevVLANs
+	442, // 262: nebula.executor.v1.ReadNetDeviceResponse.cbs_interfaces:type_name -> nebula.executor.v1.NetDevPorts
+	444, // 263: nebula.executor.v1.ReadNetDeviceResponse.cbs_mac_table:type_name -> nebula.executor.v1.NetDevMACTable
+	446, // 264: nebula.executor.v1.ReadNetDeviceResponse.cbs_lldp:type_name -> nebula.executor.v1.NetDevLLDPNeighbors
+	448, // 265: nebula.executor.v1.ReadNetDeviceResponse.panos_zones:type_name -> nebula.executor.v1.NetDevZones
+	452, // 266: nebula.executor.v1.ReadNetDeviceResponse.panos_objects:type_name -> nebula.executor.v1.NetDevObjects
+	454, // 267: nebula.executor.v1.ReadNetDeviceResponse.panos_security_rules:type_name -> nebula.executor.v1.NetDevSecurityRules
+	456, // 268: nebula.executor.v1.ReadNetDeviceResponse.panos_nat_rules:type_name -> nebula.executor.v1.NetDevNATRules
+	458, // 269: nebula.executor.v1.ReadNetDeviceResponse.panos_rule_hit_counts:type_name -> nebula.executor.v1.NetDevRuleHitCounts
+	462, // 270: nebula.executor.v1.ReadNetDeviceResponse.panos_log_traffic_hourly:type_name -> nebula.executor.v1.NetDevFWLogHour
+	462, // 271: nebula.executor.v1.ReadNetDeviceResponse.panos_log_threat_hourly:type_name -> nebula.executor.v1.NetDevFWLogHour
+	439, // 272: nebula.executor.v1.NetDevVLANs.vlans:type_name -> nebula.executor.v1.NetDevVLAN
+	22,  // 273: nebula.executor.v1.NetDevPort.admin_state:type_name -> nebula.executor.v1.NetDevLinkState
+	22,  // 274: nebula.executor.v1.NetDevPort.oper_state:type_name -> nebula.executor.v1.NetDevLinkState
+	23,  // 275: nebula.executor.v1.NetDevPort.mode:type_name -> nebula.executor.v1.NetDevPortMode
+	441, // 276: nebula.executor.v1.NetDevPorts.ports:type_name -> nebula.executor.v1.NetDevPort
+	24,  // 277: nebula.executor.v1.NetDevMACEntry.type:type_name -> nebula.executor.v1.NetDevMACType
+	443, // 278: nebula.executor.v1.NetDevMACTable.entries:type_name -> nebula.executor.v1.NetDevMACEntry
+	25,  // 279: nebula.executor.v1.NetDevLLDPNeighbor.capabilities:type_name -> nebula.executor.v1.NetDevLLDPCapability
+	445, // 280: nebula.executor.v1.NetDevLLDPNeighbors.neighbors:type_name -> nebula.executor.v1.NetDevLLDPNeighbor
+	26,  // 281: nebula.executor.v1.NetDevZone.type:type_name -> nebula.executor.v1.NetDevZoneType
+	447, // 282: nebula.executor.v1.NetDevZones.zones:type_name -> nebula.executor.v1.NetDevZone
+	27,  // 283: nebula.executor.v1.NetDevAddressObject.type:type_name -> nebula.executor.v1.NetDevAddressType
+	449, // 284: nebula.executor.v1.NetDevObjects.addresses:type_name -> nebula.executor.v1.NetDevAddressObject
+	451, // 285: nebula.executor.v1.NetDevObjects.address_groups:type_name -> nebula.executor.v1.NetDevGroup
+	450, // 286: nebula.executor.v1.NetDevObjects.services:type_name -> nebula.executor.v1.NetDevServiceObject
+	451, // 287: nebula.executor.v1.NetDevObjects.service_groups:type_name -> nebula.executor.v1.NetDevGroup
+	28,  // 288: nebula.executor.v1.NetDevSecurityRule.action:type_name -> nebula.executor.v1.NetDevRuleAction
+	453, // 289: nebula.executor.v1.NetDevSecurityRules.rules:type_name -> nebula.executor.v1.NetDevSecurityRule
+	455, // 290: nebula.executor.v1.NetDevNATRules.rules:type_name -> nebula.executor.v1.NetDevNATRule
+	457, // 291: nebula.executor.v1.NetDevRuleHitCounts.entries:type_name -> nebula.executor.v1.NetDevRuleHitCount
+	459, // 292: nebula.executor.v1.NetDevFWTrafficAggregate.rule_names:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
+	459, // 293: nebula.executor.v1.NetDevFWTrafficAggregate.applications:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
+	459, // 294: nebula.executor.v1.NetDevFWTrafficAggregate.src_zones:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
+	459, // 295: nebula.executor.v1.NetDevFWTrafficAggregate.dst_zones:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
+	459, // 296: nebula.executor.v1.NetDevFWThreatAggregate.rule_names:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
+	459, // 297: nebula.executor.v1.NetDevFWThreatAggregate.applications:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
+	459, // 298: nebula.executor.v1.NetDevFWThreatAggregate.src_zones:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
+	459, // 299: nebula.executor.v1.NetDevFWThreatAggregate.dst_zones:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
+	459, // 300: nebula.executor.v1.NetDevFWThreatAggregate.threat_names:type_name -> nebula.executor.v1.NetDevFWLogAttrSet
+	29,  // 301: nebula.executor.v1.NetDevFWLogHour.reasons:type_name -> nebula.executor.v1.NetDevFWLogReason
+	460, // 302: nebula.executor.v1.NetDevFWLogHour.traffic:type_name -> nebula.executor.v1.NetDevFWTrafficAggregate
+	461, // 303: nebula.executor.v1.NetDevFWLogHour.threats:type_name -> nebula.executor.v1.NetDevFWThreatAggregate
+	464, // 304: nebula.executor.v1.IntegrityRun.deviations:type_name -> nebula.executor.v1.IntegrityDeviation
+	465, // 305: nebula.executor.v1.GetIntegrityStatusResponse.last_run:type_name -> nebula.executor.v1.IntegrityRun
+	466, // 306: nebula.executor.v1.GetIntegrityStatusResponse.findings:type_name -> nebula.executor.v1.IntegrityFinding
+	475, // 307: nebula.executor.v1.GetIntegrityStatusResponse.baseline_tamper_findings:type_name -> nebula.executor.v1.BaselineTamperFinding
+	466, // 308: nebula.executor.v1.AckIntegrityFindingResponse.finding:type_name -> nebula.executor.v1.IntegrityFinding
+	471, // 309: nebula.executor.v1.CompareBaselineListRequest.header:type_name -> nebula.executor.v1.CompareBaselineListHeader
+	472, // 310: nebula.executor.v1.CompareBaselineListRequest.entries:type_name -> nebula.executor.v1.BaselineListEntry
+	473, // 311: nebula.executor.v1.CompareBaselineListRequest.mounts:type_name -> nebula.executor.v1.BaselineListMount
+	30,  // 312: nebula.executor.v1.BaselineListEntry.type:type_name -> nebula.executor.v1.BaselineEntryType
+	31,  // 313: nebula.executor.v1.BaselineListEntry.hash_kind:type_name -> nebula.executor.v1.BaselineHashKind
+	32,  // 314: nebula.executor.v1.CompareBaselineListResponse.result:type_name -> nebula.executor.v1.BaselineDigestComparison
+	479, // 315: nebula.executor.v1.ProposeBaselineResponse.proposal:type_name -> nebula.executor.v1.BaselineProposal
+	33,  // 316: nebula.executor.v1.BaselineProposalEntry.change:type_name -> nebula.executor.v1.BaselineChange
+	472, // 317: nebula.executor.v1.BaselineProposalEntry.old_record:type_name -> nebula.executor.v1.BaselineListEntry
+	472, // 318: nebula.executor.v1.BaselineProposalEntry.new_record:type_name -> nebula.executor.v1.BaselineListEntry
+	478, // 319: nebula.executor.v1.BaselineProposal.entries:type_name -> nebula.executor.v1.BaselineProposalEntry
+	479, // 320: nebula.executor.v1.ListPendingBaselinesResponse.proposals:type_name -> nebula.executor.v1.BaselineProposal
+	36,  // 321: nebula.executor.v1.ExecutorService.GetStatus:input_type -> nebula.executor.v1.GetStatusRequest
+	38,  // 322: nebula.executor.v1.ExecutorService.ProposeExecution:input_type -> nebula.executor.v1.ProposeExecutionRequest
+	40,  // 323: nebula.executor.v1.ExecutorService.SubmitAssertion:input_type -> nebula.executor.v1.SubmitAssertionRequest
+	42,  // 324: nebula.executor.v1.ExecutorService.BeginPrivilegedSession:input_type -> nebula.executor.v1.BeginPrivilegedSessionRequest
+	44,  // 325: nebula.executor.v1.ExecutorService.CompletePrivilegedSession:input_type -> nebula.executor.v1.CompletePrivilegedSessionRequest
+	46,  // 326: nebula.executor.v1.ExecutorService.GetSessionState:input_type -> nebula.executor.v1.GetSessionStateRequest
+	48,  // 327: nebula.executor.v1.ExecutorService.AuthorizeRun:input_type -> nebula.executor.v1.AuthorizeRunRequest
+	177, // 328: nebula.executor.v1.ExecutorService.RunAttached:input_type -> nebula.executor.v1.RunAttachedRequest
+	179, // 329: nebula.executor.v1.ExecutorService.StartDurable:input_type -> nebula.executor.v1.StartDurableRequest
+	182, // 330: nebula.executor.v1.ExecutorService.GetRun:input_type -> nebula.executor.v1.GetRunRequest
+	50,  // 331: nebula.executor.v1.ExecutorService.Unlock:input_type -> nebula.executor.v1.UnlockRequest
+	52,  // 332: nebula.executor.v1.ExecutorService.Lock:input_type -> nebula.executor.v1.LockRequest
+	54,  // 333: nebula.executor.v1.ExecutorService.ListPending:input_type -> nebula.executor.v1.ListPendingRequest
+	73,  // 334: nebula.executor.v1.ExecutorService.ApproveCLI:input_type -> nebula.executor.v1.ApproveCLIRequest
+	75,  // 335: nebula.executor.v1.ExecutorService.GetPermitState:input_type -> nebula.executor.v1.GetPermitStateRequest
+	77,  // 336: nebula.executor.v1.ExecutorService.RejectPending:input_type -> nebula.executor.v1.RejectPendingRequest
+	79,  // 337: nebula.executor.v1.ExecutorService.TrustArtifact:input_type -> nebula.executor.v1.TrustArtifactRequest
+	81,  // 338: nebula.executor.v1.ExecutorService.UntrustArtifact:input_type -> nebula.executor.v1.UntrustArtifactRequest
+	83,  // 339: nebula.executor.v1.ExecutorService.ListTrustedArtifacts:input_type -> nebula.executor.v1.ListTrustedArtifactsRequest
+	86,  // 340: nebula.executor.v1.ExecutorService.SetHostCriticality:input_type -> nebula.executor.v1.SetHostCriticalityRequest
+	88,  // 341: nebula.executor.v1.ExecutorService.ListHostCriticality:input_type -> nebula.executor.v1.ListHostCriticalityRequest
+	91,  // 342: nebula.executor.v1.ExecutorService.CreateRegistrationCode:input_type -> nebula.executor.v1.CreateRegistrationCodeRequest
+	93,  // 343: nebula.executor.v1.ExecutorService.BeginRegistration:input_type -> nebula.executor.v1.BeginRegistrationRequest
+	95,  // 344: nebula.executor.v1.ExecutorService.FinishRegistration:input_type -> nebula.executor.v1.FinishRegistrationRequest
+	97,  // 345: nebula.executor.v1.ExecutorService.ListWebAuthnCredentials:input_type -> nebula.executor.v1.ListWebAuthnCredentialsRequest
+	100, // 346: nebula.executor.v1.ExecutorService.RemoveWebAuthnCredential:input_type -> nebula.executor.v1.RemoveWebAuthnCredentialRequest
+	148, // 347: nebula.executor.v1.ExecutorService.BeginLogin:input_type -> nebula.executor.v1.BeginLoginRequest
+	150, // 348: nebula.executor.v1.ExecutorService.FinishLogin:input_type -> nebula.executor.v1.FinishLoginRequest
+	152, // 349: nebula.executor.v1.ExecutorService.CheckCredential:input_type -> nebula.executor.v1.CheckCredentialRequest
+	154, // 350: nebula.executor.v1.ExecutorService.BeginTOTPSetup:input_type -> nebula.executor.v1.BeginTOTPSetupRequest
+	156, // 351: nebula.executor.v1.ExecutorService.ConfirmTOTPSetup:input_type -> nebula.executor.v1.ConfirmTOTPSetupRequest
+	158, // 352: nebula.executor.v1.ExecutorService.RemoveTOTP:input_type -> nebula.executor.v1.RemoveTOTPRequest
+	160, // 353: nebula.executor.v1.ExecutorService.GetTOTPStatus:input_type -> nebula.executor.v1.GetTOTPStatusRequest
+	162, // 354: nebula.executor.v1.ExecutorService.RecoveryLogin:input_type -> nebula.executor.v1.RecoveryLoginRequest
+	164, // 355: nebula.executor.v1.ExecutorService.FinishRecovery:input_type -> nebula.executor.v1.FinishRecoveryRequest
+	102, // 356: nebula.executor.v1.ExecutorService.ProbeHostKey:input_type -> nebula.executor.v1.ProbeHostKeyRequest
+	104, // 357: nebula.executor.v1.ExecutorService.PinHostKey:input_type -> nebula.executor.v1.PinHostKeyRequest
+	107, // 358: nebula.executor.v1.ExecutorService.UnpinHostKey:input_type -> nebula.executor.v1.UnpinHostKeyRequest
+	109, // 359: nebula.executor.v1.ExecutorService.ListHostKeys:input_type -> nebula.executor.v1.ListHostKeysRequest
+	111, // 360: nebula.executor.v1.ExecutorService.ProposeRepin:input_type -> nebula.executor.v1.ProposeRepinRequest
+	113, // 361: nebula.executor.v1.ExecutorService.CommitRepin:input_type -> nebula.executor.v1.CommitRepinRequest
+	116, // 362: nebula.executor.v1.ExecutorService.ProposeEnroll:input_type -> nebula.executor.v1.ProposeEnrollRequest
+	118, // 363: nebula.executor.v1.ExecutorService.CommitEnroll:input_type -> nebula.executor.v1.CommitEnrollRequest
+	121, // 364: nebula.executor.v1.ExecutorService.CreateEnrollOffer:input_type -> nebula.executor.v1.CreateEnrollOfferRequest
+	124, // 365: nebula.executor.v1.ExecutorService.FetchEnrollScript:input_type -> nebula.executor.v1.FetchEnrollScriptRequest
+	125, // 366: nebula.executor.v1.ExecutorService.ShowEnrollScript:input_type -> nebula.executor.v1.ShowEnrollScriptRequest
+	126, // 367: nebula.executor.v1.ExecutorService.DownloadEnrollScript:input_type -> nebula.executor.v1.DownloadEnrollScriptRequest
+	130, // 368: nebula.executor.v1.ExecutorService.RevokeEnrollOffer:input_type -> nebula.executor.v1.RevokeEnrollOfferRequest
+	132, // 369: nebula.executor.v1.ExecutorService.ListEnrollOffers:input_type -> nebula.executor.v1.ListEnrollOffersRequest
+	135, // 370: nebula.executor.v1.ExecutorService.SubmitPairingCode:input_type -> nebula.executor.v1.SubmitPairingCodeRequest
+	138, // 371: nebula.executor.v1.ExecutorService.CommitPairedEnroll:input_type -> nebula.executor.v1.CommitPairedEnrollRequest
+	141, // 372: nebula.executor.v1.ExecutorService.ProposeGuestJoin:input_type -> nebula.executor.v1.ProposeGuestJoinRequest
+	143, // 373: nebula.executor.v1.ExecutorService.CommitGuestJoin:input_type -> nebula.executor.v1.CommitGuestJoinRequest
+	166, // 374: nebula.executor.v1.ExecutorService.GetSSHPublicKey:input_type -> nebula.executor.v1.GetSSHPublicKeyRequest
+	145, // 375: nebula.executor.v1.ExecutorService.TestConnection:input_type -> nebula.executor.v1.TestConnectionRequest
+	168, // 376: nebula.executor.v1.ExecutorService.InitVault:input_type -> nebula.executor.v1.InitVaultRequest
+	170, // 377: nebula.executor.v1.ExecutorService.SetSecret:input_type -> nebula.executor.v1.SetSecretRequest
+	172, // 378: nebula.executor.v1.ExecutorService.ListSecrets:input_type -> nebula.executor.v1.ListSecretsRequest
+	175, // 379: nebula.executor.v1.ExecutorService.DeleteSecret:input_type -> nebula.executor.v1.DeleteSecretRequest
+	62,  // 380: nebula.executor.v1.ExecutorService.BeginGate:input_type -> nebula.executor.v1.BeginGateRequest
+	64,  // 381: nebula.executor.v1.ExecutorService.CommitGate:input_type -> nebula.executor.v1.CommitGateRequest
+	66,  // 382: nebula.executor.v1.ExecutorService.AbortRollout:input_type -> nebula.executor.v1.AbortRolloutRequest
+	68,  // 383: nebula.executor.v1.ExecutorService.GetRollout:input_type -> nebula.executor.v1.GetRolloutRequest
+	70,  // 384: nebula.executor.v1.ExecutorService.ApproveGateCLI:input_type -> nebula.executor.v1.ApproveGateCLIRequest
+	200, // 385: nebula.executor.v1.ExecutorService.BeginTrustArtifact:input_type -> nebula.executor.v1.BeginTrustArtifactRequest
+	202, // 386: nebula.executor.v1.ExecutorService.CommitTrustArtifact:input_type -> nebula.executor.v1.CommitTrustArtifactRequest
+	204, // 387: nebula.executor.v1.ExecutorService.GetArtifactTrust:input_type -> nebula.executor.v1.GetArtifactTrustRequest
+	206, // 388: nebula.executor.v1.ExecutorService.RegisterModule:input_type -> nebula.executor.v1.RegisterModuleRequest
+	209, // 389: nebula.executor.v1.ExecutorService.AddSigner:input_type -> nebula.executor.v1.AddSignerRequest
+	211, // 390: nebula.executor.v1.ExecutorService.RemoveSigner:input_type -> nebula.executor.v1.RemoveSignerRequest
+	213, // 391: nebula.executor.v1.ExecutorService.ConfirmModuleSigner:input_type -> nebula.executor.v1.ConfirmModuleSignerRequest
+	215, // 392: nebula.executor.v1.ExecutorService.ListSigners:input_type -> nebula.executor.v1.ListSignersRequest
+	184, // 393: nebula.executor.v1.ExecutorService.ProposeScheduleGrant:input_type -> nebula.executor.v1.ProposeScheduleGrantRequest
+	186, // 394: nebula.executor.v1.ExecutorService.CommitScheduleGrant:input_type -> nebula.executor.v1.CommitScheduleGrantRequest
+	189, // 395: nebula.executor.v1.ExecutorService.ListPendingScheduleGrants:input_type -> nebula.executor.v1.ListPendingScheduleGrantsRequest
+	192, // 396: nebula.executor.v1.ExecutorService.ApproveScheduleGrantCLI:input_type -> nebula.executor.v1.ApproveScheduleGrantCLIRequest
+	194, // 397: nebula.executor.v1.ExecutorService.ListScheduleGrants:input_type -> nebula.executor.v1.ListScheduleGrantsRequest
+	196, // 398: nebula.executor.v1.ExecutorService.RevokeScheduleGrant:input_type -> nebula.executor.v1.RevokeScheduleGrantRequest
+	198, // 399: nebula.executor.v1.ExecutorService.RunScheduled:input_type -> nebula.executor.v1.RunScheduledRequest
+	319, // 400: nebula.executor.v1.ExecutorService.ProposeReadGrant:input_type -> nebula.executor.v1.ProposeReadGrantRequest
+	321, // 401: nebula.executor.v1.ExecutorService.CommitReadGrant:input_type -> nebula.executor.v1.CommitReadGrantRequest
+	324, // 402: nebula.executor.v1.ExecutorService.ListPendingReadGrants:input_type -> nebula.executor.v1.ListPendingReadGrantsRequest
+	327, // 403: nebula.executor.v1.ExecutorService.ApproveReadGrantCLI:input_type -> nebula.executor.v1.ApproveReadGrantCLIRequest
+	329, // 404: nebula.executor.v1.ExecutorService.ListReadGrants:input_type -> nebula.executor.v1.ListReadGrantsRequest
+	331, // 405: nebula.executor.v1.ExecutorService.RevokeReadGrant:input_type -> nebula.executor.v1.RevokeReadGrantRequest
+	333, // 406: nebula.executor.v1.ExecutorService.RunReadGrant:input_type -> nebula.executor.v1.RunReadGrantRequest
+	342, // 407: nebula.executor.v1.ExecutorService.ProposeBatch:input_type -> nebula.executor.v1.ProposeBatchRequest
+	344, // 408: nebula.executor.v1.ExecutorService.CommitBatch:input_type -> nebula.executor.v1.CommitBatchRequest
+	346, // 409: nebula.executor.v1.ExecutorService.ReviewBatch:input_type -> nebula.executor.v1.ReviewBatchRequest
+	348, // 410: nebula.executor.v1.ExecutorService.ApproveBatchCLI:input_type -> nebula.executor.v1.ApproveBatchCLIRequest
+	350, // 411: nebula.executor.v1.ExecutorService.GetBatchStatus:input_type -> nebula.executor.v1.GetBatchStatusRequest
+	352, // 412: nebula.executor.v1.ExecutorService.GetBatchCredentialVersions:input_type -> nebula.executor.v1.GetBatchCredentialVersionsRequest
+	355, // 413: nebula.executor.v1.ExecutorService.RunBatchMember:input_type -> nebula.executor.v1.RunBatchMemberRequest
+	361, // 414: nebula.executor.v1.ExecutorService.ReviewBuiltinTrust:input_type -> nebula.executor.v1.ReviewBuiltinTrustRequest
+	363, // 415: nebula.executor.v1.ExecutorService.CommitBuiltinTrust:input_type -> nebula.executor.v1.CommitBuiltinTrustRequest
+	365, // 416: nebula.executor.v1.ExecutorService.UnpinBuiltinVersion:input_type -> nebula.executor.v1.UnpinBuiltinVersionRequest
+	368, // 417: nebula.executor.v1.ExecutorService.GetBuiltinTrustStatus:input_type -> nebula.executor.v1.GetBuiltinTrustStatusRequest
+	372, // 418: nebula.executor.v1.ExecutorService.ReviewRootRotation:input_type -> nebula.executor.v1.ReviewRootRotationRequest
+	374, // 419: nebula.executor.v1.ExecutorService.CommitRootRotation:input_type -> nebula.executor.v1.CommitRootRotationRequest
+	219, // 420: nebula.executor.v1.ExecutorService.ListEvents:input_type -> nebula.executor.v1.ListEventsRequest
+	223, // 421: nebula.executor.v1.ExecutorService.BackupExecutor:input_type -> nebula.executor.v1.BackupExecutorRequest
+	225, // 422: nebula.executor.v1.ExecutorService.BackupExecutorStream:input_type -> nebula.executor.v1.BackupExecutorStreamRequest
+	265, // 423: nebula.executor.v1.ExecutorService.ProbePVERemote:input_type -> nebula.executor.v1.ProbePVERemoteRequest
+	271, // 424: nebula.executor.v1.ExecutorService.AddPVERemote:input_type -> nebula.executor.v1.AddPVERemoteRequest
+	272, // 425: nebula.executor.v1.ExecutorService.RotatePVEToken:input_type -> nebula.executor.v1.RotatePVETokenRequest
+	273, // 426: nebula.executor.v1.ExecutorService.RemovePVERemote:input_type -> nebula.executor.v1.RemovePVERemoteRequest
+	274, // 427: nebula.executor.v1.ExecutorService.ListPVEAdminRemotes:input_type -> nebula.executor.v1.ListPVEAdminRemotesRequest
+	275, // 428: nebula.executor.v1.ExecutorService.SetPVERemoteSite:input_type -> nebula.executor.v1.SetPVERemoteSiteRequest
+	278, // 429: nebula.executor.v1.ExecutorService.ProposePVERepin:input_type -> nebula.executor.v1.ProposePVERepinRequest
+	279, // 430: nebula.executor.v1.ExecutorService.CommitPVERepin:input_type -> nebula.executor.v1.CommitPVERepinRequest
+	286, // 431: nebula.executor.v1.ExecutorService.ProposePVEGuestPower:input_type -> nebula.executor.v1.ProposePVEGuestPowerRequest
+	288, // 432: nebula.executor.v1.ExecutorService.CommitPVEGuestPower:input_type -> nebula.executor.v1.CommitPVEGuestPowerRequest
+	293, // 433: nebula.executor.v1.ExecutorService.ProposePVEGuestSnapshot:input_type -> nebula.executor.v1.ProposePVEGuestSnapshotRequest
+	295, // 434: nebula.executor.v1.ExecutorService.CommitPVEGuestSnapshot:input_type -> nebula.executor.v1.CommitPVEGuestSnapshotRequest
+	301, // 435: nebula.executor.v1.ExecutorService.ProposePVEGuestProvision:input_type -> nebula.executor.v1.ProposePVEGuestProvisionRequest
+	303, // 436: nebula.executor.v1.ExecutorService.CommitPVEGuestProvision:input_type -> nebula.executor.v1.CommitPVEGuestProvisionRequest
+	306, // 437: nebula.executor.v1.ExecutorService.ProposePVEImagePrepare:input_type -> nebula.executor.v1.ProposePVEImagePrepareRequest
+	308, // 438: nebula.executor.v1.ExecutorService.CommitPVEImagePrepare:input_type -> nebula.executor.v1.CommitPVEImagePrepareRequest
+	313, // 439: nebula.executor.v1.ExecutorService.ListPVEImages:input_type -> nebula.executor.v1.ListPVEImagesRequest
+	315, // 440: nebula.executor.v1.ExecutorService.AddPVELocalImage:input_type -> nebula.executor.v1.AddPVELocalImageRequest
+	317, // 441: nebula.executor.v1.ExecutorService.RemovePVELocalImage:input_type -> nebula.executor.v1.RemovePVELocalImageRequest
+	232, // 442: nebula.executor.v1.ExecutorService.ListPVERemotes:input_type -> nebula.executor.v1.ListPVERemotesRequest
+	237, // 443: nebula.executor.v1.ExecutorService.ReadPVE:input_type -> nebula.executor.v1.ReadPVERequest
+	376, // 444: nebula.executor.v1.ExecutorService.AddPrivateRegistry:input_type -> nebula.executor.v1.AddPrivateRegistryRequest
+	378, // 445: nebula.executor.v1.ExecutorService.RotatePrivateRegistryCredential:input_type -> nebula.executor.v1.RotatePrivateRegistryCredentialRequest
+	380, // 446: nebula.executor.v1.ExecutorService.RemovePrivateRegistry:input_type -> nebula.executor.v1.RemovePrivateRegistryRequest
+	382, // 447: nebula.executor.v1.ExecutorService.ListPrivateRegistries:input_type -> nebula.executor.v1.ListPrivateRegistriesRequest
+	385, // 448: nebula.executor.v1.ExecutorService.ReadPrivateRegistry:input_type -> nebula.executor.v1.ReadPrivateRegistryRequest
+	387, // 449: nebula.executor.v1.ExecutorService.PutContainerDefinition:input_type -> nebula.executor.v1.PutContainerDefinitionRequest
+	390, // 450: nebula.executor.v1.ExecutorService.RemoveContainerDefinition:input_type -> nebula.executor.v1.RemoveContainerDefinitionRequest
+	392, // 451: nebula.executor.v1.ExecutorService.ListContainerDefinitions:input_type -> nebula.executor.v1.ListContainerDefinitionsRequest
+	395, // 452: nebula.executor.v1.ExecutorService.ListContainerRecreations:input_type -> nebula.executor.v1.ListContainerRecreationsRequest
+	404, // 453: nebula.executor.v1.ExecutorService.SetContainerRecoveryPlan:input_type -> nebula.executor.v1.SetContainerRecoveryPlanRequest
+	406, // 454: nebula.executor.v1.ExecutorService.ClearContainerRecoveryPlan:input_type -> nebula.executor.v1.ClearContainerRecoveryPlanRequest
+	408, // 455: nebula.executor.v1.ExecutorService.ResolveContainerRecreation:input_type -> nebula.executor.v1.ResolveContainerRecreationRequest
+	412, // 456: nebula.executor.v1.ExecutorService.ProbeNetDevice:input_type -> nebula.executor.v1.ProbeNetDeviceRequest
+	414, // 457: nebula.executor.v1.ExecutorService.RegisterNetDevice:input_type -> nebula.executor.v1.RegisterNetDeviceRequest
+	416, // 458: nebula.executor.v1.ExecutorService.SetNetDeviceCredential:input_type -> nebula.executor.v1.SetNetDeviceCredentialRequest
+	418, // 459: nebula.executor.v1.ExecutorService.RotateNetDeviceCredential:input_type -> nebula.executor.v1.RotateNetDeviceCredentialRequest
+	420, // 460: nebula.executor.v1.ExecutorService.SetNetDeviceLogCredential:input_type -> nebula.executor.v1.SetNetDeviceLogCredentialRequest
+	422, // 461: nebula.executor.v1.ExecutorService.RotateNetDeviceLogCredential:input_type -> nebula.executor.v1.RotateNetDeviceLogCredentialRequest
+	424, // 462: nebula.executor.v1.ExecutorService.ProposeNetDeviceRepin:input_type -> nebula.executor.v1.ProposeNetDeviceRepinRequest
+	426, // 463: nebula.executor.v1.ExecutorService.CommitNetDeviceRepin:input_type -> nebula.executor.v1.CommitNetDeviceRepinRequest
+	428, // 464: nebula.executor.v1.ExecutorService.BlockNetDevice:input_type -> nebula.executor.v1.BlockNetDeviceRequest
+	430, // 465: nebula.executor.v1.ExecutorService.UnblockNetDevice:input_type -> nebula.executor.v1.UnblockNetDeviceRequest
+	432, // 466: nebula.executor.v1.ExecutorService.RemoveNetDevice:input_type -> nebula.executor.v1.RemoveNetDeviceRequest
+	434, // 467: nebula.executor.v1.ExecutorService.ListNetDevices:input_type -> nebula.executor.v1.ListNetDevicesRequest
+	436, // 468: nebula.executor.v1.ExecutorService.ReadNetDevice:input_type -> nebula.executor.v1.ReadNetDeviceRequest
+	463, // 469: nebula.executor.v1.ExecutorService.GetIntegrityStatus:input_type -> nebula.executor.v1.GetIntegrityStatusRequest
+	468, // 470: nebula.executor.v1.ExecutorService.AckIntegrityFinding:input_type -> nebula.executor.v1.AckIntegrityFindingRequest
+	470, // 471: nebula.executor.v1.ExecutorService.CompareBaselineList:input_type -> nebula.executor.v1.CompareBaselineListRequest
+	476, // 472: nebula.executor.v1.ExecutorService.ProposeBaseline:input_type -> nebula.executor.v1.ProposeBaselineRequest
+	480, // 473: nebula.executor.v1.ExecutorService.ListPendingBaselines:input_type -> nebula.executor.v1.ListPendingBaselinesRequest
+	482, // 474: nebula.executor.v1.ExecutorService.CommitBaselineProposal:input_type -> nebula.executor.v1.CommitBaselineProposalRequest
+	484, // 475: nebula.executor.v1.ExecutorService.ApproveBaselineCLI:input_type -> nebula.executor.v1.ApproveBaselineCLIRequest
+	486, // 476: nebula.executor.v1.ExecutorService.GetApprovedBaselineDigest:input_type -> nebula.executor.v1.GetApprovedBaselineDigestRequest
+	37,  // 477: nebula.executor.v1.ExecutorService.GetStatus:output_type -> nebula.executor.v1.GetStatusResponse
+	39,  // 478: nebula.executor.v1.ExecutorService.ProposeExecution:output_type -> nebula.executor.v1.ProposeExecutionResponse
+	41,  // 479: nebula.executor.v1.ExecutorService.SubmitAssertion:output_type -> nebula.executor.v1.SubmitAssertionResponse
+	43,  // 480: nebula.executor.v1.ExecutorService.BeginPrivilegedSession:output_type -> nebula.executor.v1.BeginPrivilegedSessionResponse
+	45,  // 481: nebula.executor.v1.ExecutorService.CompletePrivilegedSession:output_type -> nebula.executor.v1.CompletePrivilegedSessionResponse
+	47,  // 482: nebula.executor.v1.ExecutorService.GetSessionState:output_type -> nebula.executor.v1.GetSessionStateResponse
+	49,  // 483: nebula.executor.v1.ExecutorService.AuthorizeRun:output_type -> nebula.executor.v1.AuthorizeRunResponse
+	178, // 484: nebula.executor.v1.ExecutorService.RunAttached:output_type -> nebula.executor.v1.RunAttachedResponse
+	180, // 485: nebula.executor.v1.ExecutorService.StartDurable:output_type -> nebula.executor.v1.StartDurableResponse
+	181, // 486: nebula.executor.v1.ExecutorService.GetRun:output_type -> nebula.executor.v1.GetRunResponse
+	51,  // 487: nebula.executor.v1.ExecutorService.Unlock:output_type -> nebula.executor.v1.UnlockResponse
+	53,  // 488: nebula.executor.v1.ExecutorService.Lock:output_type -> nebula.executor.v1.LockResponse
+	72,  // 489: nebula.executor.v1.ExecutorService.ListPending:output_type -> nebula.executor.v1.ListPendingResponse
+	74,  // 490: nebula.executor.v1.ExecutorService.ApproveCLI:output_type -> nebula.executor.v1.ApproveCLIResponse
+	76,  // 491: nebula.executor.v1.ExecutorService.GetPermitState:output_type -> nebula.executor.v1.GetPermitStateResponse
+	78,  // 492: nebula.executor.v1.ExecutorService.RejectPending:output_type -> nebula.executor.v1.RejectPendingResponse
+	80,  // 493: nebula.executor.v1.ExecutorService.TrustArtifact:output_type -> nebula.executor.v1.TrustArtifactResponse
+	82,  // 494: nebula.executor.v1.ExecutorService.UntrustArtifact:output_type -> nebula.executor.v1.UntrustArtifactResponse
+	85,  // 495: nebula.executor.v1.ExecutorService.ListTrustedArtifacts:output_type -> nebula.executor.v1.ListTrustedArtifactsResponse
+	87,  // 496: nebula.executor.v1.ExecutorService.SetHostCriticality:output_type -> nebula.executor.v1.SetHostCriticalityResponse
+	90,  // 497: nebula.executor.v1.ExecutorService.ListHostCriticality:output_type -> nebula.executor.v1.ListHostCriticalityResponse
+	92,  // 498: nebula.executor.v1.ExecutorService.CreateRegistrationCode:output_type -> nebula.executor.v1.CreateRegistrationCodeResponse
+	94,  // 499: nebula.executor.v1.ExecutorService.BeginRegistration:output_type -> nebula.executor.v1.BeginRegistrationResponse
+	96,  // 500: nebula.executor.v1.ExecutorService.FinishRegistration:output_type -> nebula.executor.v1.FinishRegistrationResponse
+	99,  // 501: nebula.executor.v1.ExecutorService.ListWebAuthnCredentials:output_type -> nebula.executor.v1.ListWebAuthnCredentialsResponse
+	101, // 502: nebula.executor.v1.ExecutorService.RemoveWebAuthnCredential:output_type -> nebula.executor.v1.RemoveWebAuthnCredentialResponse
+	149, // 503: nebula.executor.v1.ExecutorService.BeginLogin:output_type -> nebula.executor.v1.BeginLoginResponse
+	151, // 504: nebula.executor.v1.ExecutorService.FinishLogin:output_type -> nebula.executor.v1.FinishLoginResponse
+	153, // 505: nebula.executor.v1.ExecutorService.CheckCredential:output_type -> nebula.executor.v1.CheckCredentialResponse
+	155, // 506: nebula.executor.v1.ExecutorService.BeginTOTPSetup:output_type -> nebula.executor.v1.BeginTOTPSetupResponse
+	157, // 507: nebula.executor.v1.ExecutorService.ConfirmTOTPSetup:output_type -> nebula.executor.v1.ConfirmTOTPSetupResponse
+	159, // 508: nebula.executor.v1.ExecutorService.RemoveTOTP:output_type -> nebula.executor.v1.RemoveTOTPResponse
+	161, // 509: nebula.executor.v1.ExecutorService.GetTOTPStatus:output_type -> nebula.executor.v1.GetTOTPStatusResponse
+	163, // 510: nebula.executor.v1.ExecutorService.RecoveryLogin:output_type -> nebula.executor.v1.RecoveryLoginResponse
+	165, // 511: nebula.executor.v1.ExecutorService.FinishRecovery:output_type -> nebula.executor.v1.FinishRecoveryResponse
+	103, // 512: nebula.executor.v1.ExecutorService.ProbeHostKey:output_type -> nebula.executor.v1.ProbeHostKeyResponse
+	106, // 513: nebula.executor.v1.ExecutorService.PinHostKey:output_type -> nebula.executor.v1.PinHostKeyResponse
+	108, // 514: nebula.executor.v1.ExecutorService.UnpinHostKey:output_type -> nebula.executor.v1.UnpinHostKeyResponse
+	110, // 515: nebula.executor.v1.ExecutorService.ListHostKeys:output_type -> nebula.executor.v1.ListHostKeysResponse
+	112, // 516: nebula.executor.v1.ExecutorService.ProposeRepin:output_type -> nebula.executor.v1.ProposeRepinResponse
+	114, // 517: nebula.executor.v1.ExecutorService.CommitRepin:output_type -> nebula.executor.v1.CommitRepinResponse
+	117, // 518: nebula.executor.v1.ExecutorService.ProposeEnroll:output_type -> nebula.executor.v1.ProposeEnrollResponse
+	120, // 519: nebula.executor.v1.ExecutorService.CommitEnroll:output_type -> nebula.executor.v1.CommitEnrollResponse
+	123, // 520: nebula.executor.v1.ExecutorService.CreateEnrollOffer:output_type -> nebula.executor.v1.CreateEnrollOfferResponse
+	127, // 521: nebula.executor.v1.ExecutorService.FetchEnrollScript:output_type -> nebula.executor.v1.FetchEnrollScriptResponse
+	128, // 522: nebula.executor.v1.ExecutorService.ShowEnrollScript:output_type -> nebula.executor.v1.ShowEnrollScriptResponse
+	129, // 523: nebula.executor.v1.ExecutorService.DownloadEnrollScript:output_type -> nebula.executor.v1.DownloadEnrollScriptResponse
+	131, // 524: nebula.executor.v1.ExecutorService.RevokeEnrollOffer:output_type -> nebula.executor.v1.RevokeEnrollOfferResponse
+	134, // 525: nebula.executor.v1.ExecutorService.ListEnrollOffers:output_type -> nebula.executor.v1.ListEnrollOffersResponse
+	137, // 526: nebula.executor.v1.ExecutorService.SubmitPairingCode:output_type -> nebula.executor.v1.SubmitPairingCodeResponse
+	139, // 527: nebula.executor.v1.ExecutorService.CommitPairedEnroll:output_type -> nebula.executor.v1.CommitPairedEnrollResponse
+	142, // 528: nebula.executor.v1.ExecutorService.ProposeGuestJoin:output_type -> nebula.executor.v1.ProposeGuestJoinResponse
+	144, // 529: nebula.executor.v1.ExecutorService.CommitGuestJoin:output_type -> nebula.executor.v1.CommitGuestJoinResponse
+	167, // 530: nebula.executor.v1.ExecutorService.GetSSHPublicKey:output_type -> nebula.executor.v1.GetSSHPublicKeyResponse
+	147, // 531: nebula.executor.v1.ExecutorService.TestConnection:output_type -> nebula.executor.v1.TestConnectionResponse
+	169, // 532: nebula.executor.v1.ExecutorService.InitVault:output_type -> nebula.executor.v1.InitVaultResponse
+	171, // 533: nebula.executor.v1.ExecutorService.SetSecret:output_type -> nebula.executor.v1.SetSecretResponse
+	174, // 534: nebula.executor.v1.ExecutorService.ListSecrets:output_type -> nebula.executor.v1.ListSecretsResponse
+	176, // 535: nebula.executor.v1.ExecutorService.DeleteSecret:output_type -> nebula.executor.v1.DeleteSecretResponse
+	63,  // 536: nebula.executor.v1.ExecutorService.BeginGate:output_type -> nebula.executor.v1.BeginGateResponse
+	65,  // 537: nebula.executor.v1.ExecutorService.CommitGate:output_type -> nebula.executor.v1.CommitGateResponse
+	67,  // 538: nebula.executor.v1.ExecutorService.AbortRollout:output_type -> nebula.executor.v1.AbortRolloutResponse
+	69,  // 539: nebula.executor.v1.ExecutorService.GetRollout:output_type -> nebula.executor.v1.GetRolloutResponse
+	71,  // 540: nebula.executor.v1.ExecutorService.ApproveGateCLI:output_type -> nebula.executor.v1.ApproveGateCLIResponse
+	201, // 541: nebula.executor.v1.ExecutorService.BeginTrustArtifact:output_type -> nebula.executor.v1.BeginTrustArtifactResponse
+	203, // 542: nebula.executor.v1.ExecutorService.CommitTrustArtifact:output_type -> nebula.executor.v1.CommitTrustArtifactResponse
+	205, // 543: nebula.executor.v1.ExecutorService.GetArtifactTrust:output_type -> nebula.executor.v1.GetArtifactTrustResponse
+	208, // 544: nebula.executor.v1.ExecutorService.RegisterModule:output_type -> nebula.executor.v1.RegisterModuleResponse
+	210, // 545: nebula.executor.v1.ExecutorService.AddSigner:output_type -> nebula.executor.v1.AddSignerResponse
+	212, // 546: nebula.executor.v1.ExecutorService.RemoveSigner:output_type -> nebula.executor.v1.RemoveSignerResponse
+	214, // 547: nebula.executor.v1.ExecutorService.ConfirmModuleSigner:output_type -> nebula.executor.v1.ConfirmModuleSignerResponse
+	218, // 548: nebula.executor.v1.ExecutorService.ListSigners:output_type -> nebula.executor.v1.ListSignersResponse
+	185, // 549: nebula.executor.v1.ExecutorService.ProposeScheduleGrant:output_type -> nebula.executor.v1.ProposeScheduleGrantResponse
+	188, // 550: nebula.executor.v1.ExecutorService.CommitScheduleGrant:output_type -> nebula.executor.v1.CommitScheduleGrantResponse
+	191, // 551: nebula.executor.v1.ExecutorService.ListPendingScheduleGrants:output_type -> nebula.executor.v1.ListPendingScheduleGrantsResponse
+	193, // 552: nebula.executor.v1.ExecutorService.ApproveScheduleGrantCLI:output_type -> nebula.executor.v1.ApproveScheduleGrantCLIResponse
+	195, // 553: nebula.executor.v1.ExecutorService.ListScheduleGrants:output_type -> nebula.executor.v1.ListScheduleGrantsResponse
+	197, // 554: nebula.executor.v1.ExecutorService.RevokeScheduleGrant:output_type -> nebula.executor.v1.RevokeScheduleGrantResponse
+	199, // 555: nebula.executor.v1.ExecutorService.RunScheduled:output_type -> nebula.executor.v1.RunScheduledResponse
+	320, // 556: nebula.executor.v1.ExecutorService.ProposeReadGrant:output_type -> nebula.executor.v1.ProposeReadGrantResponse
+	323, // 557: nebula.executor.v1.ExecutorService.CommitReadGrant:output_type -> nebula.executor.v1.CommitReadGrantResponse
+	326, // 558: nebula.executor.v1.ExecutorService.ListPendingReadGrants:output_type -> nebula.executor.v1.ListPendingReadGrantsResponse
+	328, // 559: nebula.executor.v1.ExecutorService.ApproveReadGrantCLI:output_type -> nebula.executor.v1.ApproveReadGrantCLIResponse
+	330, // 560: nebula.executor.v1.ExecutorService.ListReadGrants:output_type -> nebula.executor.v1.ListReadGrantsResponse
+	332, // 561: nebula.executor.v1.ExecutorService.RevokeReadGrant:output_type -> nebula.executor.v1.RevokeReadGrantResponse
+	334, // 562: nebula.executor.v1.ExecutorService.RunReadGrant:output_type -> nebula.executor.v1.RunReadGrantResponse
+	343, // 563: nebula.executor.v1.ExecutorService.ProposeBatch:output_type -> nebula.executor.v1.ProposeBatchResponse
+	345, // 564: nebula.executor.v1.ExecutorService.CommitBatch:output_type -> nebula.executor.v1.CommitBatchResponse
+	347, // 565: nebula.executor.v1.ExecutorService.ReviewBatch:output_type -> nebula.executor.v1.ReviewBatchResponse
+	349, // 566: nebula.executor.v1.ExecutorService.ApproveBatchCLI:output_type -> nebula.executor.v1.ApproveBatchCLIResponse
+	351, // 567: nebula.executor.v1.ExecutorService.GetBatchStatus:output_type -> nebula.executor.v1.GetBatchStatusResponse
+	354, // 568: nebula.executor.v1.ExecutorService.GetBatchCredentialVersions:output_type -> nebula.executor.v1.GetBatchCredentialVersionsResponse
+	356, // 569: nebula.executor.v1.ExecutorService.RunBatchMember:output_type -> nebula.executor.v1.RunBatchMemberResponse
+	362, // 570: nebula.executor.v1.ExecutorService.ReviewBuiltinTrust:output_type -> nebula.executor.v1.ReviewBuiltinTrustResponse
+	367, // 571: nebula.executor.v1.ExecutorService.CommitBuiltinTrust:output_type -> nebula.executor.v1.CommitBuiltinTrustResponse
+	366, // 572: nebula.executor.v1.ExecutorService.UnpinBuiltinVersion:output_type -> nebula.executor.v1.UnpinBuiltinVersionResponse
+	370, // 573: nebula.executor.v1.ExecutorService.GetBuiltinTrustStatus:output_type -> nebula.executor.v1.GetBuiltinTrustStatusResponse
+	373, // 574: nebula.executor.v1.ExecutorService.ReviewRootRotation:output_type -> nebula.executor.v1.ReviewRootRotationResponse
+	375, // 575: nebula.executor.v1.ExecutorService.CommitRootRotation:output_type -> nebula.executor.v1.CommitRootRotationResponse
+	221, // 576: nebula.executor.v1.ExecutorService.ListEvents:output_type -> nebula.executor.v1.ListEventsResponse
+	229, // 577: nebula.executor.v1.ExecutorService.BackupExecutor:output_type -> nebula.executor.v1.BackupExecutorResponse
+	226, // 578: nebula.executor.v1.ExecutorService.BackupExecutorStream:output_type -> nebula.executor.v1.BackupExecutorStreamResponse
+	267, // 579: nebula.executor.v1.ExecutorService.ProbePVERemote:output_type -> nebula.executor.v1.ProbePVERemoteResponse
+	280, // 580: nebula.executor.v1.ExecutorService.AddPVERemote:output_type -> nebula.executor.v1.AddPVERemoteResponse
+	281, // 581: nebula.executor.v1.ExecutorService.RotatePVEToken:output_type -> nebula.executor.v1.RotatePVETokenResponse
+	282, // 582: nebula.executor.v1.ExecutorService.RemovePVERemote:output_type -> nebula.executor.v1.RemovePVERemoteResponse
+	277, // 583: nebula.executor.v1.ExecutorService.ListPVEAdminRemotes:output_type -> nebula.executor.v1.ListPVEAdminRemotesResponse
+	276, // 584: nebula.executor.v1.ExecutorService.SetPVERemoteSite:output_type -> nebula.executor.v1.SetPVERemoteSiteResponse
+	284, // 585: nebula.executor.v1.ExecutorService.ProposePVERepin:output_type -> nebula.executor.v1.ProposePVERepinResponse
+	283, // 586: nebula.executor.v1.ExecutorService.CommitPVERepin:output_type -> nebula.executor.v1.CommitPVERepinResponse
+	287, // 587: nebula.executor.v1.ExecutorService.ProposePVEGuestPower:output_type -> nebula.executor.v1.ProposePVEGuestPowerResponse
+	290, // 588: nebula.executor.v1.ExecutorService.CommitPVEGuestPower:output_type -> nebula.executor.v1.CommitPVEGuestPowerResponse
+	294, // 589: nebula.executor.v1.ExecutorService.ProposePVEGuestSnapshot:output_type -> nebula.executor.v1.ProposePVEGuestSnapshotResponse
+	296, // 590: nebula.executor.v1.ExecutorService.CommitPVEGuestSnapshot:output_type -> nebula.executor.v1.CommitPVEGuestSnapshotResponse
+	302, // 591: nebula.executor.v1.ExecutorService.ProposePVEGuestProvision:output_type -> nebula.executor.v1.ProposePVEGuestProvisionResponse
+	304, // 592: nebula.executor.v1.ExecutorService.CommitPVEGuestProvision:output_type -> nebula.executor.v1.CommitPVEGuestProvisionResponse
+	307, // 593: nebula.executor.v1.ExecutorService.ProposePVEImagePrepare:output_type -> nebula.executor.v1.ProposePVEImagePrepareResponse
+	309, // 594: nebula.executor.v1.ExecutorService.CommitPVEImagePrepare:output_type -> nebula.executor.v1.CommitPVEImagePrepareResponse
+	314, // 595: nebula.executor.v1.ExecutorService.ListPVEImages:output_type -> nebula.executor.v1.ListPVEImagesResponse
+	316, // 596: nebula.executor.v1.ExecutorService.AddPVELocalImage:output_type -> nebula.executor.v1.AddPVELocalImageResponse
+	318, // 597: nebula.executor.v1.ExecutorService.RemovePVELocalImage:output_type -> nebula.executor.v1.RemovePVELocalImageResponse
+	233, // 598: nebula.executor.v1.ExecutorService.ListPVERemotes:output_type -> nebula.executor.v1.ListPVERemotesResponse
+	238, // 599: nebula.executor.v1.ExecutorService.ReadPVE:output_type -> nebula.executor.v1.ReadPVEResponse
+	377, // 600: nebula.executor.v1.ExecutorService.AddPrivateRegistry:output_type -> nebula.executor.v1.AddPrivateRegistryResponse
+	379, // 601: nebula.executor.v1.ExecutorService.RotatePrivateRegistryCredential:output_type -> nebula.executor.v1.RotatePrivateRegistryCredentialResponse
+	381, // 602: nebula.executor.v1.ExecutorService.RemovePrivateRegistry:output_type -> nebula.executor.v1.RemovePrivateRegistryResponse
+	383, // 603: nebula.executor.v1.ExecutorService.ListPrivateRegistries:output_type -> nebula.executor.v1.ListPrivateRegistriesResponse
+	386, // 604: nebula.executor.v1.ExecutorService.ReadPrivateRegistry:output_type -> nebula.executor.v1.ReadPrivateRegistryResponse
+	389, // 605: nebula.executor.v1.ExecutorService.PutContainerDefinition:output_type -> nebula.executor.v1.PutContainerDefinitionResponse
+	391, // 606: nebula.executor.v1.ExecutorService.RemoveContainerDefinition:output_type -> nebula.executor.v1.RemoveContainerDefinitionResponse
+	393, // 607: nebula.executor.v1.ExecutorService.ListContainerDefinitions:output_type -> nebula.executor.v1.ListContainerDefinitionsResponse
+	396, // 608: nebula.executor.v1.ExecutorService.ListContainerRecreations:output_type -> nebula.executor.v1.ListContainerRecreationsResponse
+	405, // 609: nebula.executor.v1.ExecutorService.SetContainerRecoveryPlan:output_type -> nebula.executor.v1.SetContainerRecoveryPlanResponse
+	407, // 610: nebula.executor.v1.ExecutorService.ClearContainerRecoveryPlan:output_type -> nebula.executor.v1.ClearContainerRecoveryPlanResponse
+	409, // 611: nebula.executor.v1.ExecutorService.ResolveContainerRecreation:output_type -> nebula.executor.v1.ResolveContainerRecreationResponse
+	413, // 612: nebula.executor.v1.ExecutorService.ProbeNetDevice:output_type -> nebula.executor.v1.ProbeNetDeviceResponse
+	415, // 613: nebula.executor.v1.ExecutorService.RegisterNetDevice:output_type -> nebula.executor.v1.RegisterNetDeviceResponse
+	417, // 614: nebula.executor.v1.ExecutorService.SetNetDeviceCredential:output_type -> nebula.executor.v1.SetNetDeviceCredentialResponse
+	419, // 615: nebula.executor.v1.ExecutorService.RotateNetDeviceCredential:output_type -> nebula.executor.v1.RotateNetDeviceCredentialResponse
+	421, // 616: nebula.executor.v1.ExecutorService.SetNetDeviceLogCredential:output_type -> nebula.executor.v1.SetNetDeviceLogCredentialResponse
+	423, // 617: nebula.executor.v1.ExecutorService.RotateNetDeviceLogCredential:output_type -> nebula.executor.v1.RotateNetDeviceLogCredentialResponse
+	425, // 618: nebula.executor.v1.ExecutorService.ProposeNetDeviceRepin:output_type -> nebula.executor.v1.ProposeNetDeviceRepinResponse
+	427, // 619: nebula.executor.v1.ExecutorService.CommitNetDeviceRepin:output_type -> nebula.executor.v1.CommitNetDeviceRepinResponse
+	429, // 620: nebula.executor.v1.ExecutorService.BlockNetDevice:output_type -> nebula.executor.v1.BlockNetDeviceResponse
+	431, // 621: nebula.executor.v1.ExecutorService.UnblockNetDevice:output_type -> nebula.executor.v1.UnblockNetDeviceResponse
+	433, // 622: nebula.executor.v1.ExecutorService.RemoveNetDevice:output_type -> nebula.executor.v1.RemoveNetDeviceResponse
+	435, // 623: nebula.executor.v1.ExecutorService.ListNetDevices:output_type -> nebula.executor.v1.ListNetDevicesResponse
+	437, // 624: nebula.executor.v1.ExecutorService.ReadNetDevice:output_type -> nebula.executor.v1.ReadNetDeviceResponse
+	467, // 625: nebula.executor.v1.ExecutorService.GetIntegrityStatus:output_type -> nebula.executor.v1.GetIntegrityStatusResponse
+	469, // 626: nebula.executor.v1.ExecutorService.AckIntegrityFinding:output_type -> nebula.executor.v1.AckIntegrityFindingResponse
+	474, // 627: nebula.executor.v1.ExecutorService.CompareBaselineList:output_type -> nebula.executor.v1.CompareBaselineListResponse
+	477, // 628: nebula.executor.v1.ExecutorService.ProposeBaseline:output_type -> nebula.executor.v1.ProposeBaselineResponse
+	481, // 629: nebula.executor.v1.ExecutorService.ListPendingBaselines:output_type -> nebula.executor.v1.ListPendingBaselinesResponse
+	483, // 630: nebula.executor.v1.ExecutorService.CommitBaselineProposal:output_type -> nebula.executor.v1.CommitBaselineProposalResponse
+	485, // 631: nebula.executor.v1.ExecutorService.ApproveBaselineCLI:output_type -> nebula.executor.v1.ApproveBaselineCLIResponse
+	487, // 632: nebula.executor.v1.ExecutorService.GetApprovedBaselineDigest:output_type -> nebula.executor.v1.GetApprovedBaselineDigestResponse
+	477, // [477:633] is the sub-list for method output_type
+	321, // [321:477] is the sub-list for method input_type
+	321, // [321:321] is the sub-list for extension type_name
+	321, // [321:321] is the sub-list for extension extendee
+	0,   // [0:321] is the sub-list for field type_name
 }
 
 func init() { file_nebula_executor_v1_executor_proto_init() }
@@ -35563,12 +35834,17 @@ func file_nebula_executor_v1_executor_proto_init() {
 	if File_nebula_executor_v1_executor_proto != nil {
 		return
 	}
-	file_nebula_executor_v1_executor_proto_msgTypes[199].OneofWrappers = []any{
+	file_nebula_executor_v1_executor_proto_msgTypes[192].OneofWrappers = []any{
+		(*BackupExecutorStreamResponse_Header)(nil),
+		(*BackupExecutorStreamResponse_File)(nil),
+		(*BackupExecutorStreamResponse_Data)(nil),
+	}
+	file_nebula_executor_v1_executor_proto_msgTypes[203].OneofWrappers = []any{
 		(*ReadPVERequest_Node)(nil),
 		(*ReadPVERequest_Guest)(nil),
 		(*ReadPVERequest_Metrics)(nil),
 	}
-	file_nebula_executor_v1_executor_proto_msgTypes[200].OneofWrappers = []any{
+	file_nebula_executor_v1_executor_proto_msgTypes[204].OneofWrappers = []any{
 		(*ReadPVEResponse_Nodes)(nil),
 		(*ReadPVEResponse_Guests)(nil),
 		(*ReadPVEResponse_GuestConfig)(nil),
@@ -35580,11 +35856,11 @@ func file_nebula_executor_v1_executor_proto_init() {
 		(*ReadPVEResponse_Backups)(nil),
 		(*ReadPVEResponse_Metrics)(nil),
 	}
-	file_nebula_executor_v1_executor_proto_msgTypes[366].OneofWrappers = []any{
+	file_nebula_executor_v1_executor_proto_msgTypes[370].OneofWrappers = []any{
 		(*SetContainerRecoveryPlanRequest_Reference)(nil),
 		(*SetContainerRecoveryPlanRequest_NoPersistentData)(nil),
 	}
-	file_nebula_executor_v1_executor_proto_msgTypes[399].OneofWrappers = []any{
+	file_nebula_executor_v1_executor_proto_msgTypes[403].OneofWrappers = []any{
 		(*ReadNetDeviceResponse_CbsVersion)(nil),
 		(*ReadNetDeviceResponse_CbsVlans)(nil),
 		(*ReadNetDeviceResponse_CbsInterfaces)(nil),
@@ -35598,15 +35874,15 @@ func file_nebula_executor_v1_executor_proto_init() {
 		(*ReadNetDeviceResponse_PanosLogTrafficHourly)(nil),
 		(*ReadNetDeviceResponse_PanosLogThreatHourly)(nil),
 	}
-	file_nebula_executor_v1_executor_proto_msgTypes[403].OneofWrappers = []any{}
-	file_nebula_executor_v1_executor_proto_msgTypes[419].OneofWrappers = []any{}
+	file_nebula_executor_v1_executor_proto_msgTypes[407].OneofWrappers = []any{}
+	file_nebula_executor_v1_executor_proto_msgTypes[423].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nebula_executor_v1_executor_proto_rawDesc), len(file_nebula_executor_v1_executor_proto_rawDesc)),
 			NumEnums:      34,
-			NumMessages:   451,
+			NumMessages:   455,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

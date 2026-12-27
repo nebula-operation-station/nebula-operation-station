@@ -496,7 +496,8 @@ func (v *vulnService) sweepOnce(ctx context.Context) (vulnstore.PruneResult, err
 			"basis_error", basisErrs)
 	}
 	attrs := []any{"resumed", res.ResumedRuns, "aborted", res.AbortedRuns, "deleted_findings", res.DeletedFindings,
-		"cleared_assessment", res.ClearedAssessment, "deleted_runs", res.DeletedRuns, "deleted_history", res.DeletedHistory}
+		"cleared_assessment", res.ClearedAssessment, "deleted_runs", res.DeletedRuns, "deleted_history", res.DeletedHistory,
+		"deleted_reported", res.DeletedReported}
 	if err != nil {
 		v.log.Error("vulnerability store: sweep", append(attrs, "error", err)...)
 	} else if res != (vulnstore.PruneResult{}) {

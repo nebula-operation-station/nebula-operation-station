@@ -527,7 +527,12 @@ service ExecutorService {
 
   // Backup (M10-2). Role: admin. The executor's part of `nebula backup`:
   // a checked snapshot of executor.db and the encrypted SSH key files.
+  // One response, so at most 48 MiB; newer callers use BackupExecutorStream.
   rpc BackupExecutor(BackupExecutorRequest) returns (BackupExecutorResponse);
+
+  // Backup in pieces. Role: admin. The same files as BackupExecutor, for an
+  // executor.db that does not fit one response.
+  rpc BackupExecutorStream(BackupExecutorStreamRequest) returns (stream BackupExecutorStreamResponse);
 
   // Local PVE credential administration. Role: admin for every method.
   rpc ProbePVERemote(ProbePVERemoteRequest) returns (ProbePVERemoteResponse);
@@ -2203,6 +2208,30 @@ message BackupFile {
   string name = 1;
   uint32 mode = 2;
   bytes data = 3;
+}
+
+message BackupExecutorStreamRequest {}
+
+// One piece of the executor's part of a backup: the header first, then for
+// every file its start and its data in order, until size bytes were sent.
+message BackupExecutorStreamResponse {
+  oneof part {
+    BackupStreamHeader header = 1;
+    BackupStreamFile file = 2;
+    bytes data = 3;
+  }
+}
+
+message BackupStreamHeader {
+  int32 schema_version = 1;
+  string version = 2;
+}
+
+// The start of one file; name and mode as in BackupFile.
+message BackupStreamFile {
+  string name = 1;
+  uint32 mode = 2;
+  int64 size = 3;
 }
 
 message BackupExecutorResponse {

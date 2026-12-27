@@ -102,3 +102,41 @@ func TestStaleness(t *testing.T) {
 		t.Fatal("not offline after 48 h")
 	}
 }
+
+// The reported keys go as soon as a run has ended; those of a running run
+// stay, because its complete needs them to tell omitted findings apart.
+func TestPruneDeletesReportedKeysOfEndedRuns(t *testing.T) {
+	e := newEnv(t)
+	items := e.seed(t, "web01", 3) // a completed run that reported 3 findings
+	r := e.start(t)
+	e.submit(t, r, 0, []Subject{hostSubj("web01")}, items[0], items[1])
+	reported := func(runID string) (n int) {
+		t.Helper()
+		if err := e.st.db.QueryRow(`SELECT count(*) FROM vuln_run_reported WHERE run_id = ?`, runID).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	res, err := e.st.Prune(e.ctx)
+	if err != nil || res.DeletedReported != 3 || res.DeletedRuns != 0 {
+		t.Fatalf("prune beside a running run = %+v, %v", res, err)
+	}
+	if n := reported(r.ID); n != 2 {
+		t.Fatalf("running run has %d reported keys, want 2", n)
+	}
+	e.complete(t, r)
+	e.wantState(t, items[0].Finding.Key, StateOpen, "")
+	e.wantState(t, items[1].Finding.Key, StateOpen, "")
+	if f := e.get(t, items[2].Finding.Key); f.State != StateFixed {
+		t.Fatalf("omitted finding is %s", f.State)
+	}
+	if res, err := e.st.Prune(e.ctx); err != nil || res.DeletedReported != 2 || reported(r.ID) != 0 {
+		t.Fatalf("prune after the run = %+v, %v", res, err)
+	}
+	if _, err := loadRun(e.ctx, e.st.db, r.ID); err != nil {
+		t.Fatalf("run record gone: %v", err)
+	}
+	if res, err := e.st.Prune(e.ctx); err != nil || res.DeletedReported != 0 {
+		t.Fatalf("second prune = %+v, %v", res, err)
+	}
+}

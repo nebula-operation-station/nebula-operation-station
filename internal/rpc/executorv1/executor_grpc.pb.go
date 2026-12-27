@@ -122,6 +122,7 @@ const (
 	ExecutorService_CommitRootRotation_FullMethodName              = "/nebula.executor.v1.ExecutorService/CommitRootRotation"
 	ExecutorService_ListEvents_FullMethodName                      = "/nebula.executor.v1.ExecutorService/ListEvents"
 	ExecutorService_BackupExecutor_FullMethodName                  = "/nebula.executor.v1.ExecutorService/BackupExecutor"
+	ExecutorService_BackupExecutorStream_FullMethodName            = "/nebula.executor.v1.ExecutorService/BackupExecutorStream"
 	ExecutorService_ProbePVERemote_FullMethodName                  = "/nebula.executor.v1.ExecutorService/ProbePVERemote"
 	ExecutorService_AddPVERemote_FullMethodName                    = "/nebula.executor.v1.ExecutorService/AddPVERemote"
 	ExecutorService_RotatePVEToken_FullMethodName                  = "/nebula.executor.v1.ExecutorService/RotatePVEToken"
@@ -586,7 +587,11 @@ type ExecutorServiceClient interface {
 	ListEvents(ctx context.Context, in *ListEventsRequest, opts ...grpc.CallOption) (*ListEventsResponse, error)
 	// Backup (M10-2). Role: admin. The executor's part of `nebula backup`:
 	// a checked snapshot of executor.db and the encrypted SSH key files.
+	// One response, so at most 48 MiB; newer callers use BackupExecutorStream.
 	BackupExecutor(ctx context.Context, in *BackupExecutorRequest, opts ...grpc.CallOption) (*BackupExecutorResponse, error)
+	// Backup in pieces. Role: admin. The same files as BackupExecutor, for an
+	// executor.db that does not fit one response.
+	BackupExecutorStream(ctx context.Context, in *BackupExecutorStreamRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[BackupExecutorStreamResponse], error)
 	// Local PVE credential administration. Role: admin for every method.
 	ProbePVERemote(ctx context.Context, in *ProbePVERemoteRequest, opts ...grpc.CallOption) (*ProbePVERemoteResponse, error)
 	AddPVERemote(ctx context.Context, in *AddPVERemoteRequest, opts ...grpc.CallOption) (*AddPVERemoteResponse, error)
@@ -1850,6 +1855,25 @@ func (c *executorServiceClient) BackupExecutor(ctx context.Context, in *BackupEx
 	return out, nil
 }
 
+func (c *executorServiceClient) BackupExecutorStream(ctx context.Context, in *BackupExecutorStreamRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[BackupExecutorStreamResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &ExecutorService_ServiceDesc.Streams[0], ExecutorService_BackupExecutorStream_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[BackupExecutorStreamRequest, BackupExecutorStreamResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ExecutorService_BackupExecutorStreamClient = grpc.ServerStreamingClient[BackupExecutorStreamResponse]
+
 func (c *executorServiceClient) ProbePVERemote(ctx context.Context, in *ProbePVERemoteRequest, opts ...grpc.CallOption) (*ProbePVERemoteResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ProbePVERemoteResponse)
@@ -2332,7 +2356,7 @@ func (c *executorServiceClient) AckIntegrityFinding(ctx context.Context, in *Ack
 
 func (c *executorServiceClient) CompareBaselineList(ctx context.Context, opts ...grpc.CallOption) (grpc.ClientStreamingClient[CompareBaselineListRequest, CompareBaselineListResponse], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	stream, err := c.cc.NewStream(ctx, &ExecutorService_ServiceDesc.Streams[0], ExecutorService_CompareBaselineList_FullMethodName, cOpts...)
+	stream, err := c.cc.NewStream(ctx, &ExecutorService_ServiceDesc.Streams[1], ExecutorService_CompareBaselineList_FullMethodName, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -2801,7 +2825,11 @@ type ExecutorServiceServer interface {
 	ListEvents(context.Context, *ListEventsRequest) (*ListEventsResponse, error)
 	// Backup (M10-2). Role: admin. The executor's part of `nebula backup`:
 	// a checked snapshot of executor.db and the encrypted SSH key files.
+	// One response, so at most 48 MiB; newer callers use BackupExecutorStream.
 	BackupExecutor(context.Context, *BackupExecutorRequest) (*BackupExecutorResponse, error)
+	// Backup in pieces. Role: admin. The same files as BackupExecutor, for an
+	// executor.db that does not fit one response.
+	BackupExecutorStream(*BackupExecutorStreamRequest, grpc.ServerStreamingServer[BackupExecutorStreamResponse]) error
 	// Local PVE credential administration. Role: admin for every method.
 	ProbePVERemote(context.Context, *ProbePVERemoteRequest) (*ProbePVERemoteResponse, error)
 	AddPVERemote(context.Context, *AddPVERemoteRequest) (*AddPVERemoteResponse, error)
@@ -3357,6 +3385,9 @@ func (UnimplementedExecutorServiceServer) ListEvents(context.Context, *ListEvent
 }
 func (UnimplementedExecutorServiceServer) BackupExecutor(context.Context, *BackupExecutorRequest) (*BackupExecutorResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method BackupExecutor not implemented")
+}
+func (UnimplementedExecutorServiceServer) BackupExecutorStream(*BackupExecutorStreamRequest, grpc.ServerStreamingServer[BackupExecutorStreamResponse]) error {
+	return status.Error(codes.Unimplemented, "method BackupExecutorStream not implemented")
 }
 func (UnimplementedExecutorServiceServer) ProbePVERemote(context.Context, *ProbePVERemoteRequest) (*ProbePVERemoteResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ProbePVERemote not implemented")
@@ -5359,6 +5390,17 @@ func _ExecutorService_BackupExecutor_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _ExecutorService_BackupExecutorStream_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(BackupExecutorStreamRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(ExecutorServiceServer).BackupExecutorStream(m, &grpc.GenericServerStream[BackupExecutorStreamRequest, BackupExecutorStreamResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type ExecutorService_BackupExecutorStreamServer = grpc.ServerStreamingServer[BackupExecutorStreamResponse]
+
 func _ExecutorService_ProbePVERemote_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ProbePVERemoteRequest)
 	if err := dec(in); err != nil {
@@ -6945,6 +6987,11 @@ var ExecutorService_ServiceDesc = grpc.ServiceDesc{
 		},
 	},
 	Streams: []grpc.StreamDesc{
+		{
+			StreamName:    "BackupExecutorStream",
+			Handler:       _ExecutorService_BackupExecutorStream_Handler,
+			ServerStreams: true,
+		},
 		{
 			StreamName:    "CompareBaselineList",
 			Handler:       _ExecutorService_CompareBaselineList_Handler,

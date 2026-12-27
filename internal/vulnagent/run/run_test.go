@@ -1014,3 +1014,43 @@ func TestValidateLLMURL(t *testing.T) {
 		}
 	}
 }
+
+// The tracker is stored slim and matched from the slim form; a snapshot an
+// earlier version stored as fetched is converted on the next run, with the
+// same snapshot ID and the same findings.
+func TestRunConvertsStoredFeedsToSlim(t *testing.T) {
+	e := newEnv(t)
+	r := e.runner(t)
+	var tracker vulnfeed.Feed
+	for _, f := range r.feeds {
+		if f.Name == "debian-tracker" {
+			tracker = f
+		}
+	}
+	st, err := r.store.Stage(tracker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(st, trackerJSON); err != nil {
+		t.Fatal(err)
+	}
+	old, err := r.store.Commit(tracker, st, vulnfeed.Accept{ContentDate: time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC)})
+	if err != nil || old.Format != vulnfeed.FormatOrigin {
+		t.Fatalf("%+v, %v", old, err)
+	}
+	e.feeds.fail("/tracker", http.StatusInternalServerError) // the stored snapshot has to do
+	rep, err := r.Run(context.Background(), ModeRun)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := r.store.Load("debian-tracker")
+	if err != nil || m.Format != vulnfeed.FormatSlimV1 || m.SnapshotID() != old.SnapshotID() {
+		t.Fatalf("stored %+v, %v", m, err)
+	}
+	if s := sourceByFeed(rep, "debian-tracker"); s.SnapshotID != old.SnapshotID() {
+		t.Errorf("evidence names %s, want %s", s.SnapshotID, old.SnapshotID())
+	}
+	if recs := e.nos.sentRecords(t); len(recs) != 1 || recs[0].Vuln.ID != testCVE || recs[0].Fix.Version != "3.0.15-1~deb12u1" {
+		t.Fatalf("records from the slim snapshot: %+v", recs)
+	}
+}

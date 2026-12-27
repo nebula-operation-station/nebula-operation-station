@@ -4,6 +4,9 @@ package security
 
 import (
 	"bytes"
+	"errors"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -54,6 +57,84 @@ func TestBackupExecutorPart(t *testing.T) {
 	uid := uint32(os.Getuid())
 	hs := newHarness(t, harnessOptions{uidRoles: map[uint32][]peercred.Role{uid: {peercred.RoleServer}}})
 	_, err = hs.client.BackupExecutor(hs.ctx(), &pb.BackupExecutorRequest{})
+	wantCode(t, err, codes.PermissionDenied, "")
+}
+
+// The stream carries the same files as BackupExecutor, in pieces that a
+// client with gRPC's default receive limit takes, and only for the admin.
+func TestBackupExecutorStream(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	h.unlock()
+	// More than one response of BackupExecutor holds (48 MiB).
+	big := make([]byte, 1<<20)
+	for i := range 50 {
+		if err := os.WriteFile(filepath.Join(h.dataDir, "testkeys", fmt.Sprintf("bulk-%d.pub", i)), big, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, err := h.client.BackupExecutor(h.ctx(), &pb.BackupExecutorRequest{})
+	wantCode(t, err, codes.ResourceExhausted, "")
+
+	stream, err := h.client.BackupExecutorStream(h.ctx(), &pb.BackupExecutorStreamRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := map[string][]byte{}
+	sizes := map[string]int64{}
+	schema, name := 0, ""
+	for {
+		msg, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch {
+		case msg.GetHeader() != nil:
+			schema = int(msg.GetHeader().GetSchemaVersion())
+		case msg.GetFile() != nil:
+			name = msg.GetFile().GetName()
+			sizes[name] = msg.GetFile().GetSize()
+		default:
+			files[name] = append(files[name], msg.GetData()...)
+		}
+	}
+	if len(files) != 52 && len(files) != 53 { // 50 bulk files, executor.db, the harness key (with its .pub)
+		t.Fatalf("files: %v", keys(files))
+	}
+	for n, b := range files {
+		if int64(len(b)) != sizes[n] {
+			t.Fatalf("%s: %d of %d bytes", n, len(b), sizes[n])
+		}
+		if strings.Contains(n, "events") {
+			t.Fatalf("%s must not be in a backup", n)
+		}
+	}
+	onDisk, err := os.ReadFile(filepath.Join(h.dataDir, "testkeys", credRef+".key"))
+	if err != nil || !bytes.Equal(onDisk, files["keys/"+credRef+".key"]) {
+		t.Fatal("the key file is not the encrypted file on disk", err)
+	}
+	snap := filepath.Join(t.TempDir(), "executor.db")
+	if err := os.WriteFile(snap, files["executor.db"], 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := backup.CheckSQLite(snap); err != nil || v != schema || v == 0 {
+		t.Fatal(v, schema, err)
+	}
+	if !strings.Contains(h.logs.String(), `"kind":"backup_made"`) {
+		t.Fatal("no audit line")
+	}
+	if left, _ := filepath.Glob(filepath.Join(h.dataDir, ".backup-*")); len(left) != 0 {
+		t.Fatalf("snapshot left behind: %v", left)
+	}
+
+	uid := uint32(os.Getuid())
+	hs := newHarness(t, harnessOptions{uidRoles: map[uint32][]peercred.Role{uid: {peercred.RoleServer}}})
+	refused, err := hs.client.BackupExecutorStream(hs.ctx(), &pb.BackupExecutorStreamRequest{})
+	if err == nil {
+		_, err = refused.Recv()
+	}
 	wantCode(t, err, codes.PermissionDenied, "")
 }
 

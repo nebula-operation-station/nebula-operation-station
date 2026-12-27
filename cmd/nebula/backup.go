@@ -130,6 +130,104 @@ func readRegular(p string) ([]byte, error) {
 	return io.ReadAll(io.LimitReader(f, 1<<20))
 }
 
+// backupSpoolDir holds the databases while a backup is written or read. It
+// is /var/tmp because /tmp can be a RAM disk, which a large database would
+// fill.
+var backupSpoolDir = "/var/tmp"
+
+// backupTimeout bounds the executor's part: the snapshot, its integrity
+// check and the transfer.
+const backupTimeout = 30 * time.Minute
+
+// executorPart asks the executor for its files. An executor older than
+// BackupExecutorStream is asked with BackupExecutor.
+func executorPart(ctx context.Context, c pb.ExecutorServiceClient, dir string) ([]backup.File, int, error) {
+	files, schema, err := streamExecutorPart(ctx, c, dir)
+	if grpcstatus.Code(err) != codes.Unimplemented {
+		return files, schema, err
+	}
+	resp, err := c.BackupExecutor(ctx, &pb.BackupExecutorRequest{})
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, f := range resp.GetFiles() {
+		files = append(files, backup.File{Path: "executor/" + f.GetName(), Mode: f.GetMode(), Data: f.GetData()})
+	}
+	return files, int(resp.GetSchemaVersion()), nil
+}
+
+func streamExecutorPart(ctx context.Context, c pb.ExecutorServiceClient, dir string) (files []backup.File, schema int, err error) {
+	ctx, cancel := context.WithCancel(ctx) // ends the stream on every return
+	defer cancel()
+	stream, err := c.BackupExecutorStream(ctx, &pb.BackupExecutorStreamRequest{})
+	if err != nil {
+		return nil, 0, err
+	}
+	var cur *backup.Receiver
+	defer func() {
+		if err != nil {
+			if cur != nil {
+				_ = cur.Close()
+			}
+			backup.CloseAll(files)
+			files = nil
+		}
+	}()
+	finish := func() error {
+		if cur == nil {
+			return nil
+		}
+		f, err := cur.File()
+		cur = nil
+		if err != nil {
+			return err
+		}
+		files = append(files, f)
+		return nil
+	}
+	var total int64
+	for header := false; ; {
+		msg, err := stream.Recv()
+		if errors.Is(err, io.EOF) {
+			if !header {
+				return files, 0, errors.New("the executor sent no backup")
+			}
+			return files, schema, finish()
+		}
+		if err != nil {
+			return files, 0, err
+		}
+		if h := msg.GetHeader(); (h != nil) == header {
+			return files, 0, errors.New("the executor's backup does not start with one header")
+		} else if h != nil {
+			header, schema = true, int(h.GetSchemaVersion())
+			continue
+		}
+		if f := msg.GetFile(); f != nil {
+			if err := finish(); err != nil {
+				return files, 0, err
+			}
+			path := "executor/" + f.GetName()
+			if len(files) >= backup.MaxFiles || !backup.ValidPath(path) {
+				return files, 0, fmt.Errorf("the executor sent an unexpected file %q", f.GetName())
+			}
+			if cur, err = backup.NewReceiver(dir, path, f.GetMode(), f.GetSize()); err != nil {
+				return files, 0, err
+			}
+			if total += f.GetSize(); total > backup.MaxTotal {
+				return files, 0, errors.New("the executor's part is too large")
+			}
+			continue
+		}
+		if cur == nil {
+			return files, 0, errors.New("the executor sent data before a file")
+		}
+		if _, err := cur.Write(msg.GetData()); err != nil {
+			return files, 0, err
+		}
+	}
+}
+
 // readServerPart reads the server's database (a checked snapshot) and the
 // configuration, as root.
 func readServerPart(tmp string) ([]backup.File, int, error) {
@@ -138,17 +236,23 @@ func readServerPart(tmp string) ([]backup.File, int, error) {
 	if err != nil {
 		return nil, 0, err
 	}
-	// Bounded before it is read into memory (review m102, F1).
-	if fi, err := os.Stat(snap); err != nil {
-		return nil, 0, err
-	} else if fi.Size() > backup.MaxFileSize {
-		return nil, 0, fmt.Errorf("server.db is %d MiB, more than a backup holds (%d MiB)", fi.Size()>>20, backup.MaxFileSize>>20)
-	}
-	b, err := os.ReadFile(snap)
+	// Streamed from disk, never read into memory as a whole (review m102,
+	// F1). The open file stays readable after the drop to the admin user and
+	// after tmp is removed.
+	sf, err := os.Open(snap)
 	if err != nil {
 		return nil, 0, err
 	}
-	files := []backup.File{{Path: backup.ServerDB, Mode: 0o600, Data: b}}
+	db, err := backup.FileFrom(backup.ServerDB, 0o600, sf)
+	if err != nil {
+		sf.Close()
+		return nil, 0, err
+	}
+	if db.Size() > backup.MaxFileSize {
+		db.Close()
+		return nil, 0, fmt.Errorf("server.db is %d MiB, more than a backup holds (%d MiB)", db.Size()>>20, int64(backup.MaxFileSize)>>20)
+	}
+	files := []backup.File{db}
 	for name, p := range map[string]string{"server.json": "etc/nebula/server.json", "backup-recipients": recipientsFile} {
 		if b, err := readRegular(rootPath(p)); err == nil {
 			files = append(files, backup.File{Path: "server/config/" + name, Mode: 0o640, Data: b})
@@ -212,7 +316,7 @@ func backupCmd(args []string, stdin io.Reader, w io.Writer) error {
 			return errors.New("not confirmed; nothing written")
 		}
 	}
-	tmp, err := os.MkdirTemp("", "nebula-backup-")
+	tmp, err := os.MkdirTemp(backupSpoolDir, "nebula-backup-")
 	if err != nil {
 		return err
 	}
@@ -221,7 +325,8 @@ func backupCmd(args []string, stdin io.Reader, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	_ = os.RemoveAll(tmp) // the snapshot is in memory now
+	defer func() { backup.CloseAll(files) }()
+	_ = os.RemoveAll(tmp) // the snapshot stays readable through its open file
 	if err := dropTo(admin); err != nil {
 		return err
 	}
@@ -230,18 +335,16 @@ func backupCmd(args []string, stdin io.Reader, w io.Writer) error {
 		return err
 	}
 	defer conn.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), backupTimeout)
 	defer cancel()
-	resp, err := pb.NewExecutorServiceClient(conn).BackupExecutor(ctx, &pb.BackupExecutorRequest{})
+	execFiles, execSchema, err := executorPart(ctx, pb.NewExecutorServiceClient(conn), backupSpoolDir)
 	if err != nil {
 		if *preUpgrade && grpcstatus.Code(err) == codes.Unimplemented {
 			return skipped("the running executor is older than backups")
 		}
 		return fmt.Errorf("the executor's part: %w", err)
 	}
-	for _, f := range resp.GetFiles() {
-		files = append(files, backup.File{Path: "executor/" + f.GetName(), Mode: f.GetMode(), Data: f.GetData()})
-	}
+	files = append(files, execFiles...)
 	host, _ := os.Hostname()
 	now := time.Now().UTC()
 	kind := "config"
@@ -249,7 +352,7 @@ func backupCmd(args []string, stdin io.Reader, w io.Writer) error {
 		kind = "full"
 	}
 	m := backup.Manifest{Version: version.String(), CreatedAt: now.Format(time.RFC3339), Host: host, Kind: kind,
-		Schemas: map[string]int{"server": serverSchema, "executor": int(resp.GetSchemaVersion())}}
+		Schemas: map[string]int{"server": serverSchema, "executor": execSchema}}
 	path := *out
 	if path == "" {
 		dir := filepath.Join(admin.HomeDir, "nebula-backups")
@@ -316,7 +419,7 @@ func writeArchiveFile(path string, m backup.Manifest, files []backup.File, recip
 		if err != nil {
 			return "", 0, err
 		}
-		_, _, err = backup.Read(rf, nil)
+		_, err = backup.Verify(rf, nil)
 		rf.Close()
 		if err != nil {
 			return "", 0, fmt.Errorf("the written archive does not read back: %w", err)
@@ -386,10 +489,11 @@ func restoreWith(args []string, stdin io.Reader, w io.Writer, sys backup.System,
 		return err
 	}
 	defer f.Close()
-	m, files, err := backup.Read(f, ids)
+	m, files, err := backup.ReadTo(f, ids, backupSpoolDir)
 	if err != nil {
 		return err
 	}
+	defer backup.CloseAll(files)
 	sv, err := serverdb.LatestVersion()
 	if err != nil {
 		return err

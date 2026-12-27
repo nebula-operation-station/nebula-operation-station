@@ -35,10 +35,16 @@ const Format = "nebula-backup-v1"
 
 // Limits.
 const (
-	MaxFiles    = 128
-	MaxFileSize = 512 << 20
-	MaxTotal    = 2 << 30
-	maxManifest = 1 << 20
+	MaxFiles = 128
+	// MaxFileSize and MaxTotal bound a backup on disk; the databases are
+	// streamed and never held in memory.
+	MaxFileSize = 8 << 30
+	MaxTotal    = 16 << 30
+	// MaxMemoryFile and MaxMemoryTotal bound Read, which holds every file in
+	// memory.
+	MaxMemoryFile  = 512 << 20
+	MaxMemoryTotal = 2 << 30
+	maxManifest    = 1 << 20
 )
 
 // Paths inside the archive.
@@ -53,13 +59,6 @@ var pathRe = regexp.MustCompile(`^(server/server\.db|server/config/(server\.json
 
 // ValidPath reports whether p is a path a backup may hold.
 func ValidPath(p string) bool { return pathRe.MatchString(p) }
-
-// File is one file of a backup.
-type File struct {
-	Path string
-	Mode uint32
-	Data []byte
-}
 
 // Entry is a file as the manifest lists it.
 type Entry struct {
@@ -103,15 +102,20 @@ func Write(w io.Writer, m Manifest, files []File, recipients []age.Recipient) er
 			return fmt.Errorf("backup: %q is not a backup path (or twice)", f.Path)
 		}
 		seen[f.Path] = true
-		if int64(len(f.Data)) > MaxFileSize {
+		if f.Size() > MaxFileSize {
 			return fmt.Errorf("backup: %s is too large", f.Path)
 		}
-		total += int64(len(f.Data))
-		s := sha256.Sum256(f.Data)
-		m.Files = append(m.Files, Entry{Path: f.Path, Size: int64(len(f.Data)), SHA256: hex.EncodeToString(s[:]), Mode: f.Mode & 0o777})
+		total += f.Size()
 	}
 	if total > MaxTotal {
 		return errors.New("backup: the backup is too large")
+	}
+	for _, f := range files {
+		h := sha256.New()
+		if err := f.copyTo(h); err != nil {
+			return err
+		}
+		m.Files = append(m.Files, Entry{Path: f.Path, Size: f.Size(), SHA256: hex.EncodeToString(h.Sum(nil)), Mode: f.Mode & 0o777})
 	}
 	return writeArchive(w, m, files, recipients)
 }
@@ -133,18 +137,17 @@ func writeArchive(w io.Writer, m Manifest, files []File, recipients []age.Recipi
 	zw := gzip.NewWriter(out)
 	tw := tar.NewWriter(zw)
 	mtime := time.Unix(0, 0)
-	add := func(name string, mode uint32, b []byte) error {
-		if err := tw.WriteHeader(&tar.Header{Name: name, Mode: int64(mode & 0o777), Size: int64(len(b)), Typeflag: tar.TypeReg, ModTime: mtime, Format: tar.FormatPAX}); err != nil {
+	add := func(f File) error {
+		if err := tw.WriteHeader(&tar.Header{Name: f.Path, Mode: int64(f.Mode & 0o777), Size: f.Size(), Typeflag: tar.TypeReg, ModTime: mtime, Format: tar.FormatPAX}); err != nil {
 			return err
 		}
-		_, err := tw.Write(b)
-		return err
+		return f.copyTo(tw)
 	}
-	if err := add("manifest.json", 0o600, man); err != nil {
+	if err := add(File{Path: "manifest.json", Mode: 0o600, Data: man}); err != nil {
 		return err
 	}
 	for _, f := range files {
-		if err := add(f.Path, f.Mode, f.Data); err != nil {
+		if err := add(f); err != nil {
 			return err
 		}
 	}
@@ -165,8 +168,51 @@ var ageHeader = []byte("age-encryption.org/v1\n")
 
 // Read reads and checks an archive: the manifest first, every file listed
 // exactly once with its size and SHA-256, nothing else. identities decrypt
-// an encrypted archive.
+// an encrypted archive. All files are held in memory, so it refuses files
+// over MaxMemoryFile; ReadTo takes every backup.
 func Read(r io.Reader, identities []age.Identity) (Manifest, []File, error) {
+	return read(r, identities, MaxMemoryFile, MaxMemoryTotal, func(e Entry) (sink, error) {
+		return NewReceiver("", e.Path, e.Mode, e.Size)
+	})
+}
+
+// ReadTo is Read with the large files on disk, in unlinked files in dir.
+// The caller closes the files (CloseAll).
+func ReadTo(r io.Reader, identities []age.Identity, dir string) (Manifest, []File, error) {
+	if dir == "" {
+		return Manifest{}, nil, errors.New("backup: ReadTo needs a directory")
+	}
+	return read(r, identities, MaxFileSize, MaxTotal, func(e Entry) (sink, error) {
+		return NewReceiver(dir, e.Path, e.Mode, e.Size)
+	})
+}
+
+// Verify makes the checks of Read without keeping any content.
+func Verify(r io.Reader, identities []age.Identity) (Manifest, error) {
+	m, _, err := read(r, identities, MaxFileSize, MaxTotal, func(Entry) (sink, error) { return discard{}, nil })
+	return m, err
+}
+
+// sink takes the content of one file while read checks it.
+type sink interface {
+	io.Writer
+	File() (File, error)
+	Close() error
+}
+
+type discard struct{}
+
+func (discard) Write(b []byte) (int, error) { return len(b), nil }
+func (discard) File() (File, error)         { return File{}, nil }
+func (discard) Close() error                { return nil }
+
+func read(r io.Reader, identities []age.Identity, maxFile, maxTotal int64, open func(Entry) (sink, error)) (_ Manifest, files []File, err error) {
+	defer func() {
+		if err != nil {
+			CloseAll(files)
+			files = nil
+		}
+	}()
 	br := bufio.NewReader(r)
 	head, _ := br.Peek(len(ageHeader))
 	in := io.Reader(br)
@@ -185,7 +231,7 @@ func Read(r io.Reader, identities []age.Identity) (Manifest, []File, error) {
 	if err != nil {
 		return Manifest{}, nil, ErrNotBackup
 	}
-	tr := tar.NewReader(io.LimitReader(zr, MaxTotal+maxManifest+int64(MaxFiles+1)*4096))
+	tr := tar.NewReader(io.LimitReader(zr, maxTotal+maxManifest+int64(MaxFiles+1)*4096))
 	h, err := tr.Next()
 	if err != nil || h.Name != "manifest.json" || h.Typeflag != tar.TypeReg || h.Size > maxManifest {
 		return Manifest{}, nil, ErrNotBackup
@@ -204,38 +250,38 @@ func Read(r io.Reader, identities []age.Identity) (Manifest, []File, error) {
 		return Manifest{}, nil, errors.New("backup: the manifest does not match how the archive is encrypted")
 	}
 	want := map[string]Entry{}
+	var total int64
 	for _, e := range m.Files {
-		if !ValidPath(e.Path) || e.Size < 0 || e.Size > MaxFileSize {
+		if !ValidPath(e.Path) || e.Size < 0 || e.Size > maxFile {
 			return Manifest{}, nil, fmt.Errorf("backup: the manifest lists %q", e.Path)
 		}
 		if _, dup := want[e.Path]; dup {
 			return Manifest{}, nil, fmt.Errorf("backup: the manifest lists %q twice", e.Path)
 		}
 		want[e.Path] = e
+		total += e.Size
 	}
-	var files []File
+	if total > maxTotal {
+		return Manifest{}, nil, errors.New("backup: the backup is too large")
+	}
 	for {
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			break
 		}
 		if err != nil {
-			return Manifest{}, nil, fmt.Errorf("backup: the archive is damaged: %w", err)
+			return Manifest{}, files, fmt.Errorf("backup: the archive is damaged: %w", err)
 		}
 		e, ok := want[h.Name]
 		if !ok || h.Typeflag != tar.TypeReg || h.Size != e.Size {
-			return Manifest{}, nil, fmt.Errorf("backup: unexpected entry %q", h.Name)
+			return Manifest{}, files, fmt.Errorf("backup: unexpected entry %q", h.Name)
 		}
 		delete(want, h.Name)
-		b, err := io.ReadAll(io.LimitReader(tr, e.Size+1))
-		if err != nil || int64(len(b)) != e.Size {
-			return Manifest{}, nil, fmt.Errorf("backup: %s is truncated", h.Name)
+		f, err := readFile(tr, e, open)
+		if err != nil {
+			return Manifest{}, files, err
 		}
-		s := sha256.Sum256(b)
-		if hex.EncodeToString(s[:]) != e.SHA256 {
-			return Manifest{}, nil, fmt.Errorf("%w: %s", ErrChecksum, h.Name)
-		}
-		files = append(files, File{Path: h.Name, Mode: e.Mode, Data: b})
+		files = append(files, f)
 	}
 	if len(want) > 0 {
 		var missing []string
@@ -243,9 +289,48 @@ func Read(r io.Reader, identities []age.Identity) (Manifest, []File, error) {
 			missing = append(missing, p)
 		}
 		sort.Strings(missing)
-		return Manifest{}, nil, fmt.Errorf("backup: missing %s", strings.Join(missing, ", "))
+		return Manifest{}, files, fmt.Errorf("backup: missing %s", strings.Join(missing, ", "))
 	}
 	return m, files, nil
+}
+
+// readFile reads the content of e from r into a sink and checks its size
+// and SHA-256.
+func readFile(r io.Reader, e Entry, open func(Entry) (sink, error)) (File, error) {
+	s, err := open(e)
+	if err != nil {
+		return File{}, err
+	}
+	src := &readErr{r: io.LimitReader(r, e.Size+1)}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(s, h), src)
+	switch {
+	case err != nil && src.err == nil: // the sink failed, for example a full disk
+		err = fmt.Errorf("backup: store %s: %w", e.Path, err)
+	case err != nil || n != e.Size:
+		err = fmt.Errorf("backup: %s is truncated", e.Path)
+	case hex.EncodeToString(h.Sum(nil)) != e.SHA256:
+		err = fmt.Errorf("%w: %s", ErrChecksum, e.Path)
+	}
+	if err != nil {
+		_ = s.Close()
+		return File{}, err
+	}
+	return s.File()
+}
+
+// readErr remembers a read error, to tell it from a write error.
+type readErr struct {
+	r   io.Reader
+	err error
+}
+
+func (r *readErr) Read(b []byte) (int, error) {
+	n, err := r.r.Read(b)
+	if err != nil && !errors.Is(err, io.EOF) {
+		r.err = err
+	}
+	return n, err
 }
 
 // ParseRecipients reads age recipients, one per line ("#" comments and
