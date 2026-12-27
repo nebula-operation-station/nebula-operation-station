@@ -1,0 +1,28 @@
+# Slowest test packages first (scripts/test-shard.sh). Only the order
+# matters: it balances the CI machines, every other package is tested too.
+cmd/nebula-server
+internal/executions
+internal/executor
+internal/web/ui
+internal/pveinventory
+internal/executordb
+internal/vulnstore
+internal/netdevinventory
+test/security
+internal/vulninventory
+internal/integritystore
+internal/netdevcollect
+internal/trafficstore
+internal/pvecollect
+internal/notify
+internal/serverdb
+internal/notifylog
+internal/vulnagent/run
+internal/fimstore
+internal/softwarecat
+internal/inventory
+internal/executorclient
+cmd/nebula-executor
+internal/trafficingest
+cmd/nebula
+internal/panapi

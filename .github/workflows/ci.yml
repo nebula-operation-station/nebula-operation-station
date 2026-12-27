@@ -14,10 +14,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
-    # Self-hosted on nos-ci (runner nos-ci, label nos; lint/vuln on nos-ci-2/-3, label nos-light).
-    # Fork PRs need maintainer approval before any workflow runs (repo setting).
-    runs-on: [self-hosted, linux, nos]
+  # All jobs run on GitHub-hosted runners (free for a public repository,
+  # a new VM per job). Previously test, lint and vuln ran on the
+  # maintainer's own nos-ci.
+  #
+  # The race tests of `make test`, split over four machines.
+  test-race:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -29,9 +37,23 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22"
+      - run: make test-shard TEST_SHARD=${{ matrix.shard }} TEST_SHARDS=4
+
+  # Everything else the test job did before the split.
+  test-other:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version: "1.27.x"
+          check-latest: true
       - run: make fmt-check
+      # The number of shards of the test-race job.
+      - run: make test-shard-check TEST_SHARDS=4
       - run: go vet ./...
-      - run: make test
+      - run: make test-writers
       # The kernel nft check needs CAP_NET_ADMIN, and GitHub's
       # ubuntu-24.04 runners block unprivileged user namespaces, so the
       # deploy tests run as root there; the test's unshare fallback
@@ -41,8 +63,23 @@ jobs:
       - name: Privileged security tests (multi-UID)
         run: sudo -E env "PATH=$PATH" make test-privileged
 
+  # The check branch protection requires. It must run and fail when a part
+  # failed: a skipped job would count as passed.
+  test:
+    if: always()
+    needs: [test-race, test-other]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: All test jobs passed
+        env:
+          RACE: ${{ needs.test-race.result }}
+          OTHER: ${{ needs.test-other.result }}
+        run: |
+          echo "test-race: $RACE, test-other: $OTHER"
+          [[ "$RACE" == success && "$OTHER" == success ]]
+
   lint:
-    runs-on: [self-hosted, linux, nos-light]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
@@ -60,7 +97,7 @@ jobs:
           make generate-check
 
   vuln:
-    runs-on: [self-hosted, linux, nos-light]
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
