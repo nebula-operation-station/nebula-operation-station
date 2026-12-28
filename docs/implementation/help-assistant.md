@@ -15,6 +15,12 @@ from the connected LLM, beside the static FAQ (hb00).
 
 ## Status on main (2026-11-19) (Claude)
 
+Update 2026-12-27: since this table was written, AS-08 part 2 (settings form, #986), the
+AS-09 wiring into nebula-server (off by default, #988), AS-10 (panel, #989), the security part of
+AS-12 (#991) and AS-13 (operator guide and FAQ, #990) are merged. The browser part of AS-12
+(ticket ha10) is deferred until after the 0.9.0-beta.1 release. The rows below are not
+re-checked; see [status](../status.md).
+
 Rows AS-03 and AS-05 re-checked 2026-11-19 (previously: "2026-11-18"); the
 other rows are unchanged.
 
