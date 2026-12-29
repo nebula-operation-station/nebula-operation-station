@@ -270,8 +270,9 @@ Open (outside NS-13's paths):
   `fwlog/fwlog.db`; the server's hourly retention job now prunes and
   reduces it as well (previously nothing did and the admin guide asked
   the operator to delete it by hand).
-- The log key setting (NS-12 open item) is still needed before any read
-  succeeds.
+- The log key setting (NS-12 open item) is merged (#1006); a key must be
+  set per PAN-OS device before any read succeeds (previously: "still
+  needed before any read succeeds").
 
 ## Budget end of a log hour (spec revision v34-04-01, 2026-12-05)
 
