@@ -803,7 +803,10 @@ td.num { text-align: right; }
    border, background and padding and draw a second frame inside the box. */
 .form input,
 .form select,
-.form textarea {
+.form textarea,
+.assistant-panel textarea,
+.assistant-panel select,
+.assistant-panel input[type="search"] {
   font: inherit;
   font-size: var(--fs-base);
   color: var(--text);
@@ -2238,3 +2241,71 @@ html {
   border-radius: var(--radius-sm);
 }
 .pve-link-reused .status { margin: 0 0 var(--space-1); color: var(--warn); }
+
+/* --- Assistant panel (ADR 0014 D1, ADR 0016 D11). --- */
+.assistant--inline,
+.assistant--side:has(.assistant-panel),
+.assistant--page {
+  width: 100%;
+  max-width: var(--content-max);
+  margin: 0 auto;
+  padding: 0 var(--space-3) var(--space-3);
+}
+.assistant--page { padding: 0; }
+.assistant-open {
+  width: 100%;
+  max-width: var(--content-max);
+  margin: 0 auto var(--space-2);
+  padding: 0 var(--space-3);
+}
+.assistant-panel {
+  padding: var(--space-3);
+  background: var(--surface-glass);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.assistant-tabs {
+  display: flex;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+  border-bottom: 1px solid var(--border);
+}
+.assistant-tab {
+  padding: 0.4rem 0.8rem;
+  color: var(--text-muted);
+  text-decoration: none;
+  border-bottom: 2px solid transparent;
+}
+.assistant-tab--active {
+  color: var(--text);
+  border-bottom-color: var(--brand);
+}
+.assistant-ask-help,
+.assistant-ask form {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+  max-width: 44rem;
+}
+.assistant-ask-help textarea,
+.assistant-ask textarea {
+  width: 100%;
+  min-height: 6rem;
+}
+.assistant-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  margin: var(--space-3) 0 var(--space-2);
+}
+.assistant-search input { max-width: 20rem; }
+#assistant-answer { margin-top: var(--space-2); }
+.assistant-error { color: var(--crit); }
+.assistant-llm-label { color: var(--text-muted); font-size: var(--fs-sm); }
+.assistant-command pre {
+  overflow-x: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

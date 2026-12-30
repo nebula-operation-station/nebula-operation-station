@@ -186,6 +186,10 @@ type Service struct {
 	now             func() time.Time
 }
 
+// Enabled reports whether the service answers questions. The panel shows
+// the question form only then.
+func (s *Service) Enabled() bool { return s != nil && s.enabled }
+
 // New checks the configuration and returns a Service. It refuses an
 // enabled configuration without an LLM and a prompt layout that does not
 // fit the token budget of the prompt package.
